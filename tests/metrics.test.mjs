@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateMetrics, headlineTiles, minutes, chartsFor, chartCards, chartAsset, PALETTE } from "../lib/metrics.js";
+import { validateMetrics, headlineTiles, minutes, chartsFor, chartCards, chartAsset, prRow, PALETTE } from "../lib/metrics.js";
 
 const doc = JSON.parse(readFileSync(new URL("../fixtures/acme-api/metrics.json", import.meta.url), "utf8"));
 
@@ -91,4 +91,17 @@ test("the Quality series are optional: an old metrics.json validates, a half-wri
   assert.deepEqual(validateMetrics({ ranges: { 7: full } }), []);
   assert.deepEqual(validateMetrics({ ranges: { 7: { ...full, ci_failures_per_day: [0] } } }), ["ranges.7.ci_failures_per_day: needs one number (or null) per day"]);
   assert.equal(validateMetrics({ ranges: { 7: { ...full, recent_prs: [{ ticket: 1 }] } } }).length, 1);
+});
+
+test("the four Quality charts appear only when their series exist; a recent PR reads as one line", () => {
+  assert.equal(chartsFor(doc.ranges["7"]).some((c) => c.id === "ci-pass-rate"), false);
+  const days = doc.ranges["7"].days;
+  const flat = (v) => days.map(() => v);
+  const r = { ...doc.ranges["7"], headline: { ...doc.ranges["7"].headline, ci_pass_rate: [0.8, null], comments_per_pr: [1.5, null], change_requests_per_pr: [0, null] },
+    ci_pass_rate_per_day: flat(null), ci_failures_per_day: flat(1), comments_per_day: flat(2), change_requests_per_day: flat(0) };
+  const quality = chartsFor(r).filter((c) => c.tab === "Quality");
+  assert.deepEqual(quality.map((c) => c.id), ["reverts", "first-try", "ci-pass-rate", "ci-failures", "comments-per-pr", "change-requests"]);
+  assert.deepEqual(quality.slice(2).map((c) => c.value), ["80%", String(days.length), "1.5", "0"]);
+  assert.deepEqual(prRow({ ticket: 3, pr: 12, title: "Fix login", blueprint: "quick", comments: 1, change_requests: 0, rounds: 2, ci_pass: false, first_try: false, reverted: true }),
+    { ticket: 3, text: "#12 · Fix login · quick · 1 comment · 0 change requests · 2 rounds · CI fail · retried · reverted", bad: true });
 });
