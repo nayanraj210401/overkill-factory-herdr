@@ -180,3 +180,20 @@ test("each poll keeps the PR's checks as history; factory ci reads them on deman
   expect(checks.all().length).toBe(6);
   expect(ticket()).toMatchObject({ pr_ci: "pass", pr_ci_fail: null });
 });
+
+test("a conflicting PR goes back to the fix stage with a rebase note; after three tries it parks", () => {
+  const { db, watch, ticket, set, dir } = setup();
+  set({ state: "OPEN", mergeable: "CONFLICTING", comments: [], reviews: [] });
+  expect(watch("2026-11-21T10:30:00Z")).toEqual([{ id: 7, event: "merge conflicts" }]);
+  expect(readFileSync(join(dir, "tickets/7/REVIEW.md"), "utf8")).toContain("Rebase this branch");
+  expect(ticket().state).not.toBe("ready");
+  // UNKNOWN (GitHub still computing) is not a conflict.
+  set({ state: "OPEN", mergeable: "UNKNOWN", comments: [], reviews: [] });
+  db.query("UPDATE tickets SET state = 'ready' WHERE id = 7").run();
+  expect(watch("2026-11-21T10:40:00Z")).toEqual([]);
+  set({ state: "OPEN", mergeable: "CONFLICTING", comments: [], reviews: [] });
+  for (const t of ["10:50", "11:00"]) { db.query("UPDATE tickets SET state = 'ready' WHERE id = 7").run(); watch(`2026-11-21T${t}:00Z`); }
+  db.query("UPDATE tickets SET state = 'ready' WHERE id = 7").run();
+  expect(watch("2026-11-21T11:10:00Z")).toEqual([{ id: 7, event: "merge conflicts, parked" }]);
+  expect(ticket().state).toBe("parked");
+});
