@@ -2,13 +2,14 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { theme, shared, setShared, readTextFile, nextCommand, checking, props, exec, notify } from "herdr";
 import { v2UI, parseStatusMd, TICKET_TABS, compact, currentTicket, crossRepoCards, repoBadge, prLinks, prColor, watchNote, stageDetail, stageRounds, questionCards, sharedLinks, ANSWER_HOW, TALK_HOW } from "./lib/model.js";
-import { root, status, state, peekAgent, act, pickedTicket } from "./lib/store.js";
+import { root, status, state, peekAgent, act, pickedTicket, readReviews, openedReview, closeReview } from "./lib/store.js";
 import { keyAction } from "./lib/keys.js";
 import { cliCommand, talkable } from "./lib/actions.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 import { V2_FILES } from "./lib/ticketv2.js";
 import { viewOf, PANEL_KEY, panelOpen } from "./lib/ticketchat.js";
 import { TicketV2 } from "./v2.js";
+import { REVIEW_TABS, reviewTab, verdictText, key as prKey, label as prLabel, findingsTally } from "./lib/reviews.js";
 
 // One ticket: its stage timeline (STATUS.md) and its Markdown as numbered tabs,
 // beside the live agent terminal once M2 starts agents (docs/layouts/02-ticket.png).
@@ -67,7 +68,39 @@ export default class FactoryTicket extends View {
     });
   }
 
+  // A review opened from the Reviews page: the same page, with the review's own tabs.
+  renderReview(k, cx) {
+    const t = theme();
+    if (this.reviewKey !== k) {
+      this.reviewKey = k; this.rtab = "1"; this.noise = false; this.rev = null;
+      cx.spawn(async (cx) => { this.rev = (await readReviews()).doc; cx.notify(); });
+    }
+    const p = this.rev?.prs.find((x) => prKey(x) === k);
+    const tab = (x) => div().id(`rtab-${x.key}`).px(10).py(4).rounded(6).cursor_pointer()
+      .bg(x.key === this.rtab ? t.selected : t.background).text_color(x.key === this.rtab ? t.foreground : t.muted)
+      .hover((st) => st.bg(t.hover)).on_click((_e, cx2) => { this.rtab = x.key; cx2.notify(); }).child(`${x.key} ${x.title}`);
+    return v_flex().id("review").size_full().p(16).gap(10).rounded(10).bg(t.background).border(1).border_color(t.border).overflow_y_scroll()
+      .track_focus(this.handle).on_mouse_down("left", () => this.handle.focus())
+      .on_key_down((e, cx2) => {
+        if (/^[1-5]$/.test(e.key) && !e.modifiers.platform && !e.modifiers.control) this.rtab = e.key;
+        else if (e.key === "h") this.noise = !this.noise;
+        else if (e.key === "o" && p) exec("open", [p.url]);
+        else if (e.key === "escape") return closeReview();
+        else return;
+        cx2.stop_propagation(); cx2.notify();
+      })
+      .child(div().text_size(17).font_semibold().text_color(t.foreground).child(p ? `${prLabel(p)} ${p.title}` : k))
+      .when(!p, (el) => el.child(div().text_color(t.dim).child("This PR is no longer waiting on you.")))
+      .when(!!p, (el) => el
+        .child(div().text_color(t.muted).child(`${verdictText(p)} · ${findingsTally(p)} · ${p.pending_review ? "Pending on GitHub" : "Nothing drafted on GitHub"}${p.cost ? ` · ${compact(p.cost.tokens)} tokens` : ""}`))
+        .child(h_flex().gap(4).children(REVIEW_TABS.map(tab)).child(div().flex_1()).child(div().text_size(11.5).text_color(t.dim).child("1–5 tabs · h nits · o GitHub · esc back")))
+        .child(TextView.markdown(`md-review-${k}-${this.rtab}-${this.noise}`, reviewTab(p, this.rtab, this.noise))));
+  }
+
   render(cx) {
+    const rk = openedReview();
+    if (rk) return this.renderReview(rk, cx);
+    this.reviewKey = null;
     const t = theme();
     const s = status();
     const ticket = s && currentTicket(s.tickets, props()?.ticket ?? pickedTicket()) // ticket: a prop only smoke.sh passes;
