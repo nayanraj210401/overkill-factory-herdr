@@ -14,6 +14,10 @@ factory opened, in every repo, from the moment it opens until it merges or close
   `factory comment <id> C<n> fix|pushback|escalate <reason>`. Fix what is right, push back
   with your reasoning on what isn't, and escalate what needs a person (a product
   decision, a change of scope).
+- **Merge conflicts:** a PR that conflicts with its base goes back to the fix stage with a
+  note to rebase. Rebase on the base branch, resolve each conflict keeping both sides'
+  intent, run the affected tests, push with `--force-with-lease`, and change nothing else.
+  After three tries the ticket parks for a person.
 - **Fix rounds:** a round of fixes runs in a fresh session from the round's brief. Keep
   each round to the comments in it.
 - **Pushbacks:** a reviewer who insists after `review.pushbacks` pushbacks wins. Fix it,
