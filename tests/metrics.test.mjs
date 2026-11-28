@@ -80,3 +80,15 @@ test("learning: the sample's experiments keep the contract, and a broken arm or 
   ]);
   assert.deepEqual(validateMetrics({ ...doc, learning: { target: "cost_per_pr" } }).length > 0, true);
 });
+
+test("the Quality series are optional: an old metrics.json validates, a half-written one doesn't", () => {
+  const r = { headline: { time_to_pr_min: [0, 0], cost_per_pr_usd: [0, 0], interactions_per_pr: [0, 0], revert_rate: [0, 0] }, days: ["a", "b"], merged_per_day: [0, 0] };
+  assert.deepEqual(validateMetrics({ ranges: { 7: r } }), []);
+  const full = { ...r, headline: { ...r.headline, comments_per_pr: [1, null], change_requests_per_pr: [0, 0], ci_pass_rate: [0.5, null] },
+    comments_per_day: [1, null], change_requests_per_day: [0, 0], ci_pass_rate_per_day: [null, 1], ci_failures_per_day: [0, 2],
+    ci_by_check: [{ name: "test", fails: 2, rate: 0.5 }],
+    recent_prs: [{ ticket: 1, pr: 4, title: "t", blueprint: "quick", comments: 1, change_requests: 0, rounds: 1, ci_pass: null, first_try: true, reverted: false }] };
+  assert.deepEqual(validateMetrics({ ranges: { 7: full } }), []);
+  assert.deepEqual(validateMetrics({ ranges: { 7: { ...full, ci_failures_per_day: [0] } } }), ["ranges.7.ci_failures_per_day: needs one number (or null) per day"]);
+  assert.equal(validateMetrics({ ranges: { 7: { ...full, recent_prs: [{ ticket: 1 }] } } }).length, 1);
+});
