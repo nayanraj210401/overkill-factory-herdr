@@ -3,7 +3,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { theme, exec, notify, checking, watchFolder } from "herdr";
 import { shapeReviews, splitFindings, findingsTally, riskLevel, label, key, sizeText, age, checksText, evidenceText, approveAsk, APPROVE_WIRED, lines } from "./lib/reviews.js";
 import { keyAction, clamp } from "./lib/keys.js";
-import { readReviews, ask, root } from "./lib/store.js";
+import { readReviews, ask, root, openReview } from "./lib/store.js";
 
 const toast = (title, body) => notify({ title, body, level: "info", timeout: 3000 });
 
@@ -46,7 +46,7 @@ export default class FactoryReviews extends View {
     if (!a) return;
     const p = all[this.at];
     if (a.kind === "move") this.at = clamp(this.at + a.delta, all.length);
-    else if (a.kind === "open") { if (p) { this.opened = key(p); this.noise = false; } }
+    else if (a.kind === "open") { if (p) openReview(key(p)); }
     else if (a.kind === "approve") this.approve(p);
     else if (a.kind === "github") this.openOnGithub(this.shown(all) ?? p);
     else if (a.kind === "noise") this.noise = !this.noise;

@@ -111,3 +111,18 @@ test("a reviewer's file becomes findings, a verdict, a story and a cost; a bad o
   assert.match(parseOutcome(JSON.stringify({ ...good, verdict: "ship it" })).error, /verdict/);
   assert.match(parseOutcome(JSON.stringify({ ...good, findings: [{ severity: "huge", text: "x" }] })).error, /findings\[0\]/);
 });
+
+import { reviewTab, verdictText } from "../lib/reviews.js";
+test("a review's tabs read from the PR: findings with votes, story, checks, and honest empty tabs", () => {
+  const p = copy().prs[0];
+  p.verdict = "request-changes";
+  p.story = [{ title: "Core change", tier: "read", why: "PR body" }];
+  p.findings = [{ kind: "must-fix", severity: "blocker", text: "breaks", file: "a.js", line: 3, evidence: "not reproduced", vote: "split", preexisting: false }, { kind: "noise", severity: "nit", text: "n" }];
+  assert.equal(verdictText(p), "Request changes");
+  const f = reviewTab(p, "1");
+  assert.match(f, /blocker.*a\.js:3`? breaks/); assert.match(f, /split ✓✗/); assert.match(f, /new/); assert.match(f, /1 nit hidden/);
+  assert.match(reviewTab(p, "1", true), /\*\*nit\*\* n/);
+  assert.match(reviewTab(p, "2"), /\*\*read\*\* Core change: PR body/);
+  assert.match(reviewTab(p, "3"), /Evidence|evidence/);
+  assert.match(reviewTab(p, "5"), /First round/);
+});
