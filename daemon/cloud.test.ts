@@ -48,7 +48,7 @@ test("⇧C commits the work with a handoff pack, pushes, and starts claude --clo
   const show = (path: string) => sh(["git", "--git-dir", origin, "show", `factory/7-rate-limit-login:${path}`]).out;
   expect(show("limit.ts")).toBe("export const MAX = 5;");
   expect(show(".factory-run/7/REVIEW.md")).toContain("Use 429.");
-  expect(show(".factory/factory.yaml")).toContain("does not exist"); // .factory/ never goes up
+  expect(show(".factory/factory.yaml")).toMatch(/does not exist|exists on disk, but not in/); // .factory/ never goes up; git words this differently by version
   const handoff = r.brief;
   expect(handoff).toContain("Stage now: **spec**, run by the `spec-writer` agent: follow its prompt below");
   expect(handoff).toContain("Stages left after it: plan → implement → verify → holdout → review → pr → merge");
