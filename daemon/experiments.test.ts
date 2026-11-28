@@ -10,7 +10,7 @@ import { finishPr, type Run } from "./runner.ts";
 import { promoteOverrides } from "./learner.ts";
 import { MODELS } from "./models.ts";
 import { tokensToday } from "./budget.ts";
-import { armStats, chooseArm, floorOf, learningMetrics, MIN_TRIES, recordOutcome, seeded, sizeOf, startExperiments, type ArmStats } from "./experiments.ts";
+import { armStats, chooseArm, floorOf, winnerOf, learningMetrics, MIN_TRIES, recordOutcome, seeded, sizeOf, startExperiments, type ArmStats } from "./experiments.ts";
 import { validateMetrics } from "../lib/metrics.js";
 
 const HOME0 = process.env.FACTORY_HOME;
@@ -52,7 +52,7 @@ function setup(learn = "  warmup_tickets: 0\n", extra = "") {
   return { db, dir, repo, add, start, settings, finish, run };
 }
 
-const arm = (value: unknown, n: number, mean: number | null, o: Partial<ArmStats> = {}): ArmStats => ({ value, pulls: n, pending: 0, n, mean, first_try: 1, revert_rate: 0, ...o });
+const arm = (value: unknown, n: number, mean: number | null, o: Partial<ArmStats> = {}): ArmStats => ({ value, pulls: n, pending: 0, n, mean, first_try: 1, revert_rate: 0, ci_pass: null, ...o });
 
 test("the choice: arms are tried round robin first, then a seeded draw decides explore or exploit, the same every time", () => {
   expect(chooseArm([arm(S, 0, null), arm(H, 0, null), arm(O, 0, null)], S, seeded(1))).toEqual({ value: S, mode: "try", epsilon: null });
@@ -94,6 +94,15 @@ test("the quality floor beats cost: a cheaper arm that fails checks more often o
   const t = s.add();
   s.start(t, () => 0);
   expect(s.settings(t)).toEqual({ [KEY]: S });
+});
+
+test("learn.quality_floor's CI bar blocks an arm, and a higher-is-better target picks the highest mean", () => {
+  const base = arm(S, 5, 3, { first_try: 0.8, ci_pass: 0.95 });
+  expect(floorOf(arm(H, 5, 1, { first_try: 0.8, ci_pass: 0.85 }), base, { ci_pass_rate: 0.9 })).toBe("below");
+  expect(floorOf(arm(H, 5, 1, { first_try: 0.8, ci_pass: 0.95 }), base, { ci_pass_rate: 0.9 })).toBe("ok");
+  const stats = [arm(S, 5, 0.5), arm(H, 5, 0.9)];
+  expect(winnerOf(stats, S)?.value).toBe(S);
+  expect(winnerOf(stats, S, { higher: true })?.value).toBe(H);
 });
 
 test("warmup and learn.pause_above hold experiments: the ticket runs on its snapshot, and the decision says why", () => {

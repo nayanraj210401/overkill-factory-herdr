@@ -1,11 +1,12 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, settings, appHome, home, readTextFile, watchFolder, checking, props, shared, setShared } from "herdr";
-import { validateMetrics, headlineTiles, minutes, agreementCard, chartCards, chartAsset, CHART, PALETTE } from "./lib/metrics.js";
+import { theme, settings, appHome, home, readTextFile, watchFolder, checking, props, shared, setShared, run } from "herdr";
+import { validateMetrics, headlineTiles, minutes, agreementCard, chartCards, chartAsset, prRow, CHART, PALETTE } from "./lib/metrics.js";
 import { validateBenchmarks, variantRows, suiteNote, COLUMNS } from "./lib/benchmarks.js";
 import { learningView } from "./lib/learning.js";
 import { liveFactories, parseDoc, combineMetrics, combinedTiles, columnRows, ALL_NOTE } from "./lib/combine.js";
-import { root, ask } from "./lib/store.js";
+import { root, ask, pickTicket } from "./lib/store.js";
+import { STACK } from "./lib/pages.js";
 import { keyAction, clamp } from "./lib/keys.js";
 
 const TABS = ["Throughput", "Cost", "Quality", "Learning", "Benchmarks"];
@@ -25,6 +26,8 @@ export default class FactoryMetrics extends View {
     this.days = "7";
     this.width = 0; // the page's, for the charts' height
     this.at = 0; // the selected shift on the Learning tab
+    this.prAt = 0; // the selected row of Recent PRs on the Quality tab
+    this.prHandle = cx.focus_handle();
     this.handle = cx.focus_handle();
     this.pageHandle = cx.focus_handle(); // the page's own keys (A)
     this.all = null; // with the toggle on: {factories: [{name, dir, doc, error, bench, benchError}], doc, error}
@@ -158,7 +161,7 @@ export default class FactoryMetrics extends View {
         .child(f.cycle ? this.rows(t, cycle(f.cycle)) : div().text_color(t.dim).child("no cycle times in this metrics.json"))))).flex_1()
       : this.card(t, "Cycle time, median", `${r.prs_merged} merged`, this.rows(t, cycle(r.cycle))).flex_1()]));
     if (this.tab === "Cost") return page.children(this.charts(t, "Cost"));
-    if (this.tab === "Quality") return page.children(this.charts(t, "Quality")).child(this.card(t, "By blueprint", "merged PRs in range", r.quality.length
+    if (this.tab === "Quality") return page.children(this.charts(t, "Quality")).child(this.recentPrs(t, r.recent_prs)).child(this.card(t, "By blueprint", "merged PRs in range", r.quality.length
       ? v_flex().gap(8).children(r.quality.map((q) => h_flex().gap(16)
         .child(div().flex_1().text_color(t.foreground).child(q.blueprint))
         .child(div().w(110).text_color(t.muted).child(`${q.merged} merged`))
@@ -243,6 +246,34 @@ export default class FactoryMetrics extends View {
         .when(!r.undo.error, (el) => el.child(div().id(`undo-${i}`).px(10).py(2).rounded(6).border(1).border_color(t.border).text_size(12).text_color(t.muted)
           .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.at = i; ask(r.undo); cx.stop_propagation(); cx.notify(); }).child("Undo")))))
         : div().text_color(t.muted).child("No shift yet: a setting moves once an experiment is decided."));
+  }
+
+  // Recent PRs, worst first (the daemon sorts): j/k select, o or a click opens the ticket's page,
+  // which shows its review rounds, comments with verdicts and activity. Not on the all-factories view.
+  recentPrs(t, list) {
+    if (this.all || !Array.isArray(list)) return div();
+    const rows = list.map(prRow);
+    this.prAt = clamp(this.prAt, rows.length);
+    const open = (i) => { pickTicket(rows[i].ticket); run("layout.select", { stack: STACK, child: "ticket" }); };
+    const focused = this.prHandle.is_focused();
+    return v_flex().id("recent-prs").min_w(0).p(16).gap(6).rounded(10).bg(t.surface).border(1).border_color(t.border)
+      .track_focus(this.prHandle).on_mouse_down("left", () => this.prHandle.focus())
+      .on_key_down((e, cx) => {
+        const a = keyAction(e);
+        if (a?.kind === "move") this.prAt = clamp(this.prAt + a.delta, rows.length);
+        else if ((a?.kind === "github" || a?.kind === "open") && rows[this.prAt]) open(this.prAt);
+        else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child(h_flex().child(div().flex_1().font_semibold().text_color(t.foreground).child("Recent PRs"))
+        .child(div().text_size(12).text_color(t.dim).child(rows.length ? (focused ? "j/k select · o open" : "worst first; click, then j/k") : "")))
+      .child(rows.length ? v_flex().gap(2).children(rows.map((r, i) => div().id(`pr-${i}`).px(8).py(4).rounded(6).cursor_pointer().truncate()
+        .bg(focused && i === this.prAt ? t.selected : t.surface).hover((s) => s.bg(t.hover))
+        .text_color(r.bad ? t.blocked : t.foreground)
+        .on_click((_e, cx) => { this.prAt = i; this.prHandle.focus(); open(i); cx.notify(); })
+        .child(r.text)))
+        : div().text_color(t.muted).child("No PRs opened or merged in range."));
   }
 
   // The store by area, and the daily upkeep's last run (merges and retirements) above it.

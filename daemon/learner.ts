@@ -23,6 +23,13 @@ export const PROMOTE_AFTER = 30;
 const TARGET = "cost_per_pr";
 const FINISHED = ["merged", "closed"];
 
+// Whether a ticket's PRs passed CI at their last poll: 1 when every check passed, 0 when one failed,
+// null with no checks yet or while one still runs (ci_checks, watch.ts).
+export function ticketCi(db: Database, id: number): number | null {
+  const cs = (db.query(`SELECT c.conclusion FROM ci_checks c WHERE c.ticket = ? AND c.at = (SELECT MAX(at) FROM ci_checks x WHERE x.ticket = c.ticket AND x.repo = c.repo AND x.pr = c.pr)`).all(id) as { conclusion: string }[]).map((c) => c.conclusion);
+  return !cs.length || cs.includes("running") ? null : cs.includes("fail") ? 0 : 1;
+}
+
 // A ticket's value on learn.target; null when it has none (no PR, no usage recorded).
 export function ticketMetric(db: Database, id: number, target: string): number | null {
   const opened = (db.query("SELECT MIN(at) AS at FROM decisions WHERE ticket = ? AND who = 'daemon' AND what LIKE 'opened PR #%'").get(id) as { at: string | null }).at;
@@ -33,6 +40,7 @@ export function ticketMetric(db: Database, id: number, target: string): number |
   }
   if (target === "interactions_per_pr") return opened ? interactionsBefore(db, id, opened) : null;
   if (target === "review_rounds_per_pr") return (db.query("SELECT COUNT(*) AS n FROM review_rounds WHERE ticket = ?").get(id) as { n: number }).n;
+  if (target === "ci_pass_rate") return ticketCi(db, id);
   return null;
 }
 
@@ -205,6 +213,8 @@ export type Digest = {
   target: string;
   tickets: { finished: number; merged: number; reverted: number; revert_rate: number };
   trend: { tickets: string; value: number | null; n: number }[];
+  // learn.quality_floor against the digest's merged tickets: each configured bar, where the factory stands, and whether it holds.
+  floor: { metric: string; bar: number; now: number | null; holds: boolean | null }[];
   settings: { key: string; value: string; tickets: number; merged: number; reverted: number; target: number | null }[];
   overrides: { id: number; key: string; value: string; since: string; reason: string | null }[];
   lessons: { id: number; area: string; text: string; hits: number }[];
@@ -256,9 +266,18 @@ export function learnerDigest(db: Database, repo: string): Digest {
   const repeated = [...groups].filter(([k, cs]) => k && new Set(cs.map((c) => c.ticket)).size >= 2)
     .map(([, cs]) => ({ text: cs[0].body.trim().replace(/\s+/g, " ").slice(0, 200), times: cs.length, tickets: new Set(cs.map((c) => c.ticket)).size }))
     .sort((a, b) => b.tickets - a.tickets || b.times - a.times).slice(0, 10);
+  const mean = (xs: number[]) => (xs.length ? round(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
+  const bars = learn.quality_floor ?? {};
+  const nowOf: Record<string, number | null> = {
+    ci_pass_rate: mean(merged.map((x) => ticketCi(db, x.id)).filter((x): x is number => x != null)),
+    first_try: mean(merged.map((x) => (db.query("SELECT 1 FROM evidence WHERE ticket = ? AND result = 'FAIL' LIMIT 1").get(x.id) ? 0 : 1))),
+    max_revert_rate: merged.length ? round(reverted / merged.length) : null,
+  };
+  const floor = Object.entries(bars).map(([metric, bar]) => ({ metric, bar: bar as number, now: nowOf[metric] ?? null,
+    holds: nowOf[metric] == null ? null : metric === "max_revert_rate" ? nowOf[metric]! <= (bar as number) : nowOf[metric]! >= (bar as number) }));
   const open = openAsks(db, "maintainer").map((a) => ({ id: a.id, title: a.text, from: a.from }));
   return {
-    target,
+    target, floor,
     tickets: { finished: t.length, merged: merged.length, reverted, revert_rate: merged.length ? round(reverted / merged.length)! : 0 },
     trend, settings, overrides, lessons, repeated_comments: repeated, open_requests: open,
     memory: db.query("SELECT agent, kind, outcome, COUNT(*) AS rows FROM memories GROUP BY agent, kind, outcome ORDER BY rows DESC, agent, kind LIMIT 30").all() as Digest["memory"],

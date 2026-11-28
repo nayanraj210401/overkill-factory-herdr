@@ -356,6 +356,13 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
    CREATE VIEW ticket_lead AS
      SELECT t.*, r.repo, r.worktree, r.branch, r.pr_number, COALESCE(r.pr_watched, 0) AS pr_watched, r.pr_checked_at, r.merged_at, r.pr_ci, r.pr_ci_fail
      FROM tickets t LEFT JOIN ticket_repos r ON r.ticket = t.id AND r.lead = 1;`,
+  // CI history (watch.ts storeChecks): one row per check per poll of a PR, so a check failing
+  // three polls running is three rows. ticket_repos.pr_ci stays the latest, for the sidebar.
+  `CREATE TABLE ci_checks (
+     id INTEGER PRIMARY KEY, ticket INTEGER NOT NULL REFERENCES tickets(id), repo TEXT NOT NULL, pr INTEGER NOT NULL,
+     name TEXT NOT NULL, conclusion TEXT NOT NULL CHECK (conclusion IN ('pass', 'fail', 'running', 'none')), at TEXT NOT NULL,
+     UNIQUE (ticket, repo, pr, name, at));
+   CREATE INDEX ci_checks_ticket ON ci_checks(ticket, at);`,
 ];
 
 export function open(path: string): Database {

@@ -69,7 +69,7 @@ test("metrics.json: medians, merges per day, spend by stage and model, quality b
   expect(r.merged_per_day.reduce((a: number, b: number) => a + b, 0)).toBe(2);
   expect(r.usd_by_stage).toEqual([{ name: "implement", usd: 3 }]);
   expect(r.usd_by_model).toEqual([{ name: "claude-sonnet-5-5", usd: 3 }]);
-  expect(r.quality).toEqual([{ blueprint: "feature", merged: 2, reverted: 1, retries_per_ticket: 1 }]);
+  expect(r.quality).toEqual([{ blueprint: "feature", merged: 2, reverted: 1, retries_per_ticket: 1, comments_per_pr: 0, rounds_per_pr: 0, ci_pass_rate: null }]);
   // Per day for the charts: null where nothing happened, so the line breaks instead of reading 0.
   expect(r.days.at(-1)).toBe("2026-11-21");
   expect(r.opened_per_day).toEqual([0, 0, 0, 0, 0, 1, 1]);
@@ -107,5 +107,35 @@ test("metrics.json: learn.target over merged work tickets per day, against the w
   const t = (buildMetrics(db, now, null, "time_to_pr").ranges as any)["7"];
   expect(t.target).toEqual({ name: "time_to_pr", value: [60, 60] });
   expect(t.target_per_day.at(-1)).toBe(60);
+  expect(validateMetrics(buildMetrics(db, now))).toEqual([]);
+});
+
+test("metrics.json: review comments, change requests and CI per PR and per day, the worst checks, and the recent PRs worst first", () => {
+  const db = db0();
+  const now = new Date("2026-11-21T12:00:00Z");
+  const at = (h: number) => new Date(now.getTime() - h * 3600e3).toISOString();
+  const pr = (id: number, opened: number, reverted = false) => {
+    db.query("INSERT INTO tickets (id, title, blueprint, state, reverted_by, updated_at) VALUES (?, ?, 'feature', 'ready', ?, ?)").run(id, `T${id}`, reverted ? 99 : null, at(0));
+    db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'daemon', ?, ?)").run(id, `opened PR #${id}`, at(opened));
+  };
+  pr(1, 2); pr(2, 3); pr(3, 4, true);
+  const comment = (ticket: number, n: number, place: string | null) =>
+    db.query("INSERT INTO comments (ticket, n, pr, gh_id, thread, author, place, body, at) VALUES (?, ?, 1, ?, ?, 'sam', ?, 'b', ?)").run(ticket, n, `c${ticket}-${n}`, `c${ticket}-${n}`, place, at(1));
+  comment(1, 1, null); comment(1, 2, "changes requested"); comment(1, 3, null); comment(2, 1, null);
+  db.query("INSERT INTO review_rounds (ticket, round, started_at) VALUES (1, 1, ?)").run(at(1));
+  const check = (ticket: number, name: string, conclusion: string, h: number) =>
+    db.query("INSERT INTO ci_checks (ticket, repo, pr, name, conclusion, at) VALUES (?, 'acme/api', ?, ?, ?, ?)").run(ticket, ticket, name, conclusion, at(h));
+  check(1, "build", "pass", 1); check(1, "test", "fail", 1);   // the same poll: failed
+  check(2, "build", "pass", 1); check(2, "test", "pass", 1);
+  check(3, "build", "pass", 1); check(3, "test", "running", 1); // running: not counted
+  const r = (buildMetrics(db, now).ranges as any)["7"];
+  expect(r.headline.comments_per_pr).toEqual([1.33, null]);           // (3 + 1 + 0) / 3 PRs
+  expect(r.headline.change_requests_per_pr[0]).toBe(0.33);
+  expect(r.headline.ci_pass_rate).toEqual([0.5, null]);               // #2 passed, #1 failed
+  expect(r.ci_failures_per_day.at(-1)).toBe(1);
+  expect(r.ci_pass_rate_per_day.at(-1)).toBe(0.5);
+  expect(r.ci_by_check).toEqual([{ name: "test", fails: 1, rate: 0.5 }]);
+  expect(r.recent_prs.map((x: any) => x.ticket)).toEqual([3, 1, 2]); // reverted, then CI failed, then the rest
+  expect(r.recent_prs[1]).toMatchObject({ ticket: 1, comments: 3, change_requests: 1, rounds: 1, ci_pass: false, first_try: true, reverted: false });
   expect(validateMetrics(buildMetrics(db, now))).toEqual([]);
 });

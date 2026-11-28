@@ -29,24 +29,46 @@ export function ciOf(rollup: any[] | undefined) {
     return "none";
   };
   const checks = (rollup ?? []).map((c) => ({ state: one(c), name: c?.name ?? c?.context ?? "" }));
-  if (!checks.length) return { ci: "none", fail: null };
+  if (!checks.length) return { ci: "none", fail: null, checks };
   const fail = checks.filter((c) => c.state === "fail");
   const ci = fail.length ? "fail" : checks.some((c) => c.state === "running") ? "running" : "pass";
-  return { ci, fail: fail.length ? fail.map((c) => c.name).filter(Boolean).slice(0, 3).join(", ") : null };
+  return { ci, fail: fail.length ? fail.map((c) => c.name).filter(Boolean).slice(0, 3).join(", ") : null, checks };
+}
+
+// One poll's checks into the history (ci_checks): a PR polled twice in the same instant stores once.
+export function storeChecks(db: Database, o: { ticket: number; repo: string; pr: number; checks: { state: string; name: string }[]; at: string }) {
+  for (const c of o.checks) if (c.name)
+    db.query("INSERT OR IGNORE INTO ci_checks (ticket, repo, pr, name, conclusion, at) VALUES (?, ?, ?, ?, ?, ?)").run(o.ticket, o.repo, o.pr, c.name, c.state, o.at);
+}
+
+// `factory ci`: read the checks of every watched PR (of one ticket, or all) now, outside the poll
+// cycle, and store the snapshot. Returns each PR's latest rollup.
+export function ciHistory(db: Database, o: { run: Run; now: string; ticket?: number }) {
+  const rows = db.query(`SELECT ticket, repo, pr_number FROM ticket_repos WHERE pr_watched = 1 AND pr_number IS NOT NULL AND merged_at IS NULL ${o.ticket ? "AND ticket = ?" : ""} ORDER BY ticket, repo`)
+    .all(...(o.ticket ? [o.ticket] : [])) as { ticket: number; repo: string; pr_number: number }[];
+  return rows.map((r) => {
+    const view = ghJson(o.run, ["gh", "pr", "view", String(r.pr_number), "--repo", r.repo, "--json", "statusCheckRollup"]);
+    const { ci, fail, checks } = ciOf(view.statusCheckRollup);
+    db.transaction(() => {
+      storeChecks(db, { ticket: r.ticket, repo: r.repo, pr: r.pr_number, checks, at: o.now });
+      setWork(db, r.ticket, { pr_ci: ci as any, pr_ci_fail: fail }, r.repo);
+    })();
+    return { ticket: r.ticket, repo: r.repo, pr: r.pr_number, ci, checks };
+  });
 }
 
 // Conversation comments, review summaries with a body, and inline comments on lines.
 export function prComments(run: Run, slug: string, pr: number) {
   const view = ghJson(run, ["gh", "pr", "view", String(pr), "--repo", slug, "--json", "state,isDraft,comments,reviews,statusCheckRollup"]);
   const inline = ghJson(run, ["gh", "api", `repos/${slug}/pulls/${pr}/comments`, "--paginate"]) as any[];
-  const { ci, fail } = ciOf(view.statusCheckRollup);
+  const { ci, fail, checks } = ciOf(view.statusCheckRollup);
   // An inline reply's thread is its root comment; anything else is a thread of its own.
   const comments: GhComment[] = [
     ...(view.comments ?? []).map((c: any) => ({ ghId: `c${c.id}`, thread: `c${c.id}`, author: c.author?.login ?? "", body: c.body ?? "", at: c.createdAt, place: null, url: c.url ?? null })),
     ...(view.reviews ?? []).filter((r: any) => r.body?.trim()).map((r: any) => ({ ghId: `r${r.id}`, thread: `r${r.id}`, author: r.author?.login ?? "", body: r.body, at: r.submittedAt, place: r.state === "CHANGES_REQUESTED" ? "changes requested" : null, url: null })),
     ...inline.map((c: any) => ({ ghId: `i${c.id}`, thread: `i${c.in_reply_to_id ?? c.id}`, author: c.user?.login ?? "", body: c.body ?? "", at: c.created_at, place: c.path ? `${c.path}${c.line ? `:${c.line}` : ""}` : null, url: c.html_url ?? null, hunk: c.diff_hunk ?? null })),
   ];
-  return { draft: !!view.isDraft, state: view.state as "OPEN" | "MERGED" | "CLOSED", ci, ciFail: fail, comments: comments.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) };
+  return { draft: !!view.isDraft, state: view.state as "OPEN" | "MERGED" | "CLOSED", ci, ciFail: fail, checks, comments: comments.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) };
 }
 
 // Every repo's PR of each ready, watched ticket. Merged or closed there, its repo is done;
@@ -68,6 +90,7 @@ export function watchPrs(db: Database, o: { dir: string; repo: string; me: strin
         for (const { r, pr } of prs) if (pr?.state === "MERGED") setWork(db, id, { merged_at: o.now }, r.repo);
         // What GitHub says of each PR, for the window's links, and its CI checks for the sidebar's dot.
         for (const { r, pr } of prs) if (pr) setWork(db, id, { pr_state: pr.state === "OPEN" ? (pr.draft ? "draft" : "open") : (pr.state.toLowerCase() as "merged" | "closed"), pr_ci: pr.ci, pr_ci_fail: pr.ciFail }, r.repo);
+        for (const { r, pr } of prs) if (pr) storeChecks(db, { ticket: id, repo: r.repo, pr: r.pr_number!, checks: pr.checks, at: o.now });
         const open = prs.filter((p) => p.pr?.state === "OPEN");
         if (!open.length) {
           const all = prs.every((p) => p.r.merged_at || p.pr?.state === "MERGED");

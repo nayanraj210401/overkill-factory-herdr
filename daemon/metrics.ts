@@ -7,7 +7,7 @@ import type { Run } from "./runner.ts";
 import { planFile, readPlan, usedNow } from "./planline.ts";
 import { readAccount } from "./account.ts";
 import { parseTokens } from "../lib/model.js";
-import { ticketMetric } from "./learner.ts";
+import { ticketCi, ticketMetric } from "./learner.ts";
 
 const HOUR = 3_600_000;
 
@@ -127,11 +127,37 @@ function spendSeries(db: Database, keyExpr: string, from: Date, dates: string[])
   return [...new Set(rows.map((r) => r.k))].sort().map((k) => ({ name: k, values: dates.map((d) => round(rows.find((r) => r.k === k && r.day === d)?.usd ?? 0)) }));
 }
 
+// Review pressure and CI of one ticket's PR. comments: every stored review comment; change_requests:
+// the reviews that asked for changes; rounds: fix rounds run. ci: 1 when the latest poll of every
+// PR had all checks passing, 0 when one failed, null with no checks or still running.
+export function prQuality(db: Database, ticket: number) {
+  const one = (sql: string) => (db.query(sql).get(ticket) as { n: number }).n;
+  return {
+    comments: one("SELECT COUNT(*) AS n FROM comments WHERE ticket = ?"),
+    change_requests: one("SELECT COUNT(*) AS n FROM comments WHERE ticket = ? AND place = 'changes requested'"),
+    rounds: one("SELECT COUNT(*) AS n FROM review_rounds WHERE ticket = ?"),
+    ci: ticketCi(db, ticket),
+  };
+}
+const orNull = (xs: number[], f: (xs: number[]) => number) => (xs.length ? f(xs) : null);
+
 // The learning target's mean over merged work tickets (the factory's own requests left out),
 // null with none to measure.
 function targetMean(db: Database, target: string, merged: { ticket: number; blueprint: string }[]) {
   const xs = merged.filter((m) => m.blueprint !== "factory").map((m) => ticketMetric(db, m.ticket, target)).filter((x): x is number => x != null);
   return xs.length ? round(mean(xs)) : null;
+}
+
+// The PRs opened or merged in range, worst first (reverted, CI failed, most comments), up to 15.
+function recentPrs(db: Database, xs: { ticket: number }[], q: Map<number, ReturnType<typeof prQuality>>) {
+  const ids = [...new Set(xs.map((x) => x.ticket))];
+  const rows = ids.map((id) => {
+    const t = db.query("SELECT id, title, blueprint, pr_number, retries, reverted_by FROM ticket_lead WHERE id = ?").get(id) as { id: number; title: string; blueprint: string; pr_number: number | null; retries: number; reverted_by: number | null } | null;
+    const x = q.get(id)!;
+    return t && { ticket: t.id, pr: t.pr_number, title: t.title, blueprint: t.blueprint, comments: x.comments, change_requests: x.change_requests, rounds: x.rounds, ci_pass: x.ci == null ? null : x.ci === 1, first_try: !t.retries, reverted: t.reverted_by != null };
+  }).filter((r): r is NonNullable<typeof r> => !!r);
+  const bad = (r: (typeof rows)[number]) => (r.reverted ? 4e6 : 0) + (r.ci_pass === false ? 2e6 : 0) + r.comments;
+  return rows.sort((a, b) => bad(b) - bad(a) || b.ticket - a.ticket).slice(0, 15);
 }
 
 // tokenCap: the day's input-token cap (budget.per_day), drawn as a level on the tokens chart.
@@ -157,6 +183,30 @@ export function buildMetrics(db: Database, now = new Date(), tokenCap: number | 
       }
       return dates.map((d) => out.get(d) ?? 0);
     };
+    // Review pressure and CI per PR opened or merged in range, and CI per day from the poll history.
+    const q = new Map<number, ReturnType<typeof prQuality>>();
+    for (const t of [...cur.opened, ...cur.merged, ...prev.opened]) if (!q.has(t.ticket)) q.set(t.ticket, prQuality(db, t.ticket));
+    const qOf = (xs: { ticket: number }[]) => xs.map((x) => q.get(x.ticket)!);
+    const passes = (xs: { ticket: number }[]) => qOf(xs).map((x) => x.ci).filter((x): x is number => x != null);
+    const meanOn = (xs: { ticket: number }[], k: "comments" | "change_requests") => orNull(qOf(xs).map((x) => x[k]), (v) => round(mean(v), 2));
+    const snaps = db.query(`SELECT c.name, c.conclusion, substr(c.at, 1, 10) AS day, c.ticket, c.repo, c.pr, c.at FROM ci_checks c WHERE c.at >= ? ORDER BY c.at`).all(from.toISOString()) as
+      { name: string; conclusion: string; day: string; ticket: number; repo: string; pr: number; at: string }[];
+    // A PR's state on a day: its last snapshot that day, all pass (1), any fail (0), or still running (left out).
+    const ciOnDay = (d: string) => {
+      const last = new Map<string, { at: string; cs: string[] }>();
+      for (const c of snaps.filter((c) => c.day === d)) {
+        const k = `${c.ticket}/${c.repo}/${c.pr}`;
+        if (last.get(k)?.at !== c.at) last.set(k, { at: c.at, cs: [] });
+        last.get(k)!.cs.push(c.conclusion);
+      }
+      return [...last.values()].map((v) => (v.cs.includes("running") ? null : v.cs.includes("fail") ? 0 : 1)).filter((x): x is number => x != null);
+    };
+    const byCheck = new Map<string, { fails: number; total: number }>();
+    for (const c of snaps) if (c.conclusion !== "running" && c.conclusion !== "none") {
+      const e = byCheck.get(c.name) ?? { fails: 0, total: 0 };
+      e.total++; if (c.conclusion === "fail") e.fails++;
+      byCheck.set(c.name, e);
+    }
     const blueprints = [...new Set(cur.merged.map((m) => m.blueprint))].sort();
     let shifts: { day: string }[] = [];
     try { shifts = db.query("SELECT substr(at, 1, 10) AS day FROM experiment_shifts WHERE at >= ?").all(from.toISOString()) as { day: string }[]; } catch { /* an older database */ }
@@ -164,6 +214,9 @@ export function buildMetrics(db: Database, now = new Date(), tokenCap: number | 
       headline: {
         time_to_pr_min: [cur.time_to_pr_min, prev.time_to_pr_min], cost_per_pr_usd: [cur.cost_per_pr_usd, prev.cost_per_pr_usd],
         interactions_per_pr: [cur.interactions_per_pr, prev.interactions_per_pr], revert_rate: [cur.revert_rate, prev.revert_rate],
+        comments_per_pr: [meanOn(cur.opened, "comments"), meanOn(prev.opened, "comments")],
+        change_requests_per_pr: [meanOn(cur.opened, "change_requests"), meanOn(prev.opened, "change_requests")],
+        ci_pass_rate: [orNull(passes(cur.opened), (v) => round(mean(v), 3)), orNull(passes(prev.opened), (v) => round(mean(v), 3))],
       },
       prs_opened: cur.opened.length, prs_merged: cur.merged.length,
       cycle: cur.cycle,
@@ -182,6 +235,12 @@ export function buildMetrics(db: Database, now = new Date(), tokenCap: number | 
         const ms = cur.merged.filter((m) => onDay(m.at) === d);
         return ms.length ? round(ms.filter((m) => !m.retries).length / ms.length, 3) : null;
       }),
+      comments_per_day: dates.map((d) => meanOn(cur.opened.filter((o) => onDay(o.at) === d), "comments")),
+      change_requests_per_day: dates.map((d) => meanOn(cur.opened.filter((o) => onDay(o.at) === d), "change_requests")),
+      ci_pass_rate_per_day: dates.map((d) => orNull(ciOnDay(d), (v) => round(mean(v), 3))),
+      ci_failures_per_day: dates.map((d) => snaps.filter((c) => c.day === d && c.conclusion === "fail").length),
+      ci_by_check: [...byCheck].filter(([, e]) => e.fails).map(([name, e]) => ({ name, fails: e.fails, rate: round(e.fails / e.total, 3) }))
+        .sort((a, b) => b.rate - a.rate || b.fails - a.fails || a.name.localeCompare(b.name)).slice(0, 5),
       tokens_in_per_day: dates.map((d) => tokens.find((t) => t.day === d)?.n ?? 0),
       // The Learning tab: learn.target over merged work tickets, now and the period before, per
       // day (null with nothing merged), and the days a tuning shift happened.
@@ -203,8 +262,10 @@ export function buildMetrics(db: Database, now = new Date(), tokenCap: number | 
       usd_by_model: byModel.map((r) => ({ name: r.k, usd: round(r.usd) })),
       quality: blueprints.map((b) => {
         const ms = cur.merged.filter((m) => m.blueprint === b);
-        return { blueprint: b, merged: ms.length, reverted: ms.filter((m) => m.reverted_by != null).length, retries_per_ticket: round(mean(ms.map((m) => m.retries)), 1) };
+        return { blueprint: b, merged: ms.length, reverted: ms.filter((m) => m.reverted_by != null).length, retries_per_ticket: round(mean(ms.map((m) => m.retries)), 1),
+          comments_per_pr: round(mean(qOf(ms).map((x) => x.comments)), 2), rounds_per_pr: round(mean(qOf(ms).map((x) => x.rounds)), 1), ci_pass_rate: orNull(passes(ms), (v) => round(mean(v), 3)) };
       }),
+      recent_prs: recentPrs(db, [...cur.opened, ...cur.merged], q),
     };
   }
   // The babysitter's agreement with you: not per range, it is the latest benchmark run.
