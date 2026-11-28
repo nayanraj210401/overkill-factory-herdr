@@ -9,15 +9,16 @@
 // low_risk = score under 30, no failing check and no sensitive path. Checks still running
 // or skipped are left out, so a score only reads finished news. requested_at is when the
 // poll first saw the PR (a review request's own time isn't exposed), kept across polls.
-// The Reviews page and `factory review approve` act on the queue; findings and a summary
-// wait for wave 2, so they are empty for now. The doc's shape is lib/reviews.js's contract.
+// The Reviews page and `factory review approve` act on the queue; findings, verdict, story and
+// cost come from the reviewer agent's file per PR (outcomeOf), empty until it has run. The doc's shape is lib/reviews.js's contract.
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { writeIfChanged } from "./files.ts";
 import { leadRepo } from "./db.ts";
 import { login } from "./intake.ts";
 import { readFactory, type Run } from "./runner.ts";
-import { validateReviews } from "../lib/reviews.js";
+import { validateReviews, parseOutcome } from "../lib/reviews.js";
+import { existsSync, readFileSync } from "node:fs";
 
 // The risk score, pure so tests can pin it. `globs` are the repo's review.never_low_risk
 // patterns; `failing` the failing checks' names (one is enough to know).
@@ -111,8 +112,18 @@ export const reviewGate = (db: Database) => {
   return lead && readFactory(lead.path).review?.gate === "auto" ? "auto" : "human";
 };
 
+// What the reviewer agent wrote for a PR: reviews/<owner>-<repo>-<number>.json beside reviews.json
+// (lib/reviews.js parseOutcome). No file, or one that breaks the contract, leaves the PR as queued.
+export function outcomeOf(dir: string, slug: string, number: number, log?: (s: string) => void) {
+  const file = join(dir, "reviews", `${slug.replace("/", "-")}-${number}.json`);
+  if (!existsSync(file)) return {};
+  const r = parseOutcome(readFileSync(file, "utf8"));
+  if (r.error) log?.(`factory: ${file}: ${r.error}`);
+  return r.out ?? {};
+}
+
 // The doc lib/reviews.js validates, from the open queue only.
-export function buildReviews(db: Database, now = new Date()) {
+export function buildReviews(db: Database, now = new Date(), dir?: string) {
   const rows = db.query("SELECT * FROM review_queue WHERE approved_at IS NULL ORDER BY risk DESC, requested_at").all() as any[];
   return {
     version: 1,
@@ -125,13 +136,14 @@ export function buildReviews(db: Database, now = new Date()) {
       low_risk: !!r.low_risk, risk: { score: r.risk, reasons: JSON.parse(r.reasons ?? "[]") },
       summary: null, pending_review: !!r.pending_review, evidence: "none" as const, findings: [],
       checks: JSON.parse(r.checks ?? "[]"),
+      ...(dir ? outcomeOf(dir, r.repo, r.number) : {}),
     })),
   };
 }
 
 // reviews.json beside status.json, atomic, and never written unless it would hold the contract.
 export function writeReviews(db: Database, dir: string, now = new Date()) {
-  const doc = buildReviews(db, now);
+  const doc = buildReviews(db, now, dir);
   const errors = validateReviews(doc);
   if (errors.length) throw new Error(`reviews.json would break the contract:\n${errors.join("\n")}`);
   writeIfChanged(join(dir, "reviews.json"), JSON.stringify(doc, null, 2) + "\n");
