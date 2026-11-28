@@ -1,0 +1,12 @@
+# .factory/blueprints/peer-review.yaml
+# A teammate's PR. The daemon's intake and risk score come first (daemon/reviews.ts); these
+# stages run in a read-only worktree. The last one writes the review the Reviews page reads.
+name: peer-review
+description: "A teammate's PR waiting on you: prep, story, review, verify, then your pending review."
+start: prep
+stages:
+  prep:   { agent: peer-reviewer, output: PREP.md, next: [story] }
+  story:  { agent: peer-reviewer, output: STORY.md, next: [review] }
+  review: { agent: peer-reviewer, output: REVIEW-DRAFT.md, next: [verify] }
+  verify: { agent: peer-reviewer, output: VERIFY.md, next: [post], on_fail: review }
+  post:   { agent: peer-reviewer, output: review.json, next: [end] }

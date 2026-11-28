@@ -55,10 +55,10 @@ test("used-by and the compare grid: one row per step, a cell per blueprint, step
   assert.deepEqual(usedBy(doc, "holdout"), ["feature"]);
   assert.deepEqual(usedBy(doc, null), []);
   const g = compareGrid(doc);
-  assert.deepEqual(g.names, ["address-review", "bugfix", "chore", "feature", "maintenance"]);
-  assert.deepEqual(g.rows[0], { step: "build", cells: ["fix", "implement", "implement", "implement", null], used: 4 });
-  assert.deepEqual(g.rows.find((r) => r.step === "check-evidence").cells, [null, null, null, "verify", null]);
-  assert.deepEqual(g.inline, ["maintenance.maintain"]);
+  assert.deepEqual(g.names, ["address-review", "bugfix", "chore", "feature", "maintenance", "peer-review"]);
+  assert.deepEqual(g.rows[0], { step: "build", cells: ["fix", "implement", "implement", "implement", null, null], used: 4 });
+  assert.deepEqual(g.rows.find((r) => r.step === "check-evidence").cells, [null, null, null, "verify", null, null]);
+  assert.deepEqual(g.inline, ["maintenance.maintain", ...["prep", "story", "review", "verify", "post"].map((x) => `peer-review.${x}`)]);
   assert.deepEqual(allSteps(doc), g.rows.map((r) => r.step));
 });
 

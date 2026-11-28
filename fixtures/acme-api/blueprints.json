@@ -1776,6 +1776,129 @@
           }
         ]
       }
+    },
+    {
+      "name": "peer-review",
+      "start": "prep",
+      "orchestrator": null,
+      "description": "A teammate's PR waiting on you: prep, story, review, verify, then your pending review.",
+      "stages": [
+        {
+          "id": "prep",
+          "step": null,
+          "agent": "peer-reviewer",
+          "role": "review",
+          "check": null,
+          "next": [
+            "story"
+          ],
+          "on_fail": null,
+          "gate": "auto",
+          "requires": null,
+          "output": "PREP.md",
+          "runs": 0,
+          "pass": 0,
+          "fail": 0,
+          "median_s": null,
+          "last": [],
+          "recent": []
+        },
+        {
+          "id": "story",
+          "step": null,
+          "agent": "peer-reviewer",
+          "role": "review",
+          "check": null,
+          "next": [
+            "review"
+          ],
+          "on_fail": null,
+          "gate": "auto",
+          "requires": null,
+          "output": "STORY.md",
+          "runs": 0,
+          "pass": 0,
+          "fail": 0,
+          "median_s": null,
+          "last": [],
+          "recent": []
+        },
+        {
+          "id": "review",
+          "step": null,
+          "agent": "peer-reviewer",
+          "role": "review",
+          "check": null,
+          "next": [
+            "verify"
+          ],
+          "on_fail": null,
+          "gate": "auto",
+          "requires": null,
+          "output": "REVIEW-DRAFT.md",
+          "runs": 0,
+          "pass": 0,
+          "fail": 0,
+          "median_s": null,
+          "last": [],
+          "recent": []
+        },
+        {
+          "id": "verify",
+          "step": null,
+          "agent": "peer-reviewer",
+          "role": "review",
+          "check": null,
+          "next": [
+            "post"
+          ],
+          "on_fail": "review",
+          "gate": "auto",
+          "requires": null,
+          "output": "VERIFY.md",
+          "runs": 0,
+          "pass": 0,
+          "fail": 0,
+          "median_s": null,
+          "last": [],
+          "recent": []
+        },
+        {
+          "id": "post",
+          "step": null,
+          "agent": "peer-reviewer",
+          "role": "review",
+          "check": null,
+          "next": [
+            "end"
+          ],
+          "on_fail": null,
+          "gate": "auto",
+          "requires": null,
+          "output": "review.json",
+          "runs": 0,
+          "pass": 0,
+          "fail": 0,
+          "median_s": null,
+          "last": [],
+          "recent": []
+        }
+      ],
+      "error": null,
+      "grooming_runs": 0,
+      "stats": {
+        "tickets": 0,
+        "clean": null,
+        "ask_to_pr_min": null,
+        "usd": null
+      },
+      "grooming": {
+        "pass": 0,
+        "fail": 0,
+        "median_s": null,
+        "last": [],
+        "recent": []
+      }
     }
   ]
 }

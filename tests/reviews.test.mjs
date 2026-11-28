@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateReviews, parseReviews, shapeReviews, splitFindings, reviewCount, riskLevel, findingsTally, age, approveAsk, label, key } from "../lib/reviews.js";
+import { validateReviews, parseOutcome, parseReviews, shapeReviews, splitFindings, reviewCount, riskLevel, findingsTally, age, approveAsk, label, key } from "../lib/reviews.js";
 import { keyAction } from "../lib/keys.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/acme-api/reviews.json", import.meta.url), "utf8"));
@@ -96,4 +96,18 @@ test("the Reviews keys: a approves, o and s open on GitHub, h shows noise", () =
   assert.equal(k("s").kind, "github");
   assert.equal(k("h").kind, "noise");
   assert.equal(k("j").delta, 1);
+});
+
+test("a reviewer's file becomes findings, a verdict, a story and a cost; a bad one is refused", () => {
+  const good = { verdict: "request-changes", summary: "Double charge.", evidence: "verified", cost: { tokens: 90000, usd: 1.2 },
+    findings: [{ severity: "blocker", text: "no idempotency key", file: "retry.ts", line: 42, evidence: "not reproduced", vote: "split", preexisting: false }, { severity: "nit", text: "tries" }],
+    story: [{ title: "retry.ts", tier: "read", why: "the core change" }] };
+  const { out, error } = parseOutcome(JSON.stringify(good));
+  assert.equal(error, undefined);
+  assert.deepEqual(out.findings.map((f) => f.kind), ["must-fix", "noise"]);
+  const d = copy();
+  Object.assign(d.prs[0], out);
+  assert.deepEqual(validateReviews(d), []);
+  assert.match(parseOutcome(JSON.stringify({ ...good, verdict: "ship it" })).error, /verdict/);
+  assert.match(parseOutcome(JSON.stringify({ ...good, findings: [{ severity: "huge", text: "x" }] })).error, /findings\[0\]/);
 });

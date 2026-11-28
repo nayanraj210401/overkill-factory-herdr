@@ -191,3 +191,16 @@ test("status.json's to_review is the open queue, and status still holds its cont
   expect(status.to_review).toBe(2);
   expect(validateStatus(status)).toEqual([]);
 });
+
+test("the reviewer's file fills a PR's verdict and findings in reviews.json; a broken one leaves it as queued", () => {
+  const s = setup();
+  pollReviews(s.db, { repos: [{ slug: "acme/api", path: s.repo }], now: T0, run: ghOf([pr({ number: 88, requested: true }), pr({ number: 90, requested: true })]).run });
+  mkdirSync(join(s.dir, "reviews"));
+  writeFileSync(join(s.dir, "reviews", "acme-api-88.json"), JSON.stringify({ verdict: "request-changes", summary: "Double charge.", evidence: "failed",
+    findings: [{ severity: "blocker", text: "no idempotency key", file: "retry.ts", line: 42, evidence: "not reproduced", vote: "kept" }] }));
+  writeFileSync(join(s.dir, "reviews", "acme-api-90.json"), "{ nope");
+  const doc = writeReviews(s.db, s.dir);
+  const by = (n: number) => doc.prs.find((p: any) => p.number === n) as any;
+  expect(by(88)).toMatchObject({ verdict: "request-changes", summary: "Double charge.", evidence: "failed", findings: [{ kind: "must-fix", severity: "blocker", vote: "kept" }] });
+  expect(by(90)).toMatchObject({ summary: null, findings: [] });
+});
