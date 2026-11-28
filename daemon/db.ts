@@ -364,6 +364,10 @@ export function open(path: string): Database {
   // busy_timeout: the daemon and the CLI an agent runs share this file; a writer waits
   // for the other's transaction (a PR push can take seconds) instead of failing.
   db.exec("PRAGMA busy_timeout = 30000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  // A deferred transaction that starts as a reader and then writes fails at once with SQLITE_BUSY
+  // ("database is locked"): busy_timeout never applies to the upgrade. Take the write lock up front.
+  const deferred = db.transaction.bind(db);
+  db.transaction = ((fn: any) => { const t = deferred(fn); return Object.assign((...a: any[]) => t.immediate(...a), t); }) as any;
   const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
   for (let v = user_version; v < MIGRATIONS.length; v++) {
     db.transaction(() => {
