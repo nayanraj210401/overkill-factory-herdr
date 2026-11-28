@@ -7,7 +7,7 @@ import type { Run } from "./runner.ts";
 import { planFile, readPlan, usedNow } from "./planline.ts";
 import { readAccount } from "./account.ts";
 import { parseTokens } from "../lib/model.js";
-import { ticketMetric } from "./learner.ts";
+import { ticketCi, ticketMetric } from "./learner.ts";
 
 const HOUR = 3_600_000;
 
@@ -132,13 +132,11 @@ function spendSeries(db: Database, keyExpr: string, from: Date, dates: string[])
 // PR had all checks passing, 0 when one failed, null with no checks or still running.
 export function prQuality(db: Database, ticket: number) {
   const one = (sql: string) => (db.query(sql).get(ticket) as { n: number }).n;
-  const latest = db.query(`SELECT c.conclusion FROM ci_checks c WHERE c.ticket = ?1 AND c.at = (SELECT MAX(at) FROM ci_checks x WHERE x.ticket = c.ticket AND x.repo = c.repo AND x.pr = c.pr)`).all(ticket) as { conclusion: string }[];
-  const cs = latest.map((c) => c.conclusion);
   return {
     comments: one("SELECT COUNT(*) AS n FROM comments WHERE ticket = ?"),
     change_requests: one("SELECT COUNT(*) AS n FROM comments WHERE ticket = ? AND place = 'changes requested'"),
     rounds: one("SELECT COUNT(*) AS n FROM review_rounds WHERE ticket = ?"),
-    ci: !cs.length || cs.includes("running") ? null : cs.includes("fail") ? 0 : 1,
+    ci: ticketCi(db, ticket),
   };
 }
 const orNull = (xs: number[], f: (xs: number[]) => number) => (xs.length ? f(xs) : null);
