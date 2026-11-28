@@ -120,7 +120,7 @@ test("a review's tabs read from the PR: findings with votes, story, checks, and 
   p.findings = [{ kind: "must-fix", severity: "blocker", text: "breaks", file: "a.js", line: 3, evidence: "not reproduced", vote: "split", preexisting: false }, { kind: "noise", severity: "nit", text: "n" }];
   assert.equal(verdictText(p), "Request changes");
   const f = reviewTab(p, "1");
-  assert.match(f, /blocker.*a\.js:3 breaks/); assert.match(f, /split ✓✗/); assert.match(f, /new/); assert.match(f, /1 nit hidden/);
+  assert.match(f, /blocker.*a\.js:3`? breaks/); assert.match(f, /split ✓✗/); assert.match(f, /new/); assert.match(f, /1 nit hidden/);
   assert.match(reviewTab(p, "1", true), /\*\*nit\*\* n/);
   assert.match(reviewTab(p, "2"), /\*\*read\*\* Core change: PR body/);
   assert.match(reviewTab(p, "3"), /Evidence|evidence/);
