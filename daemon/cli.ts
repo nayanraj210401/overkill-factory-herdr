@@ -28,7 +28,7 @@ import { backup, closeRetiredRequests, liveMaintainer, maintainer as startMainta
 import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup } from "./cleanup.ts";
 import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, promoteOverrides, runLearner } from "./learner.ts";
 import { noteAttention, waiting } from "./attention.ts";
-import { watchPrs } from "./watch.ts";
+import { ciHistory, watchPrs } from "./watch.ts";
 import { dropTicket, followIssues, reportBlocked } from "./lifecycle.ts";
 import { judge } from "./comments.ts";
 import { disagreements, examples, label, pushbackGate, runAgreement } from "./agreement.ts";
@@ -152,6 +152,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   evidence <id> <check> pass|fail [detail…] record a check result
   comment <id> C<n> fix|pushback|escalate <reason…>  the fix agent's verdict on a reviewer's comment
   label <id> C<n> fix|pushback|escalate  your own verdict on a review comment, for the agreement benchmark
+  ci [id]                            read the CI checks of every watched PR (or one ticket's) now and keep the snapshot
   agreement [--dry-run] [--json]     re-judge your past review comments with review.judge_model and record how often it matches you (--dry-run counts them)
   review approve <owner/repo>#<n>    approve a PR waiting on you (gh pr review --approve) and take it out of reviews.json (#<n>: this factory's repos)
   verdict <id> holdout|review pass|fail [detail…] [--by voter]  a checker's or reviewer's verdict
@@ -553,6 +554,13 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       if (!Number.isInteger(Number(sub)) || !Number.isInteger(n) || n < 1) throw new Error("usage: factory label <id> C<n> fix|pushback|escalate");
       change(db, () => label(db, { ticket: Number(sub), n, verdict, now: now() }));
       log(`#${sub}: C${n} labelled ${verdict}; factory agreement uses it`);
+    } else if (cmd === "ci") {
+      const id = sub === undefined ? undefined : Number(sub);
+      if (id !== undefined && !Number.isInteger(id)) throw new Error("usage: factory ci [id]");
+      const rows = ciHistory(db, { run: sh, now: now(), ticket: id });
+      if (!rows.length) return log(id ? `#${id} has no watched PR` : "no watched PRs");
+      if (json) return log(JSON.stringify(rows));
+      for (const r of rows) log(`#${r.ticket} ${r.repo}#${r.pr}: ${r.ci}${r.checks.length ? ` (${r.checks.map((c) => `${c.name} ${c.state}`).join(", ")})` : ""}`);
     } else if (cmd === "agreement") {
       // Not in a change: one model call per comment, and the run writes its rows at the end.
       const lead = needLead(db);

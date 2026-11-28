@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setMeta, setRepo } from "./db.ts";
 import { advance, sh, startTicket, type Run } from "./runner.ts";
-import { watchPrs } from "./watch.ts";
+import { ciHistory, watchPrs } from "./watch.ts";
 import { judge } from "./comments.ts";
 import { setAway } from "./away.ts";
 
@@ -43,7 +43,7 @@ function setup() {
   advance(db, { dir, repo, id: 7, run, now: "2026-11-21T10:10:00Z" }); // implement → verify → pr: PR #42 opens, checked at 10:10
   const watch = (now: string, logs: string[] = []) => watchPrs(db, { dir, repo, me: "pat", run, now, log: (s) => logs.push(s) });
   const ticket = () => db.query("SELECT * FROM ticket_lead WHERE id = 7").get() as any;
-  return { db, dir, repo, gh, watch, ticket, set: (p: any, i: any[] = []) => { pr = p; inline = i; }, down: (v: boolean) => { fail = v; } };
+  return { db, dir, repo, gh, run, watch, ticket, set: (p: any, i: any[] = []) => { pr = p; inline = i; }, down: (v: boolean) => { fail = v; } };
 }
 
 test("new review comments go to REVIEW.md and send the PR back, yours included; the factory's own posts and ones already seen don't", () => {
@@ -160,4 +160,23 @@ test("watching records what GitHub says of the PR: open, draft, then merged", ()
   a.set({ state: "MERGED", comments: [], reviews: [] });
   a.watch("2026-11-21T10:33:00Z");
   expect(a.db.query("SELECT pr_state FROM ticket_repos WHERE ticket = 7").get()).toEqual({ pr_state: "merged" });
+});
+
+test("each poll keeps the PR's checks as history; factory ci reads them on demand and the same instant stores once", () => {
+  const { db, watch, ticket, set, run } = setup();
+  const checks = db.query("SELECT name, conclusion, at FROM ci_checks WHERE ticket = 7 ORDER BY id");
+  set({ state: "OPEN", comments: [], reviews: [], statusCheckRollup: [{ name: "build", conclusion: "SUCCESS" }, { name: "test", conclusion: "FAILURE" }] });
+  watch("2026-11-21T10:30:00Z");
+  watch("2026-11-21T10:40:00Z");
+  expect(checks.all()).toEqual([
+    { name: "build", conclusion: "pass", at: "2026-11-21T10:30:00Z" }, { name: "test", conclusion: "fail", at: "2026-11-21T10:30:00Z" },
+    { name: "build", conclusion: "pass", at: "2026-11-21T10:40:00Z" }, { name: "test", conclusion: "fail", at: "2026-11-21T10:40:00Z" },
+  ]);
+  expect(ticket()).toMatchObject({ pr_ci: "fail", pr_ci_fail: "test" });
+  set({ state: "OPEN", comments: [], reviews: [], statusCheckRollup: [{ name: "build", conclusion: "SUCCESS" }, { name: "test", conclusion: "SUCCESS" }] });
+  const got = ciHistory(db, { run, now: "2026-11-21T10:50:00Z", ticket: 7 });
+  expect(got).toMatchObject([{ ticket: 7, pr: 42, ci: "pass" }]);
+  ciHistory(db, { run, now: "2026-11-21T10:50:00Z" });
+  expect(checks.all().length).toBe(6);
+  expect(ticket()).toMatchObject({ pr_ci: "pass", pr_ci_fail: null });
 });
