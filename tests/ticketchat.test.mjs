@@ -14,7 +14,7 @@ const EMPTY = `data:text/javascript,${encodeURIComponent("export default null;")
 registerHooks({
   resolve(spec, ctx, next) {
     if (fakeFor(spec)) return { url: fakeFor(spec), shortCircuit: true };
-    if (spec === "./sample.js" || spec === "./sample-reviews.js" || spec === "./lib/cli.js" || spec === "../lib/cli.js") return { url: EMPTY, shortCircuit: true };
+    if (spec === "./sample.js" || spec === "./sample-reviews.js" || spec === "./sample-prs.js" || spec === "./lib/cli.js" || spec === "../lib/cli.js") return { url: EMPTY, shortCircuit: true };
     if (spec.startsWith("./lib/") && ctx.parentURL?.includes("/mods/")) return next(new URL(spec.slice(6), LIB).href, ctx);
     if (spec.startsWith("../lib/") && ctx.parentURL?.includes("/mods/")) return next(new URL(spec.slice(7), LIB).href, ctx);
     if (spec === "./chat/host.js" && ctx.parentURL?.includes("/mods/factory-ticket/")) return next(pathToFileURL("mods/factory-chat/chat/host.js").href, ctx);

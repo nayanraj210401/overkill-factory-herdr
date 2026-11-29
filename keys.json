@@ -33,38 +33,45 @@
       "command": "layout.select",
       "args": {
         "stack": "pages",
-        "child": "reviews"
+        "child": "prs"
       }
     },
     "cmd-4": {
       "command": "layout.select",
       "args": {
         "stack": "pages",
-        "child": "overwatch"
+        "child": "reviews"
       }
     },
     "cmd-5": {
       "command": "layout.select",
       "args": {
         "stack": "pages",
-        "child": "blueprint"
+        "child": "overwatch"
       }
     },
     "cmd-6": {
       "command": "layout.select",
       "args": {
         "stack": "pages",
-        "child": "metrics"
+        "child": "blueprint"
       }
     },
     "cmd-7": {
       "command": "layout.select",
       "args": {
         "stack": "pages",
-        "child": "repo-config"
+        "child": "metrics"
       }
     },
     "cmd-8": {
+      "command": "layout.select",
+      "args": {
+        "stack": "pages",
+        "child": "repo-config"
+      }
+    },
+    "cmd-9": {
       "command": "layout.select",
       "args": {
         "stack": "pages",

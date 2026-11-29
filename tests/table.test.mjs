@@ -16,7 +16,7 @@ registerHooks({
   resolve(spec, ctx, next) {
     if (fakeFor(spec)) return { url: fakeFor(spec), shortCircuit: true };
     // A mod's ./lib/ is a copy of lib/ that scripts/sync.sh makes; sample*.js are written there too.
-    if (spec === "./sample.js" || spec === "./sample-reviews.js") return { url: EMPTY, shortCircuit: true };
+    if (spec === "./sample.js" || spec === "./sample-reviews.js" || spec === "./sample-prs.js") return { url: EMPTY, shortCircuit: true };
     if (spec.startsWith("./lib/") && ctx.parentURL?.includes("/mods/")) return next(new URL(spec.slice(6), LIB).href, ctx);
     return next(spec, ctx);
   },
