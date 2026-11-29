@@ -11,6 +11,7 @@ quality floor.
 
 - The decision log and each decision's outcome: tokens, time, rework, ready rules passed
   on the first try, and reverts.
+- The tool calls every session made: how many, which tools, how big their inputs and outputs.
 - The tuned overrides, and experiments between settings.
 - The lesson store.
 
@@ -59,6 +60,29 @@ How to read it:
 - A check catches a repeated review comment best (a lint rule, a test, a ready rule).
   Propose a lesson only when a check can't catch it.
 - Don't propose anything an open request already asks for.
+
+## Tool calls
+
+The digest's `tools` is every recorded call (one row per call, from the agents' transcripts):
+
+- `calls`, `errors`, `output_kb`, and `per_ticket`, the calls a ticket takes on average.
+- `by_tool`: calls, errors and the average output size of each tool.
+- `big_outputs`: the calls whose output was biggest. Every byte of it sits in the agent's context for the rest of the session.
+- `repeats`: a call one ticket made three or more times, so its answer was already in the context.
+- `batch_candidates`: a run of 3 to 5 calls in a row (`run`, by tool and Bash command) that `tickets` different tickets made.
+
+What to propose:
+
+- **A batch script**, for a `batch_candidates` entry that several tickets made. Name the script, the calls it replaces,
+  its arguments, and the one short answer it prints (not the output of every call). One script per run. Never write it:
+  the maintainer does, and your proposal is the spec. Count the saving in the WHY: `times` runs of N calls become `times` calls.
+- **A trimmed output**, for a `big_outputs` entry that is mostly noise (a flag, a filter, `head`): name the call and what to cut.
+- **A lesson**, for a `repeats` entry: what the agent should keep from the first answer instead of asking again.
+- **A fix**, for a tool whose `errors` are a large share of its `calls`.
+
+A script that makes calls fewer but the outputs bigger isn't a saving: weigh `output_kb`, not only `calls`. Before you
+propose a script for a run, make sure the calls in it don't depend on each other's output; if they do, a script can't
+replace them. Don't propose one from a single ticket. `learn.target: tool_calls_per_pr` makes calls the number you move.
 
 ## The memory store
 
