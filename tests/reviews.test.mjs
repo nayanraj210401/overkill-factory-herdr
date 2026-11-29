@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateReviews, parseOutcome, parseReviews, shapeReviews, splitFindings, reviewCount, riskLevel, findingsTally, age, approveAsk, label, key } from "../lib/reviews.js";
+import { validateReviews, parseOutcome, parseReviews, shapeReviews, splitFindings, reviewCount, riskLevel, findingsTally, age, approveAsk, label, key, fitText } from "../lib/reviews.js";
 import { keyAction } from "../lib/keys.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/acme-api/reviews.json", import.meta.url), "utf8"));
@@ -125,4 +125,14 @@ test("a review's tabs read from the PR: findings with votes, story, checks, and 
   assert.match(reviewTab(p, "2"), /\*\*read\*\* Core change: PR body/);
   assert.match(reviewTab(p, "3"), /Evidence|evidence/);
   assert.match(reviewTab(p, "5"), /First round/);
+});
+
+test("a budget is checked, and a PR that doesn't fit reads '⚠ may not fit' with by how much and against what", () => {
+  const doc = copy();
+  const p = doc.prs.find((x) => x.number === 95);
+  assert.equal(fitText(p), "⚠ may not fit: 31k over the 5-hour window");
+  assert.equal(fitText(doc.prs.find((x) => x.number === 88)), null);
+  assert.equal(fitText({ ...p, budget: undefined }), null);
+  p.budget.fits = "no";
+  assert.match(validateReviews(doc)[0], /budget/);
 });

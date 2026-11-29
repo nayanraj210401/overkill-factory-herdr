@@ -363,6 +363,10 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      name TEXT NOT NULL, conclusion TEXT NOT NULL CHECK (conclusion IN ('pass', 'fail', 'running', 'none')), at TEXT NOT NULL,
      UNIQUE (ticket, repo, pr, name, at));
    CREATE INDEX ci_checks_ticket ON ci_checks(ticket, at);`,
+  // Your teams' members (reviews.ts refreshTeams): `gh api user/teams`, then each team's members,
+  // replaced whole once a day (meta review_teams_at). team is "org/slug". review.queue's
+  // requested matches a request for one of these teams; teammates matches their members' PRs.
+  `CREATE TABLE review_team_members (team TEXT NOT NULL, login TEXT NOT NULL, PRIMARY KEY (team, login));`,
 ];
 
 export function open(path: string): Database {

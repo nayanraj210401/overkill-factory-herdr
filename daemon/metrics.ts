@@ -27,6 +27,12 @@ export function planMeters(db: Database, now: Date) {
   return { window_5h: five ?? est.window_5h, week: week ?? est.week, source, as_of: source === "claude" ? r!.at : null };
 }
 
+// The plan's limits in tokens, 0 where none is set: what a fraction of a window is worth.
+export const planLimits = (db: Database) => ({
+  five_hour: Number(getMeta(db, "plan_5h") ?? 0) || tokenCount(readAccount().plan?.limits?.five_hour),
+  week: Number(getMeta(db, "plan_week") ?? 0) || tokenCount(readAccount().plan?.limits?.week),
+});
+
 // Whether the meters have anything to go on: a reading, or limits set by hand.
 export const planKnown = (db: Database) => Boolean(readPlan(planFile())?.five_hour) || limitsSet(db);
 
