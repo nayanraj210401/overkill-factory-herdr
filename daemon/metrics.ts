@@ -147,7 +147,22 @@ export function prQuality(db: Database, ticket: number) {
     change_requests: one("SELECT COUNT(*) AS n FROM comments WHERE ticket = ? AND place = 'changes requested'"),
     rounds: one("SELECT COUNT(*) AS n FROM review_rounds WHERE ticket = ?"),
     ci: ticketCi(db, ticket),
+    tool_calls: one("SELECT COUNT(*) AS n FROM tool_calls WHERE ticket = ?"),
+    tool_errors: one("SELECT COALESCE(SUM(error), 0) AS n FROM tool_calls WHERE ticket = ?"),
+    tool_output_kb: round(one("SELECT COALESCE(SUM(output_bytes), 0) AS n FROM tool_calls WHERE ticket = ?") / 1024, 1),
   };
+}
+
+// What tool outputs added to the context each day, in KB.
+function toolKbPerDay(db: Database, from: Date, dates: string[]) {
+  const rows = db.query("SELECT substr(at, 1, 10) AS day, SUM(output_bytes) AS b FROM tool_calls WHERE at >= ? GROUP BY day").all(from.toISOString()) as { day: string; b: number }[];
+  return dates.map((d) => round((rows.find((r) => r.day === d)?.b ?? 0) / 1024, 1));
+}
+
+// Tool calls per day by tool (toolcalls.ts): one series per tool, a day without calls 0.
+function toolSeries(db: Database, from: Date, dates: string[]) {
+  const rows = db.query("SELECT tool AS k, substr(at, 1, 10) AS day, COUNT(*) AS n FROM tool_calls WHERE at >= ? GROUP BY k, day").all(from.toISOString()) as { k: string; day: string; n: number }[];
+  return [...new Set(rows.map((r) => r.k))].sort().map((k) => ({ name: k, values: dates.map((d) => rows.find((r) => r.k === k && r.day === d)?.n ?? 0) }));
 }
 const orNull = (xs: number[], f: (xs: number[]) => number) => (xs.length ? f(xs) : null);
 
@@ -198,7 +213,7 @@ export function buildMetrics(db: Database, now = new Date(), tokenCap: number | 
     for (const t of [...cur.opened, ...cur.merged, ...prev.opened]) if (!q.has(t.ticket)) q.set(t.ticket, prQuality(db, t.ticket));
     const qOf = (xs: { ticket: number }[]) => xs.map((x) => q.get(x.ticket)!);
     const passes = (xs: { ticket: number }[]) => qOf(xs).map((x) => x.ci).filter((x): x is number => x != null);
-    const meanOn = (xs: { ticket: number }[], k: "comments" | "change_requests") => orNull(qOf(xs).map((x) => x[k]), (v) => round(mean(v), 2));
+    const meanOn = (xs: { ticket: number }[], k: "comments" | "change_requests" | "tool_calls") => orNull(qOf(xs).map((x) => x[k]), (v) => round(mean(v), 2));
     const snaps = db.query(`SELECT c.name, c.conclusion, substr(c.at, 1, 10) AS day, c.ticket, c.repo, c.pr, c.at FROM ci_checks c WHERE c.at >= ? ORDER BY c.at`).all(from.toISOString()) as
       { name: string; conclusion: string; day: string; ticket: number; repo: string; pr: number; at: string }[];
     // A PR's state on a day: its last snapshot that day, all pass (1), any fail (0), or still running (left out).
@@ -226,6 +241,7 @@ export function buildMetrics(db: Database, now = new Date(), tokenCap: number | 
         interactions_per_pr: [cur.interactions_per_pr, prev.interactions_per_pr], revert_rate: [cur.revert_rate, prev.revert_rate],
         comments_per_pr: [meanOn(cur.opened, "comments"), meanOn(prev.opened, "comments")],
         change_requests_per_pr: [meanOn(cur.opened, "change_requests"), meanOn(prev.opened, "change_requests")],
+        tool_calls_per_pr: [meanOn(cur.opened, "tool_calls"), meanOn(prev.opened, "tool_calls")],
         ci_pass_rate: [orNull(passes(cur.opened), (v) => round(mean(v), 3)), orNull(passes(prev.opened), (v) => round(mean(v), 3))],
       },
       prs_opened: cur.opened.length, prs_merged: cur.merged.length,
@@ -245,6 +261,9 @@ export function buildMetrics(db: Database, now = new Date(), tokenCap: number | 
         const ms = cur.merged.filter((m) => onDay(m.at) === d);
         return ms.length ? round(ms.filter((m) => !m.retries).length / ms.length, 3) : null;
       }),
+      tool_calls_per_day: dates.map((d) => meanOn(cur.opened.filter((o) => onDay(o.at) === d), "tool_calls")),
+      tool_output_kb_per_day: toolKbPerDay(db, from, dates),
+      calls_by_tool_per_day: toolSeries(db, from, dates),
       comments_per_day: dates.map((d) => meanOn(cur.opened.filter((o) => onDay(o.at) === d), "comments")),
       change_requests_per_day: dates.map((d) => meanOn(cur.opened.filter((o) => onDay(o.at) === d), "change_requests")),
       ci_pass_rate_per_day: dates.map((d) => orNull(ciOnDay(d), (v) => round(mean(v), 3))),
