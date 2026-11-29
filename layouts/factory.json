@@ -54,7 +54,7 @@
           "id": "sidebar-menu",
           "type": "block",
           "size": {
-            "px": 310
+            "px": 340
           },
           "content": {
             "mod": "factory-menu"
@@ -178,6 +178,13 @@
               "type": "block",
               "content": {
                 "mod": "factory-config"
+              }
+            },
+            {
+              "id": "inbox",
+              "type": "block",
+              "content": {
+                "mod": "factory-inbox"
               }
             },
             {
