@@ -1,9 +1,9 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, exec, checking, watchFolder } from "herdr";
-import { shapePrs, key, age, ciMark, ciText, summaryText, timelineRows, needsYou, CHIPS, SORTS, TABS } from "./lib/prs.js";
+import { shapePrs, key, age, ciMark, ciText, summaryText, timelineRows, needsYou, CHIPS, SORTS, TABS } from "./lib/prlist.js";
 import { keyAction, clamp } from "./lib/keys.js";
-import { readPrs, root, allOn } from "./lib/store.js";
+import { readPrs, root, repoFilter } from "./lib/store.js";
 
 // The Pull requests page (ticket #10018, the owner's prototype): PRs grouped Authored / Review
 // requested / Others with search, filter chips, sort; the opened PR beside it with Summary and
@@ -125,10 +125,10 @@ export default class FactoryPrs extends View {
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .child(Input.new(this.input).flex_1().h_full().text_size(12.5).text_color(t.foreground)))
         .child(pill("sort", `Sort: ${this.sort}`, false, () => this.nextSort()))
-        .child(div().flex_none().text_size(11.5).text_color(t.dim).child(allOn() ? "All factories" : "This factory")))
+        .child(div().flex_none().text_size(11.5).text_color(t.dim).child(repoFilter() ? "This repo" : "This factory")))
       .child(h_flex().gap(6).flex_wrap().children(CHIPS.map((c) => pill(`chip-${c}`, c, this.chips.has(c), () => this.toggle(c)))))
       .when(!!error, (el) => el.child(div().p(12).text_color(t.dim).child(error)))
-      .when(!doc && !error, (el) => el.child(div().p(12).text_color(t.dim).child("No prs.json yet: the factory's PR data layer writes it.")))
+      .when(!doc && !error, (el) => el.child(div().p(12).text_color(t.dim).child("No pull requests yet: the factory's PR sync hasn't written any.")))
       .when(!!doc, (el) => el.child(h_flex().flex_1().min_h_0().gap(12)
         .child(list.when(!!sel, (l) => l.w(380).flex_none()).when(!sel, (l) => l.flex_1()))
         .when(!!sel, (el2) => el2.child(detail(sel)))));

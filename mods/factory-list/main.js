@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { theme, run, setShared, shared, readTextFile, watchFolder, checking, props, exec, notify } from "herdr";
-import { FILTERS, filterTickets, countBy, groupOf, repoBadge, subtitle, prLinks, prColor, warnMark, compact } from "./lib/model.js";
+import { FILTERS, filterTickets, countBy, groupOf, repoBadge, subtitle, oneLine, prLinks, prColor, warnMark, compact } from "./lib/model.js";
 import { validateRuns, kindCounts, filterRuns, duration, runWhat, startedAt, runModel } from "./lib/runs.js";
 import { STACK } from "./lib/pages.js";
 import { keyAction, clamp } from "./lib/keys.js";
@@ -9,7 +9,7 @@ import { status, act, root, pickTicket, allOn, allFactories, repoFilter, pickRai
 import { scopeStatus } from "./lib/scope.js";
 import { RowMenu } from "./lib/rowmenu.js";
 
-const runTitle = (r) => (r.ticket == null ? r.title : `#${r.ticket} ${r.title}`);
+const runTitle = (r) => oneLine(r.ticket == null ? r.title : `#${r.ticket} ${r.title}`);
 const open = (id) => { pickTicket(id); run("layout.select", { stack: STACK, child: "ticket" }); };
 // Under All factories a row is another factory's: switch to it (the rail's path), then open it there.
 const openRow = (x) => (x.factory ? pickRail({ name: x.factory }) : open(x.id));
@@ -214,7 +214,7 @@ export default class FactoryList extends View {
             .child(h_flex().flex_1().min_w_0().gap(8).items_center()
               .child(div().size(7).flex_none().rounded_full().bg(done ? t.done : t[DOT[g]]).opacity(done ? 0.5 : 1))
               .child(div().id(`title-${rid}`).flex_1().min_w_0().truncate().text_color(done ? t.muted : t.foreground)
-                .tooltip(`#${x.id} ${x.title}`).child(`#${x.id} ${x.title}`))
+                .tooltip(oneLine(`#${x.id} ${x.title}`, 300)).child(oneLine(`#${x.id} ${x.title}`)))
               .when(!!warnMark(x), (el) => el.child(div().flex_none().px(6).rounded(8).text_size(11).border(1).border_color(t.blocked).text_color(t.blocked).child(warnMark(x))))
               .when(!all && !!repoBadge(s, x), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(repoBadge(s, x))))
               .child(this.menu.dots(t, { rid, ticket: x, all, open: () => openRow(x) })))

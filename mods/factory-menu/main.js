@@ -5,14 +5,14 @@ import { PAGES, STACK, activePage } from "./lib/pages.js";
 import { reviewCount } from "./lib/reviews.js";
 import { status, readReviews, readPrs, root, allOn } from "./lib/store.js";
 import { v2UI } from "./lib/model.js";
-import { badgeCount } from "./lib/prs.js";
+import { badgeCount } from "./lib/prlist.js";
 import { needsOne } from "./lib/scope.js";
 
 // The factory menu at the foot of the sidebar. The highlight comes from the
 // live layout, so the ⌘ keys and clicks agree. Reviews carries a count of teammates' PRs waiting.
 export default class FactoryMenu extends View {
   init(_props, cx) {
-    this.prs = null; // prs.json's doc, for the Pull requests badge
+    this.prs = null; // status.json prs, for the Pull requests badge
     this.reviews = null; // reviews.json's doc, the Reviews page's data; null falls back to status.json's count
     cx.spawn(async (cx) => {
       for (;;) {

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { oneLine } from "../lib/model.js";
 import { railView, initials, uniqueInitials, waitingOf, needsChip, avatarColor, allScope, EVERY, sidebarView, waitingLine, workingLine, quietLine, elapsed, age, tickMs, rowTitle, SETTLED_MAX, threadTarget, chatUnread, seenNext } from "../lib/sidebar.js";
 
 const status = JSON.parse(readFileSync(new URL("../fixtures/acme-api/status.json", import.meta.url)));
@@ -63,10 +64,11 @@ test("a cloud ticket says so, a plan-stopped one says when it resumes, one with 
   assert.equal(elapsed(null, now), null, "no stage start: no timer");
 });
 
-test("a long title is kept whole for the row (the mod truncates it) and stays out of the second line", () => {
+test("a long title is capped to one line for the row and stays out of the second line", () => {
   const long = "Rebuild the search index without downtime ".repeat(10);
   const v = view([ticket({ id: 9, title: long, state: "running", stage: "implement", agent: "builder" })]);
-  assert.equal(rowTitle(v.working[0]), `#9 ${long}`);
+  assert.equal(rowTitle(v.working[0]), oneLine(`#9 ${long}`));
+  assert.equal(rowTitle(v.working[0]).length, 140);
   assert.equal(v.working[0].sub, "builder · implement");
 });
 

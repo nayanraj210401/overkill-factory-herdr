@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
+import { oneLine } from "../lib/model.js";
 
 // Runs the Tickets page's and the sidebar's real render() against tests/fake-gpui.mjs, with a
 // ticket whose title is 300+ characters of mixed CJK, emoji and Latin text and a full set of
@@ -71,10 +72,10 @@ for (const width of [1400, 700]) {
     const long = rowNodes.find((r) => r.calls.id[0] === `row-${id}`);
     const titleCol = long.kids[0].node;
     assert.ok(titleCol.used <= titleCol.width + 0.5, "title, warning and repo badge fit the Ticket column");
-    const [{ n: title }] = find(titleCol, (n) => text(n) === `#${id} ${LONG}`);
+    const [{ n: title }] = find(titleCol, (n) => text(n) === oneLine(`#${id} ${LONG}`));
     assert.ok(textWidth(text(title)) > title.width, "the title is wider than its cell");
     assert.ok("truncate" in title.calls, "so it is truncated with an ellipsis");
-    assert.equal(title.calls.tooltip?.[0], `#${id} ${LONG}`, "and the full title shows on hover");
+    assert.equal(title.calls.tooltip?.[0], oneLine(`#${id} ${LONG}`, 300), "and a longer cut shows on hover");
     for (const label of titleCol.kids.map((k) => k.node).slice(2)) {
       assert.ok(label.x >= right(title) - 0.5 && right(label) <= right(titleCol) + 0.5, `label "${text(label)}" stays in the Ticket column`);
       assert.ok("flex_none" in label.calls, "labels never shrink");
@@ -104,7 +105,7 @@ test("Runs view: a long run title is truncated in its column, which lines up wit
   const row = rows.kids[0].node;
   row.kids.forEach((k, i) => assert.equal(Math.round(k.node.x), Math.round(header.kids[i].node.x)));
   assert.ok(row.used <= row.width + 0.5);
-  assert.equal(row.kids[0].node.calls.tooltip?.[0], `#7 ${LONG}`);
+  assert.equal(row.kids[0].node.calls.tooltip?.[0], oneLine(`#7 ${LONG}`));
 });
 
 test("sidebar: a long title is truncated and its labels stay inside the 260px sidebar", () => {
@@ -119,7 +120,7 @@ test("sidebar: a long title is truncated and its labels stay inside the 260px si
   assert.ok(line.used <= line.width + 0.5, `the title line fits (${line.used} > ${line.width})`);
   assert.ok(right(line) <= 260);
   const title = line.kids[1].node;
-  assert.ok("truncate" in title.calls && title.calls.tooltip?.[0] === `#${id} ${LONG}`);
+  assert.ok("truncate" in title.calls && title.calls.tooltip?.[0] === oneLine(`#${id} ${LONG}`));
 });
 
 test("sidebar: the repo rail is 56px at the left edge, with All factories first, an icon per factory and the add button; the list keeps the rest", () => {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setRepo, setWork } from "./db.ts";
 import { buildStatus } from "./status.ts";
-import { buildMetrics, findReverts, setPlan } from "./metrics.ts";
+import { buildMetrics, findReverts, prQuality, setPlan } from "./metrics.ts";
 import type { Run } from "./runner.ts";
 import { validateMetrics } from "../lib/metrics.js";
 
@@ -137,5 +137,27 @@ test("metrics.json: review comments, change requests and CI per PR and per day, 
   expect(r.ci_by_check).toEqual([{ name: "test", fails: 1, rate: 0.5 }]);
   expect(r.recent_prs.map((x: any) => x.ticket)).toEqual([3, 1, 2]); // reverted, then CI failed, then the rest
   expect(r.recent_prs[1]).toMatchObject({ ticket: 1, comments: 3, change_requests: 1, rounds: 1, ci_pass: false, first_try: true, reverted: false });
+  expect(validateMetrics(buildMetrics(db, now))).toEqual([]);
+});
+
+test("metrics.json: tool calls per PR, per day by tool, and the output they added", () => {
+  const db = db0();
+  const now = new Date("2026-11-21T12:00:00Z");
+  const at = (h: number) => new Date(now.getTime() - h * 3600e3).toISOString();
+  for (const id of [1, 2]) {
+    db.query("INSERT INTO tickets (id, title, blueprint, state, updated_at) VALUES (?, 'x', 'feature', 'merged', ?)").run(id, at(0));
+    db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'daemon', ?, ?)").run(id, `opened PR #${id}`, at(1));
+  }
+  const call = (id: string, ticket: number, tool: string, bytes: number, error = 0) =>
+    db.query("INSERT INTO tool_calls (id, ticket, at, tool, input, input_bytes, output_bytes, error) VALUES (?, ?, ?, ?, 'x', 1, ?, ?)").run(id, ticket, at(2), tool, bytes, error);
+  for (const n of [1, 2, 3, 4]) call(`a${n}`, 1, "Bash", 1024);
+  call("a5", 1, "Read", 2048, 1);
+  call("b1", 2, "Bash", 0);
+  expect(prQuality(db, 1)).toMatchObject({ tool_calls: 5, tool_errors: 1, tool_output_kb: 6 });
+  const r = (buildMetrics(db, now).ranges as any)["7"];
+  expect(r.headline.tool_calls_per_pr).toEqual([3, null]); // 5 and 1
+  expect(r.tool_calls_per_day.at(-1)).toBe(3);
+  expect(r.tool_output_kb_per_day.at(-1)).toBe(6);
+  expect(r.calls_by_tool_per_day).toEqual([{ name: "Bash", values: [0, 0, 0, 0, 0, 0, 5] }, { name: "Read", values: [0, 0, 0, 0, 0, 0, 1] }]);
   expect(validateMetrics(buildMetrics(db, now))).toEqual([]);
 });

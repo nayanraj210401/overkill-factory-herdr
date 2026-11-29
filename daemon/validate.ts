@@ -32,7 +32,7 @@ const ARTIFACTS: Rule = { object: { as: { enum: ["artifact", "doc", "off"] }, pu
 const LEVEL: Rule = { object: { output: { enum: ["pending", "submit"] } } };
 const REVIEW_LEVELS: Rule = { object: { low: LEVEL, medium: LEVEL, high: LEVEL } };
 const TICKET_SOURCE = { enum: ["github", "linear", "local"] };
-const LEARN_TARGETS = ["cost_per_pr", "time_to_pr", "interactions_per_pr", "review_rounds_per_pr", "ci_pass_rate"];
+const LEARN_TARGETS = ["cost_per_pr", "time_to_pr", "interactions_per_pr", "review_rounds_per_pr", "tool_calls_per_pr", "ci_pass_rate"];
 
 // What a stage runs. A shared step (steps/<name>.yaml, daemon/steps.ts) holds the same fields
 // and a description; a stage naming it with `step:` keeps the graph and may override any field.

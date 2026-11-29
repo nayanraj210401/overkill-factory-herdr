@@ -24,6 +24,7 @@ import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
 import { login, newTicket, pollQueue } from "./intake.ts";
 import { approvePr, pollReviews, writeReviews } from "./reviews.ts";
+import { syncPrs } from "./prsync.ts";
 import { autoStartReviews, startReview } from "./review-run.ts";
 import { postReview } from "./review-post.ts";
 import { settleReviews } from "./review-outcomes.ts";
@@ -32,6 +33,7 @@ import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup }
 import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, promoteOverrides, runLearner } from "./learner.ts";
 import { noteAttention, waiting } from "./attention.ts";
 import { ciHistory, watchPrs } from "./watch.ts";
+import { batchCandidates, toolStats } from "./toolcalls.ts";
 import { dropEffects, dropped, followIssues, reportBlocked } from "./lifecycle.ts";
 import { judge } from "./comments.ts";
 import { disagreements, examples, label, pushbackGate, runAgreement } from "./agreement.ts";
@@ -133,7 +135,8 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   learn undo <key> | learn list      drop an override / show the active ones beside the file's value
   learn export                       print the edits that make the overrides permanent, as a patch (never writes .factory/; the maintainer applies it)
   learn suggest <the change…> --why <evidence>  the learner asks the maintainer for a change outside learn.tunable, with its evidence
-  learn digest [--json]              what the learner agent reads: outcomes by setting, the target's trend, lessons, repeated comments
+  learn digest [--json]              what the learner agent reads: outcomes by setting, the target's trend, lessons, repeated comments, tool calls
+  tools [ticket] [--json]            tool calls recorded from the agents' transcripts: by tool, big outputs, repeats, runs a script could batch
   learn run                          run the learner agent now (budget.learning, warmup and learn.pause_above still apply)
   learn restore <id>                 undo the daily lesson upkeep (or lesson retire): a merged lesson takes its hits back, a retired one goes back into briefs
   lesson add <area> <text…> [--source s]  a lesson for code matching the area glob (src/auth/**); loaded when a ticket touches it
@@ -560,6 +563,18 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       if (!Number.isInteger(Number(sub)) || !Number.isInteger(n) || n < 1) throw new Error("usage: factory label <id> C<n> fix|pushback|escalate");
       change(db, () => label(db, { ticket: Number(sub), n, verdict, now: now() }));
       log(`#${sub}: C${n} labelled ${verdict}; factory agreement uses it`);
+    } else if (cmd === "tools") {
+      // Tool calls (toolcalls.ts): one ticket's, or every ticket's with the runs a script could batch.
+      const id = sub === undefined ? null : Number(sub);
+      if (id !== null && !Number.isInteger(id)) throw new Error("usage: factory tools [ticket] [--json]");
+      const s = toolStats(db, id);
+      const batch = id === null ? batchCandidates(db) : [];
+      if (json) return log(JSON.stringify({ ...s, batch_candidates: batch }));
+      log(`${id === null ? "all tickets" : `#${id}`}: ${s.calls} calls, ${s.errors} errors, ${s.output_kb} KB of output`);
+      for (const t of s.by_tool) log(`  ${t.tool}: ${t.calls} calls, ${t.errors} errors, ${t.avg_output_kb} KB each`);
+      for (const b of s.big_outputs) log(`  big: ${b.tool} ${b.input} (${b.output_kb} KB)`);
+      for (const r of s.repeats) log(`  repeated ${r.times}x: ${r.tool} ${r.input}`);
+      for (const b of batch) log(`  batch: ${b.run.join(" > ")} (${b.times} times in ${b.tickets} tickets)`);
     } else if (cmd === "ci") {
       const id = sub === undefined ? undefined : Number(sub);
       if (id !== undefined && !Number.isInteger(id)) throw new Error("usage: factory ci [id]");
@@ -980,6 +995,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         if (json) return log(JSON.stringify(d));
         log(`learn.target: ${d.target} · ${d.tickets.merged} merged of ${d.tickets.finished} finished · revert rate ${Math.round(d.tickets.revert_rate * 100)}%`);
         for (const t of d.trend) log(`  ${t.tickets}: ${t.value ?? "–"} (${t.n})`);
+        log(`tool calls: ${d.tools.calls}${d.tools.per_ticket != null ? ` (${d.tools.per_ticket} a ticket)` : ""}, ${d.tools.errors} errors, ${d.tools.batch_candidates.length} batch candidate${d.tools.batch_candidates.length === 1 ? "" : "s"}`);
         for (const x of d.settings) log(`  ${x.key} = ${x.value}: ${x.merged}/${x.tickets} merged, ${x.reverted} reverted, target ${x.target ?? "–"}`);
         const due = learnerDue(db, lead.path, new Date());
         log(`next run: ${due.due ? (learnerHold(db, lead.path, new Date()) ?? `due (${due.why})`) : due.why}`);
@@ -1296,6 +1312,14 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     setMeta(db, "issues_read_at", nowIso); // outside the change: a failing gh waits a minute too
     try { change(db, () => { readIssueAnswers(db, { dir: p.dir, repo: repoDir, run, now: nowIso, log }); }); }
     catch (e) { log(`factory: reading issue answers: ${(e as Error).message}`); }
+  }
+  // PRs and issues for status.json (prsync.ts), once a minute. The clock is written first, outside the
+  // lock, so a failing gh or a locked database waits its turn instead of stalling the tick.
+  const lastPrs = getMeta(db, "prsync_at");
+  if (!lastPrs || Date.now() - Date.parse(lastPrs) >= 60_000) {
+    setMeta(db, "prsync_at", nowIso);
+    try { syncPrs(db, { repos: listRepos(db), run, now: nowIso, log }); }
+    catch (e) { log(`factory: syncing PRs and issues: ${(e as Error).message}`); }
   }
   // Transcript chunks (recall.ts), once a minute: sessions not indexed yet (from before layer 2,
   // or ended while Claude was still writing), then chunks of tickets settled memory.chunk_days ago.

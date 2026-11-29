@@ -125,3 +125,16 @@ test("a malformed reviews section is named", () => {
   delete bad.ranges["30"].reviews.verdicts.agreed;
   assert.deepEqual(validateMetrics(bad), ["ranges.7.reviews.minutes_per_day: needs one number per day", "ranges.30.reviews.verdicts.agreed: needs a number"]);
 });
+
+test("tool-call cards: per PR on Throughput, output and calls by tool on Cost; absent in an older metrics.json", () => {
+  const days = ["2026-11-20", "2026-11-21"];
+  const r = { ...doc.ranges["7"], days, merged_per_day: [0, 0], first_try_per_day: [null, null],
+    headline: { ...doc.ranges["7"].headline, tool_calls_per_pr: [42, 50] }, tool_calls_per_day: [40, 44], tool_output_kb_per_day: [10.5, 20],
+    calls_by_tool_per_day: [{ name: "Bash", values: [3, 4] }, { name: "Read", values: [1, 1] }] };
+  const cards = Object.fromEntries(chartsFor(r).map((c) => [c.id, c]));
+  assert.deepEqual([cards["tool-calls"].tab, cards["tool-calls"].value], ["Throughput", "42"]);
+  assert.deepEqual([cards["tool-output"].tab, cards["tool-output"].value], ["Cost", "31 KB"]);
+  assert.deepEqual([cards["calls-by-tool"].kind, cards["calls-by-tool"].value, cards["calls-by-tool"].series.length], ["stacked", "9", 2]);
+  assert.equal(validateMetrics({ ranges: { 7: { ...r, tool_calls_per_day: [1] } } }).filter((e) => e.includes("tool_calls_per_day")).length, 1);
+  assert.equal(chartsFor(doc.ranges["7"]).some((c) => c.id.startsWith("tool-")), false);
+});

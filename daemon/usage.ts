@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { parseToolCalls, recordToolCalls } from "./toolcalls.ts";
 
 // $ per million tokens (claude-api reference, checked 2026-11-21). Cache writes are
 // 1.25x input (5-minute TTL) and 2x (1-hour). Haiku 5.5's cache-read rate isn't
@@ -132,7 +133,9 @@ export function recordUsage(db: Database, log: (s: string) => void = () => {}) {
       if (seen.get(file) === stamp) continue;
       seen.set(file, stamp);
       changed = true;
-      for (const u of parseTranscript(readFileSync(file, "utf8"))) record(t.id, u);
+      const text = readFileSync(file, "utf8");
+      for (const u of parseTranscript(text)) record(t.id, u);
+      recordToolCalls(db, t.id, parseToolCalls(text), (at) => (sessionAt.get(t.id, at) as { id: number } | null)?.id ?? null);
     }
     if (changed) touched.add(t.id);
   }
