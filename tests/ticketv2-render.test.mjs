@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
+import { fakeFor } from "./fake-gpui.mjs";
 
 // Runs the V2 Ticket page's real render() (mods/factory-ticket/v2.js) against tests/fake-gpui.mjs
 // for the prototype's four states, and checks each draws what its design says.
@@ -11,7 +12,7 @@ const LIB = pathToFileURL("lib/").href;
 const EMPTY = `data:text/javascript,${encodeURIComponent("export default null;")}`;
 registerHooks({
   resolve(spec, ctx, next) {
-    if (spec === "gpui-kit" || spec === "gpui-base" || spec === "herdr") return { url: FAKE, shortCircuit: true };
+    if (fakeFor(spec)) return { url: fakeFor(spec), shortCircuit: true };
     if (spec === "./sample.js" || spec === "./sample-reviews.js" || spec === "./lib/cli.js") return { url: EMPTY, shortCircuit: true };
     if (spec.startsWith("./lib/") && ctx.parentURL?.includes("/mods/")) return next(new URL(spec.slice(6), LIB).href, ctx);
     // The page's copy of factory-chat's view (scripts/sync.sh puts it in factory-ticket/chat/), and its ../lib/.
