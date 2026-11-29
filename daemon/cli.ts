@@ -25,6 +25,7 @@ import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./ac
 import { login, newTicket, pollQueue } from "./intake.ts";
 import { approvePr, pollReviews, writeReviews } from "./reviews.ts";
 import { autoStartReviews, startReview } from "./review-run.ts";
+import { postReview } from "./review-post.ts";
 import { backup, closeRetiredRequests, liveMaintainer, maintainer as startMaintainer, restore } from "./maintainer.ts";
 import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup } from "./cleanup.ts";
 import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, promoteOverrides, runLearner } from "./learner.ts";
@@ -157,6 +158,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   agreement [--dry-run] [--json]     re-judge your past review comments with review.judge_model and record how often it matches you (--dry-run counts them)
   review approve <owner/repo>#<n>    approve a PR waiting on you (gh pr review --approve) and take it out of reviews.json (#<n>: this factory's repos)
   review run <owner/repo>#<n> [--story-only] [--anyway]  start the peer review of a queued PR: a ticket on review.blueprint, in a read-only checkout (--anyway skips the budget hold)
+  review post <owner/repo>#<n>       post the reviewer agent's findings as your pending review (review.levels.<level>.output: submit sends it as you)
   verdict <id> holdout|review pass|fail [detail…] [--by voter]  a checker's or reviewer's verdict
   artifact <id> <file> <url>         record where an agent shared a ticket file on claude.ai (artifacts: in factory.yaml); --fail <why> logs a publish that failed
   decide <ticket> <who> <what> [why] log a decision
@@ -1074,14 +1076,19 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       change(db, () => { added = pollQueue(db, { queue, repo: needLead(db).slug, run: sh, now: now() }); });
       log(added.length ? `added ${added.map((n) => `#${n}`).join(", ")} to grooming` : "no new issues in the queue");
     } else if (cmd === "review") {
-      // Approve a PR waiting on you, from the Reviews page's a key or by hand; or start its review.
-      const m = (sub === "approve" || sub === "run" ? rest[0] ?? "" : "").match(/^(?:([^/\s#]+\/[^\s#]+))?#(\d+)$/);
-      if (!m || (sub !== "approve" && sub !== "run")) throw new Error("usage: factory review approve|run <owner/repo>#<n> [--story-only] [--anyway], like factory review run acme/api#88");
+      // Approve a PR waiting on you, from the Reviews page's a key or by hand; start its review; or post the agent's review of it.
+      const m = (sub === "approve" || sub === "run" || sub === "post" ? rest[0] ?? "" : "").match(/^(?:([^/\s#]+\/[^\s#]+))?#(\d+)$/);
+      if (!m || (sub !== "approve" && sub !== "run" && sub !== "post")) throw new Error("usage: factory review approve|run|post <owner/repo>#<n> [--story-only] [--anyway], like factory review run acme/api#88");
       const slug = m[1] ?? needLead(db).slug;
       if (sub === "run") {
         let r: any = null;
         change(db, () => { r = startReview(db, { dir: p.dir, slug, number: Number(m[2]), storyOnly: rest.includes("--story-only"), force: rest.includes("--anyway") }); });
         log(`${slug}#${m[2]} is being reviewed as #${r.id}${r.terminal ? `: agent in ${r.terminal}` : ""}`);
+      } else if (sub === "post") {
+        const r = postReview(db, { slug, number: Number(m[2]), dir: p.dir, run: sh, now: now(), log, commit: (fn) => change(db, fn) });
+        log(r.output === "submit"
+          ? `${slug}#${m[2]} reviewed as you (${r.event}, ${r.level} risk)`
+          : `${slug}#${m[2]}: your pending review is on GitHub (${r.level} risk, ${r.inline} inline comment${r.inline === 1 ? "" : "s"}); open the PR to adjust and submit it`);
       } else {
         approvePr(db, { slug, number: Number(m[2]), run: sh, now: now(), commit: (fn) => change(db, fn) });
         log(`${slug}#${m[2]} approved; it leaves reviews.json on the next write`);

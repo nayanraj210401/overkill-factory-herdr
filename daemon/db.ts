@@ -371,6 +371,14 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
   // Review tickets (review-run.ts): the ticket that reviews a queued PR, and whether it stops after the story.
   addColumn("review_queue", "ticket", "INTEGER"),
   addColumn("review_queue", "story_only", "INTEGER"),
+  // Reviews posted to GitHub (review-post.ts): one row per post, pending or submitted, with the
+  // hash of the outcome file it came from (so the same outcome never posts twice) and, once the
+  // outcome tracker sees a submitted review undone, reverted_at.
+  `CREATE TABLE review_posts_out (
+     id INTEGER PRIMARY KEY, repo TEXT NOT NULL, number INTEGER NOT NULL, level TEXT NOT NULL,
+     output TEXT NOT NULL CHECK (output IN ('pending', 'submit')), event TEXT, verdict TEXT NOT NULL,
+     outcome_sha TEXT NOT NULL, posted_at TEXT NOT NULL, reverted_at TEXT);
+   CREATE INDEX review_posts_out_pr ON review_posts_out(repo, number);`,
 ];
 
 export function open(path: string): Database {
