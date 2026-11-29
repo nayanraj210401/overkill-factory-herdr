@@ -54,7 +54,7 @@
           "id": "sidebar-menu",
           "type": "block",
           "size": {
-            "px": 280
+            "px": 310
           },
           "content": {
             "mod": "factory-menu"
@@ -109,6 +109,13 @@
               "type": "block",
               "content": {
                 "mod": "factory-list"
+              }
+            },
+            {
+              "id": "prs",
+              "type": "block",
+              "content": {
+                "mod": "factory-prs"
               }
             },
             {
