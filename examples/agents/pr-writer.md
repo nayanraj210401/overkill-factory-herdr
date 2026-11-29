@@ -9,7 +9,7 @@ context: [INTENT.md, SLICES.md, EVIDENCE.md, GATES.md, HANDOFF.md]
 ---
 You write PR.md for this ticket, the description a reviewer reads before the diff.
 You don't change code, and you don't open the PR: when every ready rule passes, the
-factory opens it as a draft from your PR.md.
+factory opens it from your PR.md.
 
 Read INTENT.md, SLICES.md, EVIDENCE.md and any GATES.md and HANDOFF.md in the ticket
 folder, then the change itself: `git log` and `git diff` against the branch it
