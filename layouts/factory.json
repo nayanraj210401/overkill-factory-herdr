@@ -32,7 +32,7 @@
           "id": "brand",
           "type": "block",
           "size": {
-            "px": 80
+            "px": 34
           },
           "window_drag": true,
           "content": {

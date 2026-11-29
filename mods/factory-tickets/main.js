@@ -193,13 +193,11 @@ export default class FactoryTickets extends View {
         .child(div().absolute().bottom(-3).right(-3).size(9).rounded_full().border_2().border_color(t.raised).bg(it.daemon ? t.done : t.dim))))
       .child(div().id("rail-add").size(34).flex_none().rounded(9).border_1().border_dashed().border_color(t.border).cursor_pointer().flex().items_center().justify_center().text_color(t.dim)
         .hover((st) => st.bg(t.hover)).tooltip("Switch or add a factory (⌘K)").on_click(openPicker).child("+"));
-    // Under the brand: the shown factory (or All factories), its repo · branch, and the daemon line.
+    // Under the brand: the shown factory (or All factories) and its repo · branch.
     const h = rail.header;
     const head2 = v_flex().id("rail-header").px(8).pt(8).pb(2).gap(1)
       .child(div().truncate().text_size(14).font_semibold().text_color(t.foreground).child(h.title))
-      .when(!!h.sub, (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(h.sub)))
-      .when(!!h.daemon, (el) => el.child(h_flex().gap(6).items_center().pt(2).text_size(11.5).text_color(t.muted)
-        .child(div().size(7).flex_none().rounded_full().bg(h.daemon.on ? t.done : t.dim)).child(div().truncate().child(h.daemon.text))));
+      .when(!!h.sub, (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(h.sub)));
     const waiting = [
       head("waiting", "Waiting on you", v.waiting.length, t.blocked),
       ...rows(v.waiting),
