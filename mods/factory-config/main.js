@@ -33,6 +33,7 @@ export default class FactoryConfig extends View {
     // `factory config get V2_UI --json`: undefined until asked; `herdr-app check` draws it off.
     this.newUI = checking() ? { account: false, factory: null, repo: null } : undefined;
     this.newSidebar = checking() ? { account: false, factory: null, repo: null } : undefined;
+    this.editors = undefined; // `factory config editors --json`; undefined until asked
     this.switchBusy = {};
     this.handle = cx.focus_handle();
     this.checkBusy = false; // the factory check is out
@@ -88,6 +89,8 @@ export default class FactoryConfig extends View {
       const [ui, sidebar] = await Promise.all([one("V2_UI"), one("V2_SIDEBAR")]);
       this.newUI = ui;
       this.newSidebar = sidebar;
+      const ed = await this.account(["config", "editors", "--json"]).catch(() => null);
+      try { this.editors = ed?.code === 0 ? JSON.parse(ed.stdout.trim().split("\n").pop()) : null; } catch { this.editors = null; }
       cx.notify();
     });
   }
@@ -279,6 +282,25 @@ export default class FactoryConfig extends View {
         .child(div().flex_none().text_size(12).text_color(t.muted).child(a.ticket ? `about #${a.ticket}` : a.delivered ? "delivered" : "waiting"))));
   }
 
+  // Config > Editors: the IDEs `factory open` and the Open in IDE menus use, each with its command;
+  // a click makes one the default. Commands change with `factory config editor command <ide> <cmd>`.
+  editorsCard(t) {
+    const e = this.editors;
+    if (!e) return null;
+    const pick = (name) => (_e, cx) => cx.spawn(async (cx) => {
+      const r = await this.account(["config", "editor", "default", name]).catch((x) => ({ code: 1, stderr: String(x) }));
+      if (r.code !== 0) notify({ title: "Default IDE: the change failed", body: (r.stderr || r.stdout).trim(), level: "error" });
+      this.loadNewUI(cx);
+    });
+    return v_flex().id("editors").flex_none().p(8).gap(2).rounded(10).bg(t.surface).border(1).border_color(t.border)
+      .child(h_flex().px(8).pb(4).gap(8).child(div().text_size(11).text_color(t.dim).child("EDITORS"))
+        .child(div().text_size(11).text_color(t.muted).child(`Open in IDE · click one to make it the default${e.default ? "" : " (none yet)"} · edit a command: factory config editor command <ide> <cmd>`)))
+      .children(Object.entries(e.commands).map(([name, cmd]) => h_flex().id(`editor-${name}`).h(24).px(8).gap(10).items_center().cursor_pointer().on_click(pick(name))
+        .child(div().w(14).flex_none().text_color(t.done).child(name === e.default ? "▸" : ""))
+        .child(div().w(70).flex_none().text_color(name === e.default ? t.foreground : t.muted).child(name))
+        .child(div().flex_1().min_w_0().truncate().text_size(12).text_color(t.dim).child(cmd))));
+  }
+
   // Which claude every factory session runs (claude.path in config.yaml, else the newest
   // found), and the others on this machine. Changing it goes through Overwatch like any config.
   claudeCard(t, c) {
@@ -358,7 +380,7 @@ export default class FactoryConfig extends View {
     // neither the file list nor the file view grows past the window. overflow_y_scroll, not
     // _scrollbar: the scrollbar kind fills its max_h (or a parent's height) instead of its
     // content, which left an empty band under a lone Claude card.
-    return v_flex().size_full().min_h(0).gap(8).text_size(13).child(this.daemonBar(t)).child(this.updatesBar(t)).child(this.newUICard(t))
+    return v_flex().size_full().min_h(0).gap(8).text_size(13).child(this.daemonBar(t)).child(this.updatesBar(t)).child(this.newUICard(t)).when(Boolean(this.editors), (c) => c.child(this.editorsCard(t)))
       .when(cards, (el) => el.child(v_flex().id("config-cards").flex_none().max_h(260).gap(8).overflow_y_scroll()
         .when(Boolean(status()?.claude?.found?.length), (c) => c.child(this.claudeCard(t, status().claude)))
         .when(notes.length > 0, (c) => c.child(this.pendingCard(t, notes)))
