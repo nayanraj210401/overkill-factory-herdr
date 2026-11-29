@@ -66,6 +66,9 @@ test("pending by default: no event, inline comment on the line, verdict first in
   // the full record, noise included, stays on disk; the queue says a pending review is there
   expect(readFileSync(join(s.dir, "reviews/acme-api-7.REVIEW-DRAFT.md"), "utf8")).toContain("trailing space");
   expect((s.db.query("SELECT pending_review FROM review_queue WHERE number = 7").get() as any).pending_review).toBe(1);
+  // what was posted reaches the memory store, so the outcome tracker can settle it
+  const rows = s.db.query("SELECT kind, ref, outcome FROM memories WHERE repo = 'acme/api' AND pr = 7 ORDER BY id").all() as any[];
+  expect(rows).toEqual([{ kind: "verdict", ref: null, outcome: null }, { kind: "review-comment", ref: "src/retry.ts:12", outcome: null }]);
 });
 
 test("submit sends the agent's verdict as an event; approve only at low, else a comment", () => {
