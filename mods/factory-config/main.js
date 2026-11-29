@@ -1,6 +1,6 @@
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, exec, watchFolder, checking, notify, home, appHome } from "herdr";
+import { theme, exec, run, updates, watchFolder, checking, notify, home, appHome } from "herdr";
 import { daemonView, pendingNotes } from "./lib/model.js";
 import { globalFiles, globalPrecedence, fileBadge, checkoutOf, maintainerAsk, newUIRow, GLOBAL_TOP } from "./lib/configfiles.js";
 import { FileView, listFiles, badgesFor, badgedRow, viewerLabels, viewerDetail, maintainerLine } from "./lib/fileview.js";
@@ -8,10 +8,12 @@ import { cliCommand } from "./lib/actions.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 import { root, status, act, ask } from "./lib/store.js";
 import { keyAction, clamp } from "./lib/keys.js";
+import { NO_UPDATES, parseCheck, factoryState, herdrState, herdrNotes, summary, checkLabel, installedRows, behindCommits, UPDATE_ASK } from "./lib/updates.js";
 
 // The Config page, the factory's global settings: the daemon's service controls, then the files in
 // ~/.factory every repo shares (factory agents, skills, shared steps, the account's files), the
 // selected one read-only, ⌘O to edit it in your own editor. Each repo's own .factory/ is on Repo config.
+// The Updates bar under the daemon bar checks the factory and Herdr for updates (lib/updates.js).
 // One setting is a switch here, not a file edit: New UI (V2_UI in config.yaml).
 export default class FactoryConfig extends View {
   // ~/.factory. `herdr-app check` has none: it shows the sample repo's folder, so the list draws rows.
@@ -33,6 +35,13 @@ export default class FactoryConfig extends View {
     this.newSidebar = checking() ? { account: false, factory: null, repo: null } : undefined;
     this.switchBusy = {};
     this.handle = cx.focus_handle();
+    this.checkBusy = false; // the factory check is out
+    this.checkResult = null; // its answer: the check, or { error }
+    this.detailsOpen = false;
+    // Herdr's check runs apart from this view: repaint while it does, so the bar keeps up.
+    cx.timer.every(1000, (cx) => {
+      if (this.herdrWatch || updates()?.checking) { this.herdrWatch = Boolean(updates()?.checking); cx.notify(); }
+    });
     if (!checking()) {
       this.refreshDaemon(cx);
       this.loadNewUI(cx);
@@ -194,6 +203,65 @@ export default class FactoryConfig extends View {
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.busy || this.act(a, cx)).child(LABEL[a])));
   }
 
+  // One button, both checks: the CLI looks at the checkout the daemon runs from, Herdr does its
+  // own look (app.check_updates) and the timer repaints as it goes.
+  checkUpdates(cx) {
+    if (this.checkBusy) return;
+    this.checkBusy = true;
+    this.checkResult = null;
+    this.herdrError = null;
+    this.herdrWatch = true;
+    try { run("app.check_updates"); } catch (e) { this.herdrError = String(e); }
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const { command, args } = cliCommand(CLI, root(), ["update", "--check", "--json"]);
+      const r = await exec(command, args, { timeout: 30000 }).catch((e) => ({ code: 1, stderr: String(e) }));
+      this.checkBusy = false;
+      this.checkResult = parseCheck(r);
+      cx.notify();
+    });
+  }
+
+  barButton(t, id, label, click, primary) {
+    return div().id(id).px(10).py(3).rounded(6).border(1).cursor_pointer().text_size(12)
+      .border_color(primary ? t.accent : t.border).text_color(primary ? t.accent : t.muted)
+      .hover((s) => s.bg(t.hover)).on_click(click).child(label);
+  }
+
+  // The Updates bar: the factory's checkout and Herdr, one check for both, and an Update factory
+  // button (behind the same confirm as ever) when the checkout is behind. Details: INSTALLED and
+  // the commits it lacks.
+  updatesBar(t) {
+    const u = updates() ?? NO_UPDATES;
+    const f = status()?.factory ?? null;
+    const fs = factoryState({ f, result: this.checkResult, busy: this.checkBusy });
+    const hs = herdrState(u);
+    const busy = fs.busy || hs.checking;
+    const tone = fs.error || this.herdrError || fs.behind > 0 ? "blocked" : "done"; // blocked is the attention amber
+    const bar = h_flex().id("updates").h(40).flex_none().px(14).gap(10).items_center().rounded(10).bg(t.surface).border(1).border_color(t.border)
+      .child(busy ? svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.muted).spin(900) : div().size(8).rounded_full().bg(t[tone]))
+      .child(div().font_semibold().text_color(t.foreground).child("Updates"))
+      .child(div().flex_1().min_w_0().truncate().text_color(fs.error ? t.blocked : t.muted).child(summary(fs, hs)))
+      .when(fs.behind > 0, (el) => el.child(this.barButton(t, "u-update", "Update factory", () => ask(UPDATE_ASK), true)))
+      .child(busy ? div().text_size(12).text_color(t.dim).child("Checking…") : this.barButton(t, "u-check", checkLabel(fs, hs), (_e, cx) => this.checkUpdates(cx)))
+      .child(this.barButton(t, "u-details", `${this.detailsOpen ? "▾" : "▸"} Details`, (_e, cx) => { this.detailsOpen = !this.detailsOpen; cx.notify(); }));
+    if (!this.detailsOpen) return bar;
+    const kv = (label, line) => h_flex().gap(8).items_start()
+      .child(div().w(74).flex_none().text_size(11.5).text_color(t.muted).child(label))
+      .child(div().flex_1().min_w_0().truncate().text_size(11.5).text_color(t.foreground).child(line));
+    const section = (title) => div().pt(6).pb(2).text_size(11).font_semibold().text_color(t.dim).child(title);
+    const commits = behindCommits(this.checkResult);
+    const notes = herdrNotes(u);
+    return v_flex().id("updates-wrap").flex_none().gap(8)
+      .child(bar)
+      .child(v_flex().id("updates-details").flex_none().px(14).py(8).gap(2).rounded(10).bg(t.surface).border(1).border_color(t.border)
+        .child(section("INSTALLED"))
+        .children(installedRows(f, u).map(([label, line]) => kv(label, line)))
+        .when(Boolean(this.herdrError), (el) => el.child(div().truncate().text_size(11.5).text_color(t.blocked).child(this.herdrError)))
+        .when(notes.length > 0, (el) => el.child(section("HERDR")).children(notes.map((n) => div().truncate().text_size(11.5).text_color(t.muted).child(`• ${n}`))))
+        .when(commits.length > 0, (el) => el.child(section("FACTORY IS BEHIND")).children(commits.map((c) => div().truncate().text_size(11.5).text_color(t.muted).child(c)))));
+  }
+
   // Tuned settings (learn overrides): each next to the file's value; z undoes the selected one.
   overrides() {
     return status()?.overrides ?? [];
@@ -290,7 +358,7 @@ export default class FactoryConfig extends View {
     // neither the file list nor the file view grows past the window. overflow_y_scroll, not
     // _scrollbar: the scrollbar kind fills its max_h (or a parent's height) instead of its
     // content, which left an empty band under a lone Claude card.
-    return v_flex().size_full().min_h(0).gap(8).text_size(13).child(this.daemonBar(t)).child(this.newUICard(t))
+    return v_flex().size_full().min_h(0).gap(8).text_size(13).child(this.daemonBar(t)).child(this.updatesBar(t)).child(this.newUICard(t))
       .when(cards, (el) => el.child(v_flex().id("config-cards").flex_none().max_h(260).gap(8).overflow_y_scroll()
         .when(Boolean(status()?.claude?.found?.length), (c) => c.child(this.claudeCard(t, status().claude)))
         .when(notes.length > 0, (c) => c.child(this.pendingCard(t, notes)))
