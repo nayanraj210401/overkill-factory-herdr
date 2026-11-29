@@ -25,7 +25,7 @@ const AWAY: Rule = { object: { blueprints: strs, budget: str, review_rounds: num
 // cloud: in factory.yaml and in the account's config.yaml (daemon/sleep.ts).
 const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
-export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md"];
+export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];
 const ARTIFACTS: Rule = { object: { as: { enum: ["artifact", "doc", "off"] }, publish: { list: { enum: PUBLISHABLE } } } };
 const TICKET_SOURCE = { enum: ["github", "linear", "local"] };
 const LEARN_TARGETS = ["cost_per_pr", "time_to_pr", "interactions_per_pr", "review_rounds_per_pr", "ci_pass_rate"];
@@ -46,7 +46,7 @@ export const KINDS: Record<string, Rule> = {
       queue: { object: { github_project: str, column: str, assignee: str } },
       grooming: { object: { agent: str, blueprints: strs, questions: strs, product_owner: str } },
       max_running: num, defaults: { object: { harness: str, model: str, effort: str } },
-      budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str } }, plan: { object: { pause_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
+      budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str } }, plan: { object: { pause_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any" }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
       verify: { object: { features: str } }, memory: { object: { chunk_days: num } },
       ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, secrets: { map: "any" }, mcp: "any",
       V2_UI: "boolean", // the V2 UI gate (account.ts v2UI), over the account's
@@ -58,7 +58,7 @@ export const KINDS: Record<string, Rule> = {
   agent: {
     object: {
       // overwatch, babysit, maintain and learn are the factory agents' roles (agents.ts).
-      role: { enum: ["orchestrator", "triage", "spec", "plan", "build", "review", "verify", "scorer", "maintain", "overwatch", "babysit", "learn"] },
+      role: { enum: ["orchestrator", "triage", "spec", "plan", "build", "review", "verify", "scorer", "peer-review", "maintain", "overwatch", "babysit", "learn"] },
       territory: str, // one line: what only this agent acts on, for every brief's neighbour map
       harness: str, model: str, effort: str, from: str, tools: strs, mcp: strs, skills: strs, context: strs,
     },

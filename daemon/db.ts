@@ -367,6 +367,10 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
   // replaced whole once a day (meta review_teams_at). team is "org/slug". review.queue's
   // requested matches a request for one of these teams; teammates matches their members' PRs.
   `CREATE TABLE review_team_members (team TEXT NOT NULL, login TEXT NOT NULL, PRIMARY KEY (team, login));`,
+
+  // Review tickets (review-run.ts): the ticket that reviews a queued PR, and whether it stops after the story.
+  addColumn("review_queue", "ticket", "INTEGER"),
+  addColumn("review_queue", "story_only", "INTEGER"),
 ];
 
 export function open(path: string): Database {

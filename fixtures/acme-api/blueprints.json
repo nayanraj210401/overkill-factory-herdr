@@ -1787,7 +1787,7 @@
           "id": "prep",
           "step": null,
           "agent": "peer-reviewer",
-          "role": "review",
+          "role": "peer-review",
           "check": null,
           "next": [
             "story"
@@ -1807,7 +1807,7 @@
           "id": "story",
           "step": null,
           "agent": "peer-reviewer",
-          "role": "review",
+          "role": "peer-review",
           "check": null,
           "next": [
             "review"
@@ -1827,7 +1827,7 @@
           "id": "review",
           "step": null,
           "agent": "peer-reviewer",
-          "role": "review",
+          "role": "peer-review",
           "check": null,
           "next": [
             "verify"
@@ -1847,7 +1847,7 @@
           "id": "verify",
           "step": null,
           "agent": "peer-reviewer",
-          "role": "review",
+          "role": "peer-review",
           "check": null,
           "next": [
             "post"
@@ -1867,7 +1867,7 @@
           "id": "post",
           "step": null,
           "agent": "peer-reviewer",
-          "role": "review",
+          "role": "peer-review",
           "check": null,
           "next": [
             "end"
