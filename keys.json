@@ -36,6 +36,13 @@
         "child": "prs"
       }
     },
+    "cmd-0": {
+      "command": "layout.select",
+      "args": {
+        "stack": "pages",
+        "child": "issues"
+      }
+    },
     "cmd-4": {
       "command": "layout.select",
       "args": {
