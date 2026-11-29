@@ -43,3 +43,14 @@ test("every tab renders combined, labelled per factory where it can't combine", 
   assert.match(seen.Benchmarks, /Babysitter agreement · acme/);
   assert.match(seen.Benchmarks, /shop · Benchmarks/);
 });
+
+test("the global agents' spend is counted once, as entries of their own, under All factories", () => {
+  const g = (r) => ({ ...r, global_usd_per_day: [{ name: "overwatch", values: r.days.map(() => 1) }, { name: "learner", values: r.days.map(() => 0.5) }] });
+  const withG = { ranges: Object.fromEntries(Object.entries(doc.ranges).map(([k, r]) => [k, g(r)])) };
+  const both = combineMetrics([{ name: "acme", doc: withG }, { name: "shop", doc: withG }]).ranges["7"];
+  assert.deepEqual(both.usd_by_agent_per_day.map((s) => s.name).filter((n) => n === "overwatch" || n === "learner").sort(), ["learner", "overwatch"]);
+  assert.equal(both.usd_by_agent_per_day.find((s) => s.name === "overwatch").values[0], 1);
+  assert.equal(both.usd_by_stage.find((s) => s.name === "overwatch").usd, 7);
+  const plain = combineMetrics([{ name: "a", doc }, { name: "b", doc }]).ranges["7"];
+  assert.equal(+(both.usd_per_day[0] - plain.usd_per_day[0]).toFixed(2), 1.5);
+});

@@ -8,6 +8,8 @@ import { planFile, readPlan, usedNow } from "./planline.ts";
 import { readAccount } from "./account.ts";
 import { parseTokens } from "../lib/model.js";
 import { ticketCi, ticketMetric } from "./learner.ts";
+import { globalSpend } from "./global-usage.ts";
+import { factoryHome } from "./globals.ts";
 
 const HOUR = 3_600_000;
 
@@ -85,7 +87,8 @@ export function setPlan(db: Database, fiveHour: number, week: number) {
 }
 
 // metrics.json, beside status.json: the Metrics page's numbers for the last 7 and 30
-// days, each against the period before it. Pickup is a ticket's first stage.
+// days, each against the period before it. Pickup is a ticket's first stage. Throughput is
+// repo-agent ticket work: the maintainer's factory requests (blueprint 'factory') are left out.
 const median = (xs: number[]) => {
   if (!xs.length) return 0;
   const s = [...xs].sort((a, b) => a - b);
@@ -98,11 +101,11 @@ function period(db: Database, from: Date, to: Date) {
   const [a, b] = [from.toISOString(), to.toISOString()];
   const opened = db.query(`SELECT d.ticket, d.at, (SELECT MIN(started_at) FROM stages s WHERE s.ticket = d.ticket) AS began,
       (SELECT COALESCE(SUM(usd), 0) FROM usage u WHERE u.ticket = d.ticket) AS usd
-    FROM decisions d WHERE d.who = 'daemon' AND d.what LIKE 'opened PR #%' AND d.at >= ? AND d.at < ?`).all(a, b) as { ticket: number; at: string; began: string | null; usd: number }[];
+    FROM decisions d JOIN tickets t ON t.id = d.ticket WHERE t.blueprint != 'factory' AND d.who = 'daemon' AND d.what LIKE 'opened PR #%' AND d.at >= ? AND d.at < ?`).all(a, b) as { ticket: number; at: string; began: string | null; usd: number }[];
   const merged = db.query(`SELECT d.ticket, d.at, (SELECT MIN(started_at) FROM stages s WHERE s.ticket = d.ticket) AS began,
       (SELECT MIN(at) FROM decisions o WHERE o.ticket = d.ticket AND o.who = 'daemon' AND o.what LIKE 'opened PR #%') AS pr_at,
       t.blueprint, t.reverted_by, t.retries
-    FROM decisions d JOIN tickets t ON t.id = d.ticket WHERE d.who = 'you' AND d.what LIKE 'merged PR %' AND d.at >= ? AND d.at < ?`).all(a, b) as
+    FROM decisions d JOIN tickets t ON t.id = d.ticket WHERE t.blueprint != 'factory' AND d.who = 'you' AND d.what LIKE 'merged PR %' AND d.at >= ? AND d.at < ?`).all(a, b) as
     { ticket: number; at: string; began: string | null; pr_at: string | null; blueprint: string; reverted_by: number | null; retries: number }[];
   const mins = (x: string | null, y: string | null) => (x && y ? (Date.parse(y) - Date.parse(x)) / 60000 : null);
   const some = (xs: (number | null)[]) => xs.filter((x): x is number => x != null);
@@ -252,6 +255,8 @@ export function buildMetrics(db: Database, now = new Date(), tokenCap: number | 
       tokens_in_cap: tokenCap && Number.isFinite(tokenCap) ? tokenCap : null,
       usd_by_agent_per_day: spendSeries(db, "COALESCE(s.agent, s.stage, 'other')", from, dates),
       usd_by_model_per_day: spendSeries(db, "u.model", from, dates),
+      // The global agents' own spend (not in usage: no ticket). The All factories view adds it, once.
+      global_usd_per_day: globalSpend(db, factoryHome(), from, dates),
       interactions_per_day: dates.map((d) => {
         const o = cur.opened.filter((x) => onDay(x.at) === d);
         return o.length ? round(mean(o.map((x) => interactionsBefore(db, x.ticket, x.at))), 1) : null;
