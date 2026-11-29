@@ -73,6 +73,16 @@
     },
     "cmd-k": "mod.open:factory-picker",
     "cmd-j": "factory-chrome.needs-next",
-    "cmd-shift-j": "factory-chrome.needs-prev"
+    "cmd-shift-j": "factory-chrome.needs-prev",
+    "cmd-g a": "factory-tickets.rail-all",
+    "cmd-g 1": "factory-tickets.rail-1",
+    "cmd-g 2": "factory-tickets.rail-2",
+    "cmd-g 3": "factory-tickets.rail-3",
+    "cmd-g 4": "factory-tickets.rail-4",
+    "cmd-g 5": "factory-tickets.rail-5",
+    "cmd-g 6": "factory-tickets.rail-6",
+    "cmd-g 7": "factory-tickets.rail-7",
+    "cmd-g 8": "factory-tickets.rail-8",
+    "cmd-g 9": "factory-tickets.rail-9"
   }
 }

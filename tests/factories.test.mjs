@@ -74,6 +74,8 @@ test("the factory picker and needs-you keys are chords; no bare key is bound, so
   assert.equal(k["layout:factory"]["cmd-k"], "mod.open:factory-picker");
   assert.equal(k["layout:factory"]["cmd-j"], "factory-chrome.needs-next");
   assert.equal(k["layout:factory"]["cmd-shift-j"], "factory-chrome.needs-prev");
+  assert.equal(k["layout:factory"]["cmd-g a"], "factory-tickets.rail-all");
+  for (const n of [1, 5, 9]) assert.equal(k["layout:factory"][`cmd-g ${n}`], `factory-tickets.rail-${n}`);
   for (const [section, bindings] of Object.entries(k))
     for (const key of Object.keys(bindings)) assert.match(key, /^(cmd|ctrl|alt|shift)-/, `${section}: "${key}" is a bare key`);
 });

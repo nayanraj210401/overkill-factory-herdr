@@ -120,3 +120,21 @@ test("sidebar: a long title is truncated and its labels stay inside the 260px si
   const title = line.kids[1].node;
   assert.ok("truncate" in title.calls && title.calls.tooltip?.[0] === `#${id} ${LONG}`);
 });
+
+test("sidebar: the repo rail is 56px at the left edge, with All factories first, an icon per factory and the add button; the list keeps the rest", () => {
+  const { s } = sample();
+  fake.status = s;
+  fake.shared = { "factory.index": [{ name: s.factory.name, dir: "", repos: [{ slug: s.factory.repo, path: "/x", lead: true }] }] };
+  const view = new FactoryTickets();
+  view.init({}, cx);
+  const root = layoutWidths(view.render(), 268);
+  const ids = find(root, (n) => /^rail(-(?!header)|$)/.test(n.calls.id?.[0] ?? "")).map(({ n }) => n.calls.id[0]);
+  assert.equal(ids[0], "rail");
+  assert.deepEqual(ids.slice(1, 3), ["rail-all", `rail-${s.factory.name}`]);
+  assert.equal(ids.at(-1), "rail-add");
+  const [{ n: rail }] = find(root, (n) => n.calls.id?.[0] === "rail");
+  const [{ n: list }] = find(root, (n) => n.calls.id?.[0] === "tickets");
+  assert.deepEqual([rail.x, rail.width, list.x, list.width], [0, 56, 56, 212]);
+  const [{ n: head }] = find(root, (n) => n.calls.id?.[0] === "rail-header");
+  assert.ok(head.kids[0].node.kids.includes(s.factory.name));
+});

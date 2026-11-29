@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { switcherView, repoScope, allScope, EVERY, sidebarView, waitingLine, workingLine, quietLine, elapsed, age, tickMs, rowTitle, SETTLED_MAX, threadTarget, chatUnread, seenNext } from "../lib/sidebar.js";
+import { railView, initials, avatarColor, allScope, EVERY, sidebarView, waitingLine, workingLine, quietLine, elapsed, age, tickMs, rowTitle, SETTLED_MAX, threadTarget, chatUnread, seenNext } from "../lib/sidebar.js";
 
 const status = JSON.parse(readFileSync(new URL("../fixtures/acme-api/status.json", import.meta.url)));
 const now = Date.parse("2026-11-21T10:00:00Z");
@@ -146,35 +146,43 @@ test("seen: a first sighting is the baseline, the ticket on screen is read, gone
   assert.deepEqual(seenNext(first, rows, {}), first); // sizes not read: kept as they were
 });
 
-// ── the repo switcher ──────────────────────────────────────────────────────
+// ── the repo rail ──────────────────────────────────────────────────────────
 
-const multi = { factory: { name: "acme", repo: "acme/api", repos: ["acme/api", "acme/web"] }, tickets: [
-  ticket({ id: 1, state: "running", stage: "implement", repos: [{ slug: "acme/api", lead: true }] }),
-  ticket({ id: 2, state: "parked", detail: "stuck", needs: { kind: "parked" }, repos: [{ slug: "acme/web", lead: true }] }),
-  ticket({ id: 3, state: "parked", detail: "stuck", needs: { kind: "parked" }, repos: [{ slug: "acme/api", lead: true }, { slug: "acme/web" }] }),
-] };
+const fac = (name, daemon, tickets, repos = [`me/${name}`]) => ({ factory: { name, repo: repos[0], repos, daemon }, tickets });
+const park = (id) => ticket({ id, state: "parked", detail: "stuck", needs: { kind: "parked" } });
+const everyF = [fac("acme", true, [park(1), park(2), ticket({ id: 3, state: "running" })], ["me/acme", "me/web"]), fac("shop", false, [ticket({ id: 1, state: "running" })])];
+const rows = everyF.map((x) => ({ name: x.factory.name, lead: { slug: x.factory.repo }, repos: x.factory.repos, counts: null }));
+const shown = { factory: { name: "acme", repo: "me/acme", daemon: true }, source: "live", plan: { window_5h: 0.42 } };
 
-test("switcher: a repo narrows the rows to the tickets in it, a cross-repo ticket is in each", () => {
-  const w = (repo) => of(repoScope(multi, repo)).waiting.map((r) => r.ticket);
-  assert.deepEqual(w("acme/web"), [2, 3]);
-  assert.deepEqual(w("acme/api"), [3]);
-  assert.deepEqual(w(null), [2, 3]);
-  const sw = switcherView(multi, { factory: "acme", repo: "acme/web" });
-  assert.deepEqual([sw.label, sw.waiting, sw.repos.map((r) => [r.name, r.waiting, r.on])], ["web", 2, [["api", 1, false], ["web", 2, true]]]);
+test("rail: one icon per factory with its waiting and working counts and its daemon, All factories first with the sums", () => {
+  const r = railView(rows, everyF, null, shown, "main");
+  assert.deepEqual(r.items.map((i) => [i.name, i.initials, i.waiting, i.working, i.daemon, i.on]), [["acme", "AC", 2, 1, true, true], ["shop", "SH", 0, 1, false, false]]);
+  assert.deepEqual([r.all.waiting, r.all.working, r.all.on], [2, 2, false]);
+  assert.equal(r.items[0].tip, "acme · 2 waiting · 1 working (⌘G 1)");
+  assert.equal(r.items[1].tip, "shop · 0 waiting · 1 working · daemon off (⌘G 2)");
+  assert.deepEqual(r.header, { title: "acme", sub: "me/acme · main", daemon: { on: true, text: "daemon on · 5h 42%" } });
 });
 
-test("switcher: a stale choice (another factory, a repo gone) falls back to the whole factory", () => {
-  assert.equal(switcherView(multi, { factory: "other", repo: "acme/web" }).repo, null);
-  assert.equal(switcherView(multi, { factory: "acme", repo: "acme/gone" }).label, "acme");
+test("rail: All factories is selected instead of the shown factory and its header counts repos and waiting", () => {
+  const r = railView(rows, everyF, { all: true }, shown);
+  assert.deepEqual([r.all.on, ...r.items.map((i) => i.on)], [true, false, false]);
+  assert.deepEqual(r.header, { title: "All factories", sub: "3 repos, 2 waiting on you", daemon: null });
 });
 
-test("switcher: All factories merges every factory's rows, keyed apart when ids repeat", () => {
+test("rail: an avatar's letters and hue are stable, the same repo always the same colour", () => {
+  assert.equal(initials("acme-api"), "AA");
+  assert.equal(initials("shop"), "SH");
+  assert.equal(avatarColor("me/shop"), avatarColor("me/shop"));
+  assert.notEqual(avatarColor("me/shop"), avatarColor("me/blog"));
+  assert.match(avatarColor("x"), /^#[0-9a-f]{6}$/);
+});
+
+test("All factories merges every factory's rows, keyed apart when ids repeat", () => {
   const a = { factory: { name: "acme" }, tickets: [ticket({ id: 1, state: "parked", detail: "x", needs: { kind: "parked" } })] };
   const b = { factory: { name: "shop" }, tickets: [ticket({ id: 1, state: "parked", detail: "y", needs: { kind: "parked" } })] };
   const roster = [{ tier: "global", agent: "maintainer", factory: "shop", status: "working" }];
   const v = sidebarView(allScope([a, b].map((s) => ({ factory: s.factory, tickets: s.tickets }))), roster, now);
   assert.deepEqual(v.waiting.map((r) => [r.key, r.factory]), [["t-acme-1", "acme"], ["t-shop-1", "shop"]]);
   assert.equal(v.working.length, 1); // a global agent of any factory shows
-  assert.equal(switcherView(multi, { all: true }, 4).waiting, 4);
   assert.equal(allScope([a]).factory.name, EVERY);
 });

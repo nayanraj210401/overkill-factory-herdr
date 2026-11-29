@@ -71,7 +71,9 @@ export function layout() {
 
 // Chords, not bare keys: a layout's bindings are matched before text input, so a bare key bound
 // here is taken from every text box on the factory pages (the chat, search, the answer box).
-export const FACTORY_KEYS = { "cmd-k": "mod.open:factory-picker", "cmd-j": "factory-chrome.needs-next", "cmd-shift-j": "factory-chrome.needs-prev" };
+export const FACTORY_KEYS = { "cmd-k": "mod.open:factory-picker", "cmd-j": "factory-chrome.needs-next", "cmd-shift-j": "factory-chrome.needs-prev", "cmd-g a": "factory-tickets.rail-all" };
+// ⌘G then 1..9: the nth factory on the sidebar's repo rail.
+for (let n = 1; n <= 9; n++) FACTORY_KEYS[`cmd-g ${n}`] = `factory-tickets.rail-${n}`;
 
 export function keys() {
   // ⌘O opens the file the shown config page has selected. It goes to the header, which every page
