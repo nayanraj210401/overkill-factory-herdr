@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { factoryCounts, pickerRows, countsText, needsLine, stepNeeding, switchTarget, brandSub, factoryDot } from "../lib/factories.js";
+import { factoryCounts, pickerRows, countsText, stepNeeding, switchTarget, factoryDot } from "../lib/factories.js";
 import { needsYou, overwatchNotes } from "../lib/model.js";
 import { keys } from "../scripts/gen.mjs";
 
@@ -35,14 +35,6 @@ test("picker rows list repos lead first, mark the shown factory and carry a stat
   assert.equal(countsText(null), "no status yet");
 });
 
-test("the brand's line names the other factory that needs you most, +N for the rest", () => {
-  assert.equal(needsLine(pickerRows(FACTORIES, { "acme-api": c(5), shop: c(1) }), "acme-api").text, "⚠ shop: 1 needs you");
-  const two = needsLine(pickerRows(FACTORIES, { shop: c(1), blog: c(3) }), "acme-api");
-  assert.deepEqual(two, { name: "blog", text: "⚠ blog: 3 needs you +1" });
-  // The shown factory never warns about itself.
-  assert.equal(needsLine(pickerRows(FACTORIES, { "acme-api": c(4) }), "acme-api"), null);
-});
-
 test("] and [ walk the other factories that need you, wrapping", () => {
   const rows = pickerRows(FACTORIES, { "acme-api": c(1), shop: c(1), blog: c(2) });
   assert.equal(stepNeeding(rows, "acme-api", 1).name, "shop");
@@ -62,11 +54,6 @@ test("picking a factory focuses its lead repo's space, else any of its spaces, e
   assert.deepEqual(go([sp("s1", `${home}/src/web`), sp("s3", `${home}/src/shop`)]), { command: "space.select", args: { id: "s1" } });
   assert.deepEqual(go([sp("s4", `${home}/src/api`, "vps")]), { command: "space.new", args: { folder: `${home}/src/api`, machine: "" } });
   assert.equal(switchTarget({ name: "x", repos: [] }, [], home, FACTORIES), null);
-});
-
-test("the brand's second line: lead repo, branch, and the repo count when there are several", () => {
-  assert.equal(brandSub(status, "main"), "acme/api · main · 2 repos");
-  assert.equal(brandSub({ factory: { name: "a", repo: "me/a" } }, null), "me/a");
 });
 
 test("the factory picker and needs-you keys are chords; no bare key is bound, so text boxes get every letter", () => {

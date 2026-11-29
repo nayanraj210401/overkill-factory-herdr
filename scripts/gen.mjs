@@ -43,7 +43,7 @@ export function layout() {
         background: "chrome",
         resizable: false,
         children: [
-          block("brand", "factory-chrome", null, { size: { px: 80 }, window_drag: true }), // pill + room for the "⚠ <factory>: N needs you" line
+          block("brand", "factory-chrome", null, { size: { px: 34 }, window_drag: true }), // thin strip: room for the traffic lights, and the "N needs you" chip when something waits
           block("sidebar-tickets", "factory-tickets", null, { size: { weight: 1 }, min: 90 }),
           block("sidebar-menu", "factory-menu", null, { size: { px: 40 + 30 * PAGES.filter((p) => p.key).length } }),
           block("sidebar-budget", "factory-chrome", { footer: true }, { size: { px: 44 } }),

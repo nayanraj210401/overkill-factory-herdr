@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { railView, initials, avatarColor, allScope, EVERY, sidebarView, waitingLine, workingLine, quietLine, elapsed, age, tickMs, rowTitle, SETTLED_MAX, threadTarget, chatUnread, seenNext } from "../lib/sidebar.js";
+import { railView, initials, uniqueInitials, waitingOf, needsChip, avatarColor, allScope, EVERY, sidebarView, waitingLine, workingLine, quietLine, elapsed, age, tickMs, rowTitle, SETTLED_MAX, threadTarget, chatUnread, seenNext } from "../lib/sidebar.js";
 
 const status = JSON.parse(readFileSync(new URL("../fixtures/acme-api/status.json", import.meta.url)));
 const now = Date.parse("2026-11-21T10:00:00Z");
@@ -160,13 +160,13 @@ test("rail: one icon per factory with its waiting and working counts and its dae
   assert.deepEqual([r.all.waiting, r.all.working, r.all.on], [2, 2, false]);
   assert.equal(r.items[0].tip, "acme · 2 waiting · 1 working (⌘G 1)");
   assert.equal(r.items[1].tip, "shop · 0 waiting · 1 working · daemon off (⌘G 2)");
-  assert.deepEqual(r.header, { title: "acme", sub: "me/acme · main", daemon: { on: true, text: "daemon on · 5h 42%" } });
+  assert.deepEqual(r.header, { title: "acme", sub: "me/acme · main" });
 });
 
 test("rail: All factories is selected instead of the shown factory and its header counts repos and waiting", () => {
   const r = railView(rows, everyF, { all: true }, shown);
   assert.deepEqual([r.all.on, ...r.items.map((i) => i.on)], [true, false, false]);
-  assert.deepEqual(r.header, { title: "All factories", sub: "3 repos, 2 waiting on you", daemon: null });
+  assert.deepEqual(r.header, { title: "All factories", sub: "3 repos, 2 waiting on you" });
 });
 
 test("rail: an avatar's letters and hue are stable, the same repo always the same colour", () => {
@@ -185,4 +185,41 @@ test("All factories merges every factory's rows, keyed apart when ids repeat", (
   assert.deepEqual(v.waiting.map((r) => [r.key, r.factory]), [["t-acme-1", "acme"], ["t-shop-1", "shop"]]);
   assert.equal(v.working.length, 1); // a global agent of any factory shows
   assert.equal(allScope([a]).factory.name, EVERY);
+});
+
+test("initials: two letters from the words, and a clash sends both factories to their first two letters", () => {
+  assert.deepEqual(uniqueInitials(["acme-api", "shop"]), { "acme-api": "AA", shop: "SH" });
+  // factory-sandbox and fixtures-site are both FS by words; the live app showed two "FS" avatars.
+  assert.deepEqual(uniqueInitials(["factory-sandbox", "fixtures-site", "shop"]), { "factory-sandbox": "FA", "fixtures-site": "FI", shop: "SH" });
+  // Still clashing after that ("fa-x", "fa-y", "fa-z" are all FA both ways): the next letter tells them apart.
+  const u = uniqueInitials(["fa-x", "fa-y", "fa-z"]);
+  assert.equal(new Set(Object.values(u)).size, 3);
+  assert.deepEqual(uniqueInitials(["factory-sandbox", "fixtures-site", "shop"]), uniqueInitials(["factory-sandbox", "fixtures-site", "shop"]));
+});
+
+test("initials: never a duplicate across a realistic set", () => {
+  const names = ["fixtures-site", "irctc-mcp", "overkill-factory", "yt-music-raycast-extension", "factory-sandbox", "foo-set", "fsa"];
+  const u = Object.values(uniqueInitials(names));
+  assert.equal(new Set(u).size, names.length);
+});
+
+test("one waiting count: the badge, the header and the chip all come from the picker's counts", () => {
+  // factory-sandbox: no ticket needs you, but Overwatch has a note, so the picker counts 1.
+  const sandbox = fac("factory-sandbox", true, [ticket({ id: 1, state: "running" })]);
+  const rs = [{ name: "acme", lead: { slug: "me/acme" }, repos: ["me/acme"], counts: { running: 1, needs: 0, review: 0 } },
+    { name: "factory-sandbox", lead: { slug: "me/factory-sandbox" }, repos: ["me/factory-sandbox"], counts: { running: 1, needs: 1, review: 0 } }];
+  const ev = [fac("acme", true, [ticket({ id: 1, state: "running" })]), sandbox];
+  const r = railView(rs, ev, { all: true }, shown);
+  assert.deepEqual(r.items.map((i) => i.waiting), [0, 1]);
+  assert.equal(r.all.waiting, 1);
+  assert.equal(r.header.sub, "2 repos, 1 waiting on you");
+  assert.deepEqual(r.chip, { n: 1, name: "factory-sandbox", text: "1 needs you" });
+  assert.equal(railView(rs.map((x) => ({ ...x, counts: { ...x.counts, needs: 0 } })), ev, null, shown).chip, null);
+  assert.equal(waitingOf({ counts: null }, { tickets: [park(1)] }), 1); // no counts yet: the tickets' own
+});
+
+test("the chip names the first waiting factory in rail order and totals every factory", () => {
+  const items = [{ name: "a", waiting: 0 }, { name: "b", waiting: 2 }, { name: "c", waiting: 3 }];
+  assert.deepEqual(needsChip(items), { n: 5, name: "b", text: "5 needs you" });
+  assert.equal(needsChip([{ name: "a", waiting: 0 }]), null);
 });
