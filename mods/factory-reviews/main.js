@@ -94,7 +94,7 @@ export default class FactoryReviews extends View {
         .child(fast
           ? div().size(8).flex_none().rounded_full().bg(t.done)
           : div().w(42).flex_none().py(1).rounded_full().border(1).border_color(LEVEL[lvl]).text_color(LEVEL[lvl]).text_size(11).text_center().child(lvl))
-        .child(div().flex_1().min_w_0().truncate().text_color(t.foreground).child(`${label(p)} ${p.title}`))
+        .child(div().id(`rv-${p.id ?? p.key ?? label(p)}`).flex_1().min_w_0().truncate().text_color(t.foreground).tooltip(`${label(p)} ${p.title}`).child(`${label(p)} ${p.title}`))
         .when(!!p.factory, (el) => el.child(div().w(100).flex_none().truncate().text_size(12).text_color(t.muted).child(p.factory)))
         .child(div().w(330).flex_none().truncate().text_size(12).text_color(fitText(p) ? t.blocked : t.muted)
           .child(fitText(p) ? `${p.author} · ${fitText(p)}` : fast ? `${p.author} · ${sizeText(p)} · ${checksText(p)}${p.evidence === "verified" ? " · evidence ✓" : ""}` : `${p.author} · ${sizeText(p)} · ${text(p)}`))
