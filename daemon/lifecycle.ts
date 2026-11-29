@@ -167,12 +167,23 @@ export function followIssues(db: Database, o: { dir: string; repo: string; run: 
     }
     return items.find((i) => i.content?.number === n);
   };
+  const issues = new Map<number, Issue>();
   const readIssue = (n: number): Issue => {
+    if (issues.has(n)) return issues.get(n)!;
     const v = json(o.run, ["gh", "issue", "view", String(n), "--repo", slug, "--json", "number,state,body,assignees"]);
-    return { state: v.state, body: v.body ?? "", assignees: (v.assignees ?? []).map((a: any) => a.login) };
+    const issue = { state: v.state, body: v.body ?? "", assignees: (v.assignees ?? []).map((a: any) => a.login) };
+    issues.set(n, issue);
+    return issue;
   };
   for (const t of rows) {
     try {
+      // Every GitHub read follow() may make comes first: gh takes seconds, and the write
+      // lock is held for the transaction (another writer waiting on it gets "database is locked").
+      const issue = readIssue(t.id);
+      if (t.blocked_by != null) readIssue(t.blocked_by);
+      const by = blockedBy(issue.body);
+      if (by != null && by !== t.id) readIssue(by);
+      if (queue?.github_project && t.from_queue) { itemOf(t.id); if (queue.assignee) login(db, o.run, queue.assignee); }
       db.transaction(() => follow(db, { ...o, t, readIssue, itemOf: queue?.github_project && t.from_queue ? itemOf : null, queue }))();
     } catch (e) {
       o.log?.(`factory: #${t.id}: following its issue: ${(e as Error).message}`);
@@ -227,25 +238,41 @@ function follow(db: Database, o: { dir: string; repo: string; run: Run; now: str
 }
 
 // `factory drop <id>`: the worktrees go, the ticket closes; the branch and its .md files stay.
+// The CLI runs the two halves apart (dropped, then dropEffects) so the write lock isn't held while
+// terminals and worktrees are removed (seconds): another writer waiting on it gave "database is locked".
 export function dropTicket(db: Database, o: { id: number; run: Run; now: string }) {
+  return dropEffects(db, o, dropped(db, o));
+}
+export function dropped(db: Database, o: { id: number; now: string }) {
   const t = db.query("SELECT state FROM tickets WHERE id = ?").get(o.id) as Row | null;
   if (!t) throw new Error(`no ticket ${o.id}`);
   if (t.state === "merged" || t.state === "closed") throw new Error(`#${o.id} is ${t.state} already`);
   if (db.query("SELECT 1 FROM tickets WHERE id = ? AND location = 'cloud'").get(o.id)) throw new Error(`#${o.id} is in the cloud; bring it back first (⇧L)`);
-  return closeTicket(db, { ...o, who: "you", what: "dropped" });
+  return recordClosed(db, { ...o, what: "dropped" });
 }
+export const dropEffects = (db: Database, o: { id: number; run: Run; now: string }, c: Closed) => closeEffects(db, { ...o, who: "you", what: "dropped" }, c);
 
 // Closes a ticket: its live sessions stop and its worktrees go (one with uncommitted work stays).
 export function closeTicket(db: Database, o: { id: number; run: Run; now: string; who: string; what: string; why?: string }) {
+  return closeEffects(db, o, recordClosed(db, o));
+}
+
+type Closed = { space: string | null; live: { terminal: string }[] };
+// The database half: sessions and stages end, the ticket is closed.
+function recordClosed(db: Database, o: { id: number; now: string; what: string }): Closed {
   const space = (db.query("SELECT space FROM tickets WHERE id = ?").get(o.id) as Row).space;
   const live = db.query("SELECT terminal FROM sessions WHERE ticket = ? AND ended_at IS NULL AND terminal IS NOT NULL").all(o.id) as { terminal: string }[];
   endSessions(db, { ticket: o.id, at: o.now, why: o.what });
   db.query("UPDATE stages SET ended_at = ?, detail = ? WHERE ticket = ? AND ended_at IS NULL").run(o.now, o.what, o.id);
   db.query("DELETE FROM planned WHERE ticket = ?").run(o.id);
   db.query("UPDATE tickets SET state = 'closed', detail = NULL, needs_kind = NULL, needs_text = NULL, blocked_by = NULL, updated_at = ? WHERE id = ?").run(o.now, o.id);
-  for (const s of live) o.run(["hc", "kill", s.terminal]);
+  return { space, live };
+}
+// The slow half: terminals stop, worktrees go; each result is recorded as it comes.
+function closeEffects(db: Database, o: { id: number; run: Run; now: string; who: string; what: string; why?: string }, c: Closed) {
+  for (const s of c.live) o.run(["hc", "kill", s.terminal]);
   const repos = ticketRepos(db, o.id).filter((r) => r.worktree);
-  if (repos.length) closeSpace(o.run, space);
+  if (repos.length) closeSpace(o.run, c.space);
   let left = 0;
   for (const r of repos) {
     if (o.run(["git", "-C", r.path, "worktree", "remove", r.worktree!]).code === 0) setWork(db, o.id, { worktree: null }, r.repo);
