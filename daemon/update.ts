@@ -99,7 +99,7 @@ export function runUpdate(o: {
   const merge = run(["git", "-C", root, "merge", "--ff-only", "origin/develop"]);
   if (merge.code !== 0) throw new Error(`the fast-forward to origin/develop failed: ${merge.out.trim()}`);
   steps.push(`merged origin/develop into ${root}${merge.out.trim() ? `: ${merge.out.trim().split("\n")[0]}` : ""}`);
-  const sync = run(["bash", join(root, "scripts", "sync.sh")]);
+  const sync = run(["env", `FACTORY_BUN=${process.execPath}`, "bash", join(root, "scripts", "sync.sh")]);
   if (sync.code !== 0) throw new Error(`scripts/sync.sh failed: ${sync.out.trim()}`);
   steps.push(`synced the mods (HERDR_APP_HOME: ${process.env.HERDR_APP_HOME ?? "~/.config/herdr-app"})`);
   const pause = o.pause ?? (() => sleepSync(1500));
