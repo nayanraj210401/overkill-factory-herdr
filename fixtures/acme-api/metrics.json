@@ -231,6 +231,39 @@
      2.04,
      2.41
     ]
+   },
+   "reviews": {
+    "comments": {
+     "total": 14,
+     "settled": 12,
+     "kept": 6,
+     "edited": 2,
+     "deleted": 2,
+     "accepted": 1,
+     "pushed_back": 1
+    },
+    "verdicts": {
+     "total": 4,
+     "agreed": 3,
+     "changed": 1,
+     "missed": 0,
+     "rate": 0.75
+    },
+    "reviews": 4,
+    "cost_per_review": {
+     "tokens": 310000,
+     "reviews": 4
+    },
+    "minutes_per_day": [
+     12,
+     25,
+     8,
+     40,
+     18,
+     0,
+     0
+    ],
+    "minutes_cap": 45
    }
   },
   "30": {
@@ -831,6 +864,62 @@
      2.29,
      null
     ]
+   },
+   "reviews": {
+    "comments": {
+     "total": 41,
+     "settled": 36,
+     "kept": 17,
+     "edited": 5,
+     "deleted": 6,
+     "accepted": 6,
+     "pushed_back": 2
+    },
+    "verdicts": {
+     "total": 12,
+     "agreed": 9,
+     "changed": 2,
+     "missed": 1,
+     "rate": 0.818
+    },
+    "reviews": 12,
+    "cost_per_review": {
+     "tokens": 310000,
+     "reviews": 12
+    },
+    "minutes_per_day": [
+     12,
+     25,
+     8,
+     40,
+     18,
+     0,
+     0,
+     8,
+     40,
+     18,
+     12,
+     25,
+     0,
+     0,
+     18,
+     12,
+     25,
+     8,
+     40,
+     0,
+     0,
+     25,
+     8,
+     40,
+     18,
+     12,
+     0,
+     0,
+     40,
+     18
+    ],
+    "minutes_cap": 45
    }
   }
  },
@@ -1074,6 +1163,10 @@
     "light": "7-first-try-light-04351c8664.svg",
     "dark": "7-first-try-dark-bd9a5a0440.svg"
    },
+   "review-minutes": {
+    "light": "7-review-minutes-light-395883ca18.svg",
+    "dark": "7-review-minutes-dark-ad6051de66.svg"
+   },
    "target": {
     "light": "7-target-light-26b3a40518.svg",
     "dark": "7-target-dark-61bc65c329.svg"
@@ -1116,10 +1209,17 @@
     "light": "30-first-try-light-8061602617.svg",
     "dark": "30-first-try-dark-403fb2b3c1.svg"
    },
+   "review-minutes": {
+    "light": "30-review-minutes-light-8dd5d12c70.svg",
+    "dark": "30-review-minutes-dark-3bb072eac4.svg"
+   },
    "target": {
     "light": "30-target-light-0f17d9fca6.svg",
     "dark": "30-target-dark-b523879b21.svg"
    }
   }
+ },
+ "attention": {
+  "review_minutes_per_day": 45
  }
 }

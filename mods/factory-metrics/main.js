@@ -1,7 +1,7 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, settings, appHome, home, readTextFile, watchFolder, checking, props, shared, setShared, run } from "herdr";
-import { validateMetrics, headlineTiles, minutes, agreementCard, chartCards, chartAsset, prRow, CHART, PALETTE } from "./lib/metrics.js";
+import { validateMetrics, headlineTiles, reviewTiles, minutes, agreementCard, chartCards, chartAsset, prRow, CHART, PALETTE } from "./lib/metrics.js";
 import { validateBenchmarks, variantRows, suiteNote, COLUMNS } from "./lib/benchmarks.js";
 import { learningView } from "./lib/learning.js";
 import { liveFactories, parseDoc, combineMetrics, combinedTiles, columnRows, ALL_NOTE } from "./lib/combine.js";
@@ -9,7 +9,7 @@ import { root, ask, pickTicket } from "./lib/store.js";
 import { STACK } from "./lib/pages.js";
 import { keyAction, clamp } from "./lib/keys.js";
 
-const TABS = ["Throughput", "Cost", "Quality", "Learning", "Benchmarks"];
+const TABS = ["Throughput", "Cost", "Quality", "Reviews", "Learning", "Benchmarks"];
 // The "All factories" toggle (A): a preference that outlives a reload.
 const ALL_KEY = "factory.metrics.all";
 const allOn = () => !checking() && !!shared(ALL_KEY);
@@ -168,8 +168,24 @@ export default class FactoryMetrics extends View {
         .child(div().w(110).text_color(q.reverted ? t.blocked : t.muted).child(`${q.reverted} reverted`))
         .child(div().w(140).text_color(t.muted).child(`${q.retries_per_ticket} retries / ticket`))))
       : div().text_color(t.muted).child("No merged PRs in range.")));
+    if (this.tab === "Reviews") return this.reviews(t, page, r, all);
     if (this.tab === "Learning") return this.learning(t, page);
     return page.child(this.agreement(t)).children(this.benchmarks(t));
+  }
+
+  // Reviews: what became of the comments and verdicts you sent on teammates' PRs, from the memory
+  // store's outcomes, and your review minutes a day against attention.review_minutes_per_day.
+  reviews(t, page, r, all) {
+    const tiles = reviewTiles(r);
+    if (!tiles.length) return page.child(this.card(t, "Reviews", null, div().text_color(t.muted)
+      .child(all ? "The Reviews tab is per factory: turn off All factories to see one." : "No review outcomes in this metrics.json yet. They appear once the daemon has posted a review and you have submitted yours.")));
+    const tile = (x) => v_flex().flex_1().min_w(0).p(14).gap(4).rounded(10).bg(t.surface).border(1).border_color(t.border)
+      .child(div().text_color(t.muted).child(x.label))
+      .child(div().text_size(24).font_semibold().text_color(t.foreground).child(x.value))
+      .child(div().text_size(12).text_color(t.dim).child(x.sub));
+    page.child(h_flex().gap(10).children(tiles.slice(0, 4).map(tile)));
+    page.child(h_flex().gap(10).children(tiles.slice(4).map(tile)));
+    return page.children(this.charts(t, "Reviews"));
   }
 
   // Learning: the target and why experiments are held, the target over time with its shifts,

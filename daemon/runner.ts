@@ -21,6 +21,7 @@ import { profileText } from "./account.ts";
 import { DEFAULT_MODEL, pinModel } from "./models.ts";
 import { lessonsFor, settingOf, snapshotSettings, ticketPaths } from "./learn.ts";
 import { memoryBlock, remember } from "./memory.ts";
+import { outcomesBlock } from "./review-outcomes.ts";
 import { recordOutcome, startExperiments } from "./experiments.ts";
 import { closeRound, latestBrief } from "./round.ts";
 import { loadPrompt, render } from "./prompts.ts";
@@ -213,7 +214,8 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   const folder = join(o.dir, "tickets", String(o.id));
   const intent = existsSync(join(folder, "INTENT.md")) ? readFileSync(join(folder, "INTENT.md"), "utf8") : "";
   const lessons = lessonsFor(db, ticketPaths({ repos, intent, run: o.run }), o.now).map((l) => `(${l.area}) ${l.text}`);
-  const memory = memoryBlock(db, { agent: s.agent, repo: t.repo ?? "", query: `${t.title} ${intent.slice(0, 1000)}` });
+  const ask = { agent: s.agent, repo: t.repo ?? "", query: `${t.title} ${intent.slice(0, 1000)}` };
+  const memory = [memoryBlock(db, ask), outcomesBlock(db, ask)].filter(Boolean).join("\n\n");
   const use = agentSettings(t, s.agent, agent, defaults);
   const share = shareFor(db, { repo: o.repo, id: o.id, folder, output: s.output });
   try { writeMemoryFile(db, o.id); } catch {} // TICKET-MEMORY.md beside the code: a parent's digest has none yet
@@ -252,7 +254,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   return terminal;
 }
 
-export type Factory = { tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string }; levels?: Partial<Record<"low" | "medium" | "high", { output?: "pending" | "submit" }>>; format?: string }; merge_method?: "squash" | "merge" | "rebase"; quality_floor?: string[]; ready?: string[]; max_running?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; V2_UI?: boolean };
+export type Factory = { attention?: { review_minutes_per_day?: number }; tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string }; levels?: Partial<Record<"low" | "medium" | "high", { output?: "pending" | "submit" }>>; format?: string }; merge_method?: "squash" | "merge" | "rebase"; quality_floor?: string[]; ready?: string[]; max_running?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; V2_UI?: boolean };
 const DEFAULT_READY = ["evidence", "holdout", "quality_floor", "review", "template", "budget"];
 export const readFactory = (repo: string): Factory => {
   const text = readYaml(repo, "factory.yaml");

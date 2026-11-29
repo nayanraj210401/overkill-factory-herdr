@@ -42,7 +42,7 @@ export function setOutcome(db: Database, id: number, outcome: string, source: st
 // Words of three letters or more, quoted, OR'd: the closest rows by bm25, not only rows with every word.
 export const ftsQuery = (q: string) => [...new Set(q.toLowerCase().match(/[a-z0-9_]{3,}/g) ?? [])].slice(0, 16).map((w) => `"${w}"`).join(" OR ");
 
-export type Recall = { agent?: string | null; repo?: string | null; query?: string; limit?: number; kinds?: string[]; open?: number };
+export type Recall = { agent?: string | null; repo?: string | null; query?: string; limit?: number; kinds?: string[]; not?: string[]; open?: number };
 
 // The closest rows for an agent in a repo: rows with an outcome first, the best-ranked good one
 // and the best-ranked bad one always among them when there are both, then at most `open` rows
@@ -53,6 +53,7 @@ export function recall(db: Database, o: Recall): Memory[] {
   if (o.agent) { where.push("m.agent = ?"); args.push(o.agent); }
   if (o.repo) { where.push("m.repo = ?"); args.push(o.repo); }
   if (o.kinds?.length) { where.push(`m.kind IN (${o.kinds.map(() => "?").join(", ")})`); args.push(...o.kinds); }
+  if (o.not?.length) { where.push(`m.kind NOT IN (${o.not.map(() => "?").join(", ")})`); args.push(...o.not); }
   const q = o.query ? ftsQuery(o.query) : "";
   if (o.query && !q) return []; // words too short to search for
   const pool = limit * 20;
@@ -84,10 +85,11 @@ export const memoryLine = (m: Memory) =>
   `- [${m.outcome ?? "no outcome yet"}] ${m.kind}${m.ticket != null ? ` #${m.ticket}` : ""}${m.ref ? ` ${m.ref}` : ""}: ${oneLine(m.input, 110)} → ${oneLine(m.output, 110)}`;
 
 // The brief's "From your memory" lines: a few rows, bounded in bytes; "" when there are none.
+// Review comments have their own block (review-outcomes.ts outcomesBlock).
 export function memoryBlock(db: Database, o: { agent: string; repo: string; query: string }): string {
   const lines: string[] = [];
   let bytes = 0;
-  for (const m of recall(db, { agent: o.agent, repo: o.repo, query: o.query, limit: BRIEF_ROWS })) {
+  for (const m of recall(db, { agent: o.agent, repo: o.repo, query: o.query, limit: BRIEF_ROWS, not: ["review-comment"] })) {
     const l = memoryLine(m);
     const n = Buffer.byteLength(l) + 1;
     if (bytes + n > BRIEF_BYTES) break;

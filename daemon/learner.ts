@@ -17,6 +17,7 @@ import { readFactory, type Run } from "./runner.ts";
 import { factoryMap, loadAgent } from "./agents.ts";
 import { accountDayCap, dayCap, learningUsage, tokensToday } from "./budget.ts";
 import { pinModel } from "./models.ts";
+import { reviewDigest } from "./review-outcomes.ts";
 import { parseTokens } from "../lib/model.js";
 
 export const PROMOTE_AFTER = 30;
@@ -222,6 +223,8 @@ export type Digest = {
   open_requests: { id: number; title: string; from: string }[];
   // The memory store (memory.ts), counted: the rows behind it are what `factory memory search` reads.
   memory: { agent: string; kind: string; outcome: string | null; rows: number }[];
+  // What became of the reviewer's comments and verdicts on teammates' PRs (review-outcomes.ts), with the comments that didn't hold up.
+  reviews: ReturnType<typeof reviewDigest>;
 };
 
 const round = (v: number | null) => (v == null ? null : +v.toFixed(3));
@@ -281,6 +284,7 @@ export function learnerDigest(db: Database, repo: string): Digest {
     tickets: { finished: t.length, merged: merged.length, reverted, revert_rate: merged.length ? round(reverted / merged.length)! : 0 },
     trend, settings, overrides, lessons, repeated_comments: repeated, open_requests: open,
     memory: db.query("SELECT agent, kind, outcome, COUNT(*) AS rows FROM memories GROUP BY agent, kind, outcome ORDER BY rows DESC, agent, kind LIMIT 30").all() as Digest["memory"],
+    reviews: reviewDigest(db),
   };
 }
 

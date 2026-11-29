@@ -26,6 +26,7 @@ import { login, newTicket, pollQueue } from "./intake.ts";
 import { approvePr, pollReviews, writeReviews } from "./reviews.ts";
 import { autoStartReviews, startReview } from "./review-run.ts";
 import { postReview } from "./review-post.ts";
+import { settleReviews } from "./review-outcomes.ts";
 import { backup, closeRetiredRequests, liveMaintainer, maintainer as startMaintainer, restore } from "./maintainer.ts";
 import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup } from "./cleanup.ts";
 import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, promoteOverrides, runLearner } from "./learner.ts";
@@ -1345,6 +1346,9 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     // Agent memory: the outcomes the factory knows now (merged, reverted, your verdict on a comment).
     try { change(db, () => { settleMemories(db, nowIso); }); }
     catch (e) { log(`factory: memory outcomes: ${(e as Error).message}`); }
+    // What became of the reviews you sent: kept, edited, deleted, accepted, pushed back, missed (review-outcomes.ts).
+    try { change(db, () => { settleReviews(db, { run, now: nowIso, log }); }); }
+    catch (e) { log(`factory: review outcomes: ${(e as Error).message}`); }
   }
   // PRs waiting on your review, every 10 minutes, for reviews.json. Same rhythm and stamp
   // rule as the reverts: the clock is written first, so a failing gh waits its turn.
@@ -1439,8 +1443,11 @@ function writeAll(db: Database, p: ReturnType<typeof paths>) {
 export function writeMetrics(db: Database, path: string, now = new Date()) {
   const lead = leadRepo(db);
   const learning = lead ? learningMetrics(db, lead.path, now) : null; // the experiments and lessons, for the Learning tab
-  const doc: ReturnType<typeof buildMetrics> & { charts?: unknown; learning?: LearningMetrics | null } = buildMetrics(db, now, lead ? dayCap(lead.path)?.input ?? null : null, learning?.target);
+  const doc: ReturnType<typeof buildMetrics> & { charts?: unknown; learning?: LearningMetrics | null; attention?: { review_minutes_per_day: number | null } } = buildMetrics(db, now, lead ? dayCap(lead.path)?.input ?? null : null, learning?.target);
   doc.learning = learning;
+  const cap = lead ? Number(readFactory(lead.path).attention?.review_minutes_per_day) || null : null;
+  if (cap) for (const r of Object.values(doc.ranges) as any[]) if (r.reviews) r.reviews.minutes_cap = cap;
+  doc.attention = { review_minutes_per_day: lead ? Number(readFactory(lead.path).attention?.review_minutes_per_day) || null : null };
   const errors = validateMetrics(doc);
   if (errors.length) throw new Error(`metrics.json would break the contract:\n${errors.join("\n")}`);
   const charts = writeCharts(dirname(path), doc);
