@@ -32,7 +32,7 @@ import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup }
 import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, promoteOverrides, runLearner } from "./learner.ts";
 import { noteAttention, waiting } from "./attention.ts";
 import { ciHistory, watchPrs } from "./watch.ts";
-import { dropTicket, followIssues, reportBlocked } from "./lifecycle.ts";
+import { dropEffects, dropped, followIssues, reportBlocked } from "./lifecycle.ts";
 import { judge } from "./comments.ts";
 import { disagreements, examples, label, pushbackGate, runAgreement } from "./agreement.ts";
 import { importRoutine, LOG_BRANCH, routineDue, routineSteps, writeRoutine } from "./routine.ts";
@@ -62,7 +62,7 @@ import { activeOverrides, addLesson, exportPatch, listLessons, parseValue, resto
 import { ask, chooseRepos, pick, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
 import { hardStopLog, hasHardStop } from "./guard.ts";
 import { describePlan, hcAgent, holdSuite, planSuite, runSuite, scheduledSuites, writeBenchmarks } from "./bench.ts";
-import { advance, answer, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, sh, startTicket, tryPr } from "./runner.ts";
+import { advance, answer, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
 import { publishFailed, recordArtifact } from "./artifacts.ts";
 import { migrateFlowStack } from "./migrate.ts";
 import { claudeConfig, MIGRATION_META, MIGRATION_REQUEST, migrationRequest, realProbe, skipStep, setupSteps, skippedSteps, showSteps, trust, writeSetup } from "./setup.ts";
@@ -235,7 +235,7 @@ function wakeMaintainer(db: Database, name: string, log: (s: string) => void) {
   setMeta(db, "maintainer_woken_at", new Date().toISOString());
   try {
     let m!: { terminal: string };
-    change(db, () => { m = startMaintainer({ db, run: sh, now: new Date().toISOString(), name }); });
+    m = startMaintainer({ db, run: sh, now: new Date().toISOString(), name }); // starts a terminal: no write lock held
     log(`factory ${name}: the maintainer started in ${m.terminal} for the requests waiting`);
   } catch (e) { log(`factory ${name}: starting the maintainer: ${(e as Error).message}`); }
 }
@@ -613,8 +613,9 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       change(db, () => {
         r = askAgent(db, { to, text: words.filter(Boolean).join(" "), why, from: cmd === "request" ? fromFlag ?? "you" : askerOf(fromFlag), fromRepo: process.env.FACTORY_REPO ?? null, about: about === null ? null : Number(about),
           slug: lead.slug, run: sh, now: now(), name, live, target: repo !== "unknown" ? repo : undefined });
-        if (r.ask.to === "maintainer") toMaintainer = handTo(db, r, name);
       });
+      // Starting the maintainer's terminal takes seconds: never while this process holds the write lock.
+      if (r.ask.to === "maintainer") toMaintainer = handTo(db, r, name);
       writeStatus(db, p.status);
       if (toMaintainer) return log(`note #${r.ask.id} for the maintainer, from ${r.ask.from}: ${toMaintainer}`);
       const where = r.ask.toRepo ? (r.delivered ? "typed into its live session" : `no session of it is live in ${r.ask.toRepo}: its next one there gets it`)
@@ -656,7 +657,8 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       const lead = needLead(db);
       let r!: AskResult, where = "";
       const text = `Clean up tickets closed or merged more than ${days ?? 14} days ago${folders ? ", their ticket folders too" : ""}`;
-      change(db, () => { r = askAgent(db, { to: "maintainer", text, from: "you", slug: lead.slug, run: sh, now: now(), name, live }); where = handTo(db, r, name); });
+      change(db, () => { r = askAgent(db, { to: "maintainer", text, from: "you", slug: lead.slug, run: sh, now: now(), name, live }); });
+      where = handTo(db, r, name);
       log(`note #${r.ask.id}: a cleanup for the maintainer; ${where}`);
       writeStatus(db, p.status);
     } else if (cmd === "new") {
@@ -792,7 +794,9 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       log(`#${sub}: blocked by #${by}`);
     } else if (cmd === "drop") {
       let r: any = null;
-      change(db, () => { r = dropTicket(db, { id: Number(sub), run: sh, now: now() }); });
+      let c!: ReturnType<typeof dropped>;
+      change(db, () => { c = dropped(db, { id: Number(sub), now: now() }); });
+      r = dropEffects(db, { id: Number(sub), run: sh, now: now() }, c);
       log(`#${sub}: dropped; ${r.removed} worktree${r.removed === 1 ? "" : "s"} removed, the branch stays${r.left ? `; ${r.left} with uncommitted work stays` : ""}`);
     } else if (cmd === "resume") {
       const repoDir = needLead(db).path;
@@ -1122,8 +1126,13 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       for (const r of listRepos(db)) adopt(r.path, r.slug, log, true);
       // A tick that fails (a locked database, a gh hiccup) is logged; the next one tries again.
       const tick = () => {
-        try { setMeta(db, "heartbeat", now()); recordUsage(db, log); watchSessions(db, p); writeAll(db, p); writeLive(liveRoster({ run: sh, now: now(), db: (n) => (n === name ? db : undefined) })); }
-        catch (e) { log(`factory: tick failed: ${(e as Error).message}`); }
+        // Each part on its own: one that fails (a locked database) must not skip the rest of the tick.
+        const part = (what: string, fn: () => void) => { try { fn(); } catch (e) { log(`factory: tick: ${what} failed: ${(e as Error).message}`); } };
+        part("heartbeat", () => setMeta(db, "heartbeat", now()));
+        part("usage", () => recordUsage(db, log));
+        part("sessions", () => watchSessions(db, p));
+        part("files", () => writeAll(db, p));
+        part("live roster", () => writeLive(liveRoster({ run: sh, now: now(), db: (n) => (n === name ? db : undefined) })));
       };
       tick();
       log(`factory ${name}: writing ${p.status} every ${interval}s`);
@@ -1259,6 +1268,12 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
       let r: any;
       change(db, () => { r = tryPr(db, { dir: p.dir, repo: repoDir, id, run }); });
       if (r.pr) log(`factory: #${id} opened PR #${r.pr}`);
+      // A ticket never sits in a stage that has an agent but never ran one (its start was lost, say to a
+      // locked database): start it. One whose agent ran and ended is waiting on its rules, not on an agent.
+      else if (r.waiting && !db.query("SELECT 1 FROM sessions s JOIN stages g ON g.ticket = s.ticket AND g.ended_at IS NULL WHERE s.ticket = ? AND s.stage = 'pr' AND s.started_at >= g.started_at").get(id)) {
+        change(db, () => { startStage(db, { dir: p.dir, repo: repoDir, id, run, now: new Date().toISOString(), blueprint: loadBlueprint(repoDir, (db.query("SELECT blueprint FROM tickets WHERE id = ?").get(id) as any).blueprint), stage: "pr" }); });
+        log(`factory: #${id}: the pr stage had no agent; started it`);
+      }
     } catch (e) {
       log(`factory: #${id}: ${(e as Error).message}`);
     }
