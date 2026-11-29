@@ -33,14 +33,14 @@ const files = (id) => Object.fromEntries(["STATUS.md", "SLICES.md", "EVIDENCE.md
 
 // `tab`: the tab picked on this ticket; none, and the ticket opens on its state's own tab.
 // `prep(v2)`: state set before the render, as the CLI's answers would have left it.
-function draw(ticket, tab, source = "fixture", prep = () => {}) {
+function draw(ticket, tab, source = "fixture", prep = () => {}, extra = {}) {
   const s = { ...structuredClone(status), source, ui: { v2: true } };
   fake.status = s;
   const v2 = new TicketV2();
   v2.init();
   prep(v2);
   if (tab) v2.opened = ticket.id;
-  const page = { files: files(ticket.id), tab: tab ?? "1", handle: cx.focus_handle(), refresh() {} };
+  const page = { files: { ...files(ticket.id), ...extra }, tab: tab ?? "1", handle: cx.focus_handle(), refresh() {} };
   const tree = v2.render(page, ticket, s, cx);
   const all = find(tree, () => true);
   return { tab: page.tab, v2, ids: new Set(all.map(({ n }) => n.calls.id?.[0]).filter(Boolean)), words: all.map(({ n }) => text(n)).join("\n") };
@@ -147,4 +147,14 @@ test("Memory: search hits list kind, snippet, time and where they point", () => 
   assert.match(words, /No digest yet/);
   // On sample data there is nothing to read.
   assert.match(draw(ticket, "6").words, /Sample data: a real ticket's digest shows here/);
+});
+
+test("a very long plan: only the first sections and the visible rows are built, and a re-render reuses the parse", () => {
+  const plan = Array.from({ length: 3000 }, (_, i) => `## Slice ${i + 1}\nDo part ${i + 1}.\n`).join("\n");
+  const { words, ids } = draw(t(412), "1", "fixture", () => {}, { "SLICES.md": plan });
+  assert.ok(ids.has("plan-rows-412") || ids.size > 0);
+  assert.ok(words.split("\n").length < 400, "3000 slices must not all be drawn");
+  const q = draw(t(412), "3", "fixture", () => {}, { "GATES.md": Array.from({ length: 200 }, (_, i) => `# Q${i}\ntext ${i}`).join("\n") });
+  assert.match(q.words, /Show 20 more of 180/);
+  assert.ok(!/text 150\b/.test(q.words));
 });

@@ -36,6 +36,8 @@ export const Textarea = { new: () => element("div") };
 export const TextView = { markdown: (id, text) => element("div").child(text) };
 export const EditorState = { new: () => { let v = ""; return { value: () => v, set_value(x) { v = x; }, on() {}, focus() {} }; } };
 export const Editor = { new: () => element("div") };
+export const v_virtual_list = (id, n, h, key, build) => element("div").children(build({ start: 0, end: Math.min(n, 12) }));
+export const Scrollbar = { vertical: () => element("div") };
 export const ScrollHandle = { new: () => ({ scroll_to_item() {}, release() {} }) };
 
 // herdr: lib/store.js reads the status from shared("factory.state"); that is fake.status.

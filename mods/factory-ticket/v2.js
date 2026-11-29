@@ -9,7 +9,7 @@
 // (⌘⌥0, or Changes in the chat's head): the files changed, each opening its diff, and the
 // digest, short, with the journal's last events.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, TextView, InputState, Input, EditorState, Editor } from "gpui-base";
+import { h_flex, v_flex, v_virtual_list, Scrollbar, TextView, InputState, Input, EditorState, Editor } from "gpui-base";
 import { theme, exec, hc, notify, checking, shared, setShared } from "herdr";
 import { parseStatusMd, repoBadge, prLinks, prColor, watchNote, crossRepoCards, sharedLinks, questionCards } from "./lib/model.js";
 import { root, state, peekAgent, act, ask } from "./lib/store.js";
@@ -26,11 +26,16 @@ import { ticketViews, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPE
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
 const TAIL_MS = 2000; // the live terminal's tail, while it shows
+const SECTION_CHUNK = 20; // markdown sections drawn at first; "Show more" adds this many
+const VIRTUAL_ROWS = 40; // past this many plan or check rows, only the visible ones are built
+const VIRTUAL_VIEW = 520; // the scrolling box's height, px
+const ROW_H = 44; // one plan or check row, px
 const CLI_MS = 20000; // the diff and the ready rules, at most this often per ticket
 
 export class TicketV2 {
   constructor() {
     this.pick = null; // the option picked in the question card
+    this.more = {}; // markdown key → sections drawn so far
     this.text = "";
     this.typing = false;
     this.lines = null; // the live terminal's last lines, or null before the first read
@@ -271,9 +276,22 @@ export class TicketV2 {
     const empty = (text) => div().px(10).py(8).text_color(t.dim).child(text);
     const md = (name) => (files[name] ? TextView.markdown(`md-v2-${ticket.id}-${name}`, files[name]) : null);
     // Markdown with its headings drawn as the page's small section labels, not as document titles.
-    const sections = (key, text) => mdSections(text).map((sec, i) => v_flex().id(`${key}-${i}`).gap(2).pt(i ? 6 : 0)
+    // A long document draws its first SECTION_CHUNK sections; "Show more" draws the next.
+    const sections = (key, text) => {
+      const all = mdSections(text);
+      const shown = all.slice(0, this.more[key] ?? SECTION_CHUNK);
+      const rest = all.length - shown.length;
+      return [...shown.map((sec, i) => sectionEl(key, sec, i)),
+        ...(rest > 0 ? [pill(`${key}-more`, `Show ${Math.min(rest, SECTION_CHUNK)} more of ${rest}`, (cx) => { this.more[key] = shown.length + SECTION_CHUNK; cx.notify(); })] : [])];
+    };
+    const sectionEl = (key, sec, i) => (v_flex().id(`${key}-${i}`).gap(2).pt(i ? 6 : 0)
       .when(Boolean(sec.heading), (el) => el.child(div().text_size(12).font_semibold().text_color(t.muted).child(sec.heading)))
       .child(TextView.markdown(`${key}-${ticket.id}-${i}`, sec.body)));
+    // Rows of one fixed height: past VIRTUAL_ROWS of them only the visible ones are built, in a box that scrolls.
+    const rows = (key, items, build) => items.length <= VIRTUAL_ROWS ? items.map((x, i) => build(x, i))
+      : [div().relative().h(VIRTUAL_VIEW).child(v_virtual_list(`${key}-rows-${ticket.id}`, items.length, ROW_H, (i) => String(i),
+          (range) => items.slice(range.start, range.end).map((x, i) => build(x, range.start + i).h(ROW_H).overflow_hidden())).size_full())
+        .child(Scrollbar.vertical(`${key}-rows-${ticket.id}`).viewport_from_layout().absolute().inset_0())];
     const pill = (id, text, onClick, tone) => h_flex().id(id).flex_none().px(9).py(4).rounded(6).border(1).text_size(12).cursor_pointer()
       .border_color(tone === "primary" ? t.accent : tone === "warn" ? t.blocked : t.border).text_color(tone === "primary" ? t.accent : tone === "warn" ? t.blocked : t.foreground)
       .bg(t.background).hover((st) => st.border_color(t.accent)).on_click((_e, cx) => onClick(cx)).child(text);
@@ -323,10 +341,10 @@ export class TicketV2 {
     const RESULT = { pass: ["✓", t.done], fail: ["✗", t.ansi1], broken: ["⚠", t.blocked], pending: ["○", t.dim] };
     const panes = {
       plan: () => sl.length
-        ? [...sl.map((x) => row(`slice-${x.n}`, mark(x.state), x.title, x.note, x.state === "done" ? "done" : x.state === "now" ? "now" : "—")),
+        ? [...rows("plan", sl, (x) => row(`slice-${x.n}`, mark(x.state), x.title, x.note, x.state === "done" ? "done" : x.state === "now" ? "now" : "—")),
           div().px(10).text_size(12).text_color(t.dim).child("From SLICES.md, the plan agent's.")]
         : [empty(files["SLICES.md"] ? "SLICES.md lists no slices." : "No plan yet. The plan stage writes SLICES.md.")],
-      checks: () => ck.length ? ck.map((c, i) => row(`check-${i}`, RESULT[c.result], c.name, c.detail, c.when)) : [empty("No checks have run yet.")],
+      checks: () => ck.length ? rows("checks", ck, (c, i) => row(`check-${i}`, RESULT[c.result], c.name, c.detail, c.when)) : [empty("No checks have run yet.")],
       questions: () => [
         ...(kind === "asks" ? [row("q-live", ["?", askC], terminalQuestion(this.lines ?? [])?.question || ticket.needs?.text || "Its agent asks you in its terminal.", "Waiting on you, in the live terminal", null)] : []),
         ...waiting.map((q) => row(`q-${q.label}`, ["?", askC], q.text, `Waiting on you · ${q.who}`, q.label)),
