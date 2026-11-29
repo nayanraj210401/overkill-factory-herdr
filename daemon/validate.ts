@@ -8,6 +8,7 @@ import { featureErrors } from "./features.ts";
 import { exampleFile, FACTORY_AGENTS, isFactoryAgent } from "./agents.ts";
 import { skillErrors, skillFileErrors } from "./skills.ts";
 import { applySteps } from "./steps.ts";
+import { formatErrors } from "./review-format.ts";
 
 type Rule =
   | "string" | "number" | "boolean" | "strings" | "any"
@@ -27,6 +28,9 @@ const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
 export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];
 const ARTIFACTS: Rule = { object: { as: { enum: ["artifact", "doc", "off"] }, publish: { list: { enum: PUBLISHABLE } } } };
+// review.levels: what a PR at each risk level gets (daemon/review-post.ts).
+const LEVEL: Rule = { object: { output: { enum: ["pending", "submit"] } } };
+const REVIEW_LEVELS: Rule = { object: { low: LEVEL, medium: LEVEL, high: LEVEL } };
 const TICKET_SOURCE = { enum: ["github", "linear", "local"] };
 const LEARN_TARGETS = ["cost_per_pr", "time_to_pr", "interactions_per_pr", "review_rounds_per_pr", "ci_pass_rate"];
 
@@ -46,7 +50,7 @@ export const KINDS: Record<string, Rule> = {
       queue: { object: { github_project: str, column: str, assignee: str } },
       grooming: { object: { agent: str, blueprints: strs, questions: strs, product_owner: str } },
       max_running: num, defaults: { object: { harness: str, model: str, effort: str } },
-      budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str } }, plan: { object: { pause_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any" }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
+      budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str } }, plan: { object: { pause_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
       verify: { object: { features: str } }, memory: { object: { chunk_days: num } },
       ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, secrets: { map: "any" }, mcp: "any",
       V2_UI: "boolean", // the V2 UI gate (account.ts v2UI), over the account's
@@ -134,6 +138,7 @@ const kindOf = (path: string) =>
   : /^triggers\/[^/]+\.ya?ml$/.test(path) ? "trigger"
   : /^benchmarks\/[^/]+\.ya?ml$/.test(path) ? "benchmark"
   : /^features\/[^/]+\.md$/.test(path) ? "feature"
+  : path === "review-format.md" ? "review-format"
   : /^skills\/[^/]+\/SKILL\.md$/.test(path) ? "skill"
   : /^skills\/[^/]+\/./.test(path) ? "skill-file" // a skill's scripts and references: Claude Code's to read
   : null;
@@ -195,6 +200,7 @@ export function validateFile(path: string, text: string): string[] {
   if (!kind) return [`not a .factory file kind (factory.yaml, blueprints/, steps/, agents/, prompts/, triggers/, benchmarks/, features/, skills/<name>/SKILL.md)`];
   if (kind === "skill") return skillFileErrors(text);
   if (kind === "skill-file") return [];
+  if (kind === "review-format") return formatErrors(text);
   // flow-stack's feature map, copied by the migration (daemon/features.ts).
   if (kind === "feature") return featureErrors(text, path.slice("features/".length));
   if (kind === "prompt") {
