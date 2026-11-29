@@ -8,6 +8,7 @@
       "repo": "acme/api", "number": 88, "title": "Bump eslint to 9.4", "author": "sam", "url": "https://github.com/acme/api/pull/88",
       "additions": 8, "deletions": 4, "requested_at": "2026-11-21T08:10:00Z",
       "low_risk": true, "risk": { "score": 8, "reasons": [] },
+      "budget": { "used": 0, "limit": 440000, "estimate": 41440, "fits": true, "short_by": null, "over": null },
       "summary": "Dev dependency bump; lint config unchanged.", "pending_review": false, "evidence": "verified",
       "findings": [],
       "checks": [{ "name": "tests", "status": "pass", "detail": "128 of 128" }, { "name": "lint", "status": "pass", "detail": null }]
@@ -24,6 +25,7 @@
       "repo": "acme/api", "number": 95, "title": "Payments retry on 502", "author": "alex", "url": "https://github.com/acme/api/pull/95",
       "additions": 372, "deletions": 38, "requested_at": "2026-11-20T15:00:00Z",
       "low_risk": false, "risk": { "score": 82, "reasons": ["touches payments", "scenario failing", "author new to the area"] },
+      "budget": { "used": 0, "limit": 440000, "estimate": 89200, "fits": false, "short_by": 31000, "over": "the 5-hour window" },
       "summary": "Retries aren't idempotent, so a 502 after a successful charge can charge the customer twice.", "pending_review": true, "evidence": "failed",
       "findings": [
         { "kind": "must-fix", "text": "charge() retried without an idempotency key", "file": "retry.ts", "line": 42 },

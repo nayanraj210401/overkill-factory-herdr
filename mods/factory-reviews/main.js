@@ -1,7 +1,8 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, exec, notify, checking, watchFolder } from "herdr";
-import { shapeReviews, splitFindings, findingsTally, riskLevel, label, key, sizeText, age, checksText, evidenceText, approveAsk, APPROVE_WIRED, lines } from "./lib/reviews.js";
+import { compact } from "./lib/model.js";
+import { shapeReviews, splitFindings, findingsTally, riskLevel, label, key, sizeText, age, checksText, evidenceText, approveAsk, APPROVE_WIRED, lines, fitText } from "./lib/reviews.js";
 import { keyAction, clamp } from "./lib/keys.js";
 import { readReviews, ask, root, openReview } from "./lib/store.js";
 
@@ -84,8 +85,8 @@ export default class FactoryReviews extends View {
           ? div().size(8).flex_none().rounded_full().bg(t.done)
           : div().w(42).flex_none().py(1).rounded_full().border(1).border_color(LEVEL[lvl]).text_color(LEVEL[lvl]).text_size(11).text_center().child(lvl))
         .child(div().flex_1().min_w_0().truncate().text_color(t.foreground).child(`${label(p)} ${p.title}`))
-        .child(div().w(330).flex_none().truncate().text_size(12).text_color(t.muted)
-          .child(fast ? `${p.author} · ${sizeText(p)} · ${checksText(p)}${p.evidence === "verified" ? " · evidence ✓" : ""}` : `${p.author} · ${sizeText(p)} · ${text(p)}`))
+        .child(div().w(330).flex_none().truncate().text_size(12).text_color(fitText(p) ? t.blocked : t.muted)
+          .child(fitText(p) ? `${p.author} · ${fitText(p)}` : fast ? `${p.author} · ${sizeText(p)} · ${checksText(p)}${p.evidence === "verified" ? " · evidence ✓" : ""}` : `${p.author} · ${sizeText(p)} · ${text(p)}`))
         .child(fast
           ? div().id(`approve-${key(p)}`).w(64).flex_none().text_color(t.accent).text_size(12).text_right().hover((st) => st.text_color(t.foreground))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -114,6 +115,7 @@ export default class FactoryReviews extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); this.openOnGithub(p); })
             .child(p.pending_review ? "Pending review on GitHub ↗  o" : "Open on GitHub ↗  o")))
         .child(div().text_size(12).text_color(t.dim).child(`${p.author} · ${lines(p)} lines (+${p.additions} −${p.deletions}) · asked ${age(p.requested_at, now)} ago · risk ${p.risk.score}: ${text(p)}`))
+        .when(!!fitText(p), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(`${fitText(p)} (estimate ${compact(p.budget.estimate)} tokens). Nothing starts on its own until it fits.`)))
         .when(!!p.summary, (el) => el.child(div().text_color(t.foreground).child(p.summary)))
         .child(v_flex().gap(6).pt(4)
           .children(mustFix.map((f) => finding(f, t.blocked, "must-fix")))
