@@ -21,6 +21,7 @@ import { agentSkillErrors, validateAccount, validateDir, validateFile } from "./
 import { exampleStepFiles, exampleStepsDir, installExampleSteps, stepFiles } from "./steps.ts";
 import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, installExamples, installFactoryAgents } from "./agents.ts";
 import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
+import { editorCommands, launch, openArgv, pickEditor, setEditor } from "./editors.ts";
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
 import { login, newTicket, pollQueue } from "./intake.ts";
 import { approvePr, pollReviews, writeReviews } from "./reviews.ts";
@@ -108,6 +109,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   send-back <id> <note…>             a ready PR goes back to its fix stage with your note (REVIEW.md)
   answer <id> <text…>                answer a parked ticket, or a grooming question ("A2: …" picks one), for scripts
   talk <id> [--json]                 a parked ticket's stage (or a grooming one's triage) starts fresh and asks you in its terminal first
+  open <id> [--in <ide>] [--file <path> [--line <n>]]  open the ticket's worktree (or a file at a line) in an IDE; --in, else editors.default in config.yaml
   chat <id> [--close] [--json]       your own session on a ticket, outside its blueprint, in its worktree; a running ticket pauses until --close (or resume)
   pause <id> | resume <id>           stop a running ticket's agent / rerun the stage it paused in
   split <id> add <title…> [--scope text] [--keeps-work]  propose one part of a ticket that is really several, in order
@@ -183,6 +185,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   claude [--json]                    which claude every factory session runs (claude.path in config.yaml, else the newest), and the others found
   validate [dir] [--json]            check .factory/ files (default ./.factory)
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
+  config editors [--json] | editor default <ide> | editor command <ide> <command…>  the IDEs for open (Config > Editors)
   config set V2_UI|V2_SIDEBAR true|false  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
   refresh [id]                       read usage, check agents and watched PRs now, rewrite status and ticket files
   status                             write status.json and print a summary
@@ -379,7 +382,13 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       if (json) return log(JSON.stringify(v));
       return log(`${key}: ${v.effective ? "on" : "off"} (config.yaml: ${account ?? "not set"}; ${repo ?? "this factory"}'s factory.yaml: ${factory ?? "not set"})`);
     }
-    throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json] | factory config set ${SWITCHES.join("|")} true|false`);
+    if (sub === "editors") { // Config > Editors: the default and every command, presets included
+      const a = readAccount();
+      const v = { default: a.editors?.default ?? null, commands: editorCommands(a) };
+      return log(json ? JSON.stringify(v) : `default: ${v.default ?? "none"}\n${Object.entries(v.commands).map(([k, c]) => `${k}: ${c}`).join("\n")}`);
+    }
+    if (sub === "editor") { setEditor(rest[0], rest.slice(1)); return log("saved"); }
+    throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json] | factory config editors [--json] | factory config editor default <ide> | command <ide> <command…> | factory config set ${SWITCHES.join("|")} true|false`);
   }
   if (cmd === "validate") {
     // An account config (~/.factory/config.yaml, or a copy of it) is checked as one.
@@ -789,6 +798,16 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       let r: any = null;
       change(db, () => { r = startChat(db, { dir: p.dir, repo: repoDir, id, run: sh, now: now() }); });
       return log(json ? JSON.stringify(r) : `#${id}: chat session ${r.started ? "started" : "open"} in ${r.terminal}${r.paused ? "; the ticket is paused until you close it" : ""}`);
+    } else if (cmd === "open") {
+      // Open in IDE: the ticket's worktree, or --file <path> [--line n] in it, in --in <ide> (else the default).
+      const t = db.query("SELECT worktree FROM ticket_lead WHERE id = ?").get(Number(sub)) as { worktree: string | null } | null;
+      if (!t) throw new Error("usage: factory open <id> [--in <ide>] [--file <path> [--line <n>]]");
+      if (!t.worktree) throw new Error(`#${sub} hasn't started, so it has no worktree to open yet`);
+      const ide = pickEditor(flag(args, "in"));
+      const file = flag(args, "file"), line = Number(flag(args, "line")) || undefined;
+      const target = file ? resolve(t.worktree, file) : t.worktree;
+      launch(openArgv(ide.name, ide.command, target, file ? line : undefined));
+      return log(`#${sub}: opened ${target} in ${ide.name}`);
     } else if (cmd === "diff") {
       const repoDir = needLead(db).path;
       return log(ticketDiff(db, { repo: repoDir, id: Number(sub) }));

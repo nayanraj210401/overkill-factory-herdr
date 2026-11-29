@@ -27,19 +27,25 @@ const t = (o) => ({ id: 7, title: "Bump deps", state: "running", where: "local",
 const reasons = (ticket, all) => Object.fromEntries(ticketMenu(ticket, all).map((i) => [i.id, i.reason]));
 
 test("Run on cloud is disabled with a reason when the ticket can't move; Open always works", () => {
-  assert.deepEqual(reasons(t()), { open: null, rename: null, cloud: null });
+  assert.deepEqual(reasons(t()), { open: null, rename: null, ide: null, cloud: null });
   assert.match(reasons(t({ where: "cloud" })).cloud, /in the cloud already/);
   assert.match(reasons(t({ state: "merged" })).cloud, /merged; only a running ticket/);
   assert.match(reasons(t({ state: "parked" })).cloud, /parked; only a running ticket/);
-  assert.deepEqual(reasons(t(), true), { open: null, rename: "Pick a factory first", cloud: "Pick a factory first" });
+  assert.deepEqual(reasons(t(), true), { open: null, rename: "Pick a factory first", ide: "Pick a factory first", cloud: "Pick a factory first" });
+});
+
+test("Open in IDE needs a started ticket and runs factory open <id>", async () => {
+  const { ideAsk } = await import("../lib/actions.js");
+  assert.match(reasons(t({ state: "grooming" })).ide, /hasn't started/);
+  assert.deepEqual(ideAsk(t()).args, ["open", "7"]);
 });
 
 test("arrows skip disabled items and wrap, Enter picks an enabled one, Esc closes", () => {
-  const items = ticketMenu(t({ state: "merged" })); // open, rename, cloud (disabled)
+  const items = ticketMenu(t({ state: "merged" })); // open, rename, ide, cloud (disabled)
   assert.equal(firstEnabled(items), 0);
   assert.deepEqual(menuKey("down", items, 0), { at: 1 });
-  assert.deepEqual(menuKey("down", items, 1), { at: 0 });
-  assert.deepEqual(menuKey("up", items, 0), { at: 1 });
+  assert.deepEqual(menuKey("down", items, 2), { at: 0 });
+  assert.deepEqual(menuKey("up", items, 0), { at: 2 });
   assert.deepEqual(menuKey("enter", items, 1), { pick: "rename" });
   assert.deepEqual(menuKey("enter", items.map((i) => ({ ...i, reason: "no" })), 0), {});
   assert.deepEqual(menuKey("escape", items, 1), { close: true });
@@ -69,7 +75,7 @@ test("Tickets: right-click a row opens its menu; Rename opens the dialog, Esc cl
   assert.equal(popup().length, 1);
   const menu = open.calls.content[0].node;
   const labels = find(menu, (n) => /^mi-/.test(n.calls.id?.[0] ?? "")).map(({ n }) => text(n.kids[0].node));
-  assert.deepEqual(labels, ["Open", "Rename…", "Run on cloud"]);
+  assert.deepEqual(labels, ["Open", "Rename…", "Open in IDE", "Run on cloud"]);
   find(menu, (n) => n.calls.id?.[0] === `mi-${row.id}-rename`)[0].n.calls.on_click[0]({}, press);
   assert.equal(fake.overlays[0].mod, "factory-ask");
   assert.deepEqual(fake.overlays[0].props.args, ["rename", String(row.id)]);

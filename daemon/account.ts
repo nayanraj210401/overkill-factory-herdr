@@ -7,6 +7,7 @@
 //   cloud:   { on_sleep: move | off }                     # move running tickets to the cloud at sleep, back at wake
 //   artifacts: { as: artifact | doc | off, publish: [INTENT.md, SLICES.md] }  # share plans on claude.ai (artifacts.ts)
 //   profile: { taste: ["…"], rules: ["…"] }                # in every agent's brief
+//   editors: { default: code, commands: { zed: "zed" } }  # Open in IDE (editors.ts); code, cursor, zed, idea are built in
 //   V2_UI:   true | false                                 # the new Ticket and Blueprint pages; false by default
 //   V2_SIDEBAR: true | false                              # the v2 sidebar (pinned folds, stage bars, CI dots); false by default
 //
@@ -25,6 +26,7 @@ export type Account = {
   artifacts?: { as?: "artifact" | "doc" | "off"; publish?: string[] };
   profile?: { taste?: string[]; rules?: string[] };
   claude?: { path?: string };
+  editors?: { default?: string; commands?: Record<string, string> };
   V2_UI?: boolean;
   V2_SIDEBAR?: boolean;
 };
