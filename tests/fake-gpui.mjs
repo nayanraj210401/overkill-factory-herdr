@@ -37,6 +37,8 @@ function element(kind) {
 export const div = () => element("div");
 // An anchored surface (gpui-base): its trigger is a child; what a test checks is the `content` slot it was given.
 export const Popup = { new: (_id, trigger) => element("div").child(trigger) };
+export const h_resizable = () => element("h");
+export const resizable_panel = () => element("div");
 export const h_flex = () => element("h");
 export const v_flex = () => element("v");
 export const svg = () => element("div");

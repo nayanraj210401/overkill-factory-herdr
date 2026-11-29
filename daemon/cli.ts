@@ -4,7 +4,7 @@
 // contract inside its transaction, so a bad write never lands.
 import { claudeChoice } from "./claude-bin.ts";
 import { homedir } from "node:os";
-import { writeIfChanged } from "./files.ts";
+import { readWorktreeFile, worktreeFiles, writeIfChanged } from "./files.ts";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { recordVerdict, RULE_MARK } from "./ready.ts";
 import { basename, dirname, join, resolve } from "node:path";
@@ -69,7 +69,7 @@ import { publishFailed, recordArtifact } from "./artifacts.ts";
 import { migrateFlowStack } from "./migrate.ts";
 import { claudeConfig, MIGRATION_META, MIGRATION_REQUEST, migrationRequest, realProbe, skipStep, setupSteps, skippedSteps, showSteps, trust, writeSetup } from "./setup.ts";
 import { decideSplit, followSplits, pendingParts, proposePart } from "./split.ts";
-import { getMeta, leadRepo, listRepos, needLead, setRepo, setWork } from "./db.ts";
+import { getMeta, leadRepo, listRepos, needLead, setRepo, setWork, ticketRepos } from "./db.ts";
 import { EXCLUDE_LINE, MEMORY_FILE, keepLocal, trackedFactory, trackedWarning } from "./local.ts";
 import { listMemories, memoryLine, pruneMemories, recall, remember, setOutcome, settleMemories, type Memory } from "./memory.ts";
 import { eventLine, journal, ticketEvents } from "./journal.ts";
@@ -115,6 +115,8 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   block <id> <#n>                    report that a ticket waits on issue #n (it resumes when #n closes or merges)
   drop <id>                          remove a ticket's worktrees and close it; the branch and notes stay (keep = resume)
   diff <id>                          what the ticket changed, against the repo's branch
+  files <id> [--json]                the ticket worktree's files (the dock's tree), tracked and new
+  file <id> <path> [--json]          one worktree file's text (the dock's file view); paths stay inside the worktree
   merge <id>                         merge a ready ticket's PR by merge_method, squash by default (marks it ready first)
   merge-order <id> owner/name…       the order a cross-repo ticket's PRs merge in (default: the others, then the lead)
   ready <id>                         the ready rules for a ticket, as the pr stage sees them
@@ -790,6 +792,19 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     } else if (cmd === "diff") {
       const repoDir = needLead(db).path;
       return log(ticketDiff(db, { repo: repoDir, id: Number(sub) }));
+    } else if (cmd === "files" || cmd === "file") {
+      // The ticket dock's readers (files.ts): the lead repo's worktree, never a path outside it.
+      const id = Number(sub);
+      if (!Number.isInteger(id)) throw new Error(`usage: factory ${cmd} <id>${cmd === "file" ? " <path>" : ""} [--json]`);
+      if (!db.query("SELECT 1 FROM tickets WHERE id = ?").get(id)) throw new Error(`no ticket ${id}`);
+      const tree = ticketRepos(db, id)[0].worktree;
+      if (!tree) throw new Error(`#${id} has no worktree: it hasn't started, or it merged and its worktree was removed`);
+      if (cmd === "files") {
+        const r = worktreeFiles(tree, sh);
+        return log(json ? JSON.stringify(r) : r.paths.join("\n"));
+      }
+      const r = readWorktreeFile(tree, rest[0] ?? "");
+      return log(json ? JSON.stringify(r) : r.text ?? r.note!);
     } else if (cmd === "pause") {
       let r: any = null;
       change(db, () => { r = pause(db, { id: Number(sub) }); });

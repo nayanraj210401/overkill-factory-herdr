@@ -9,7 +9,7 @@
 // (⌘⌥0, or Changes in the chat's head): the files changed, each opening its diff, and the
 // digest, short, with the journal's last events.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, v_virtual_list, Scrollbar, TextView, InputState, Input, EditorState, Editor } from "gpui-base";
+import { h_flex, v_flex, h_resizable, resizable_panel, v_virtual_list, Scrollbar, TextView, InputState, Input, EditorState, Editor } from "gpui-base";
 import { theme, exec, hc, notify, checking, shared, setShared } from "herdr";
 import { parseStatusMd, repoBadge, prLinks, prColor, watchNote, crossRepoCards, sharedLinks, questionCards } from "./lib/model.js";
 import { root, state, peekAgent, act, ask } from "./lib/store.js";
@@ -22,6 +22,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 
 const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
+import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
 import { ticketViews, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
@@ -50,6 +51,7 @@ export class TicketV2 {
     this.busy = null; // "save" | "rebuild" while the CLI runs
     this.chat = new TicketChat(); // the Chat view; its retained view is made the first time it shows
     this.chatW = 0; // the Chat view's width, for folding the panel away on a narrow window
+    this.dock = { open: false, tab: "files", scope: "changed", dirs: new Set(), file: null, text: null, tree: null, id: null }; // the right dock (lib/dock.js)
     this.diffFile = null; // { id, path }: the Diff view shows this one file (a click in the panel)
   }
 
@@ -210,6 +212,82 @@ export class TicketV2 {
       }
       if (this.diffFor === ticket.id) cx.notify();
     });
+  }
+
+  // The dock's All files tree and a file's text: `factory files <id>` and `factory file <id> <path>`.
+  loadTree(ticket, cx) {
+    const k = this.dock;
+    if (k.id !== ticket.id) Object.assign(k, { id: ticket.id, file: null, text: null, tree: null, dirs: new Set() });
+    if (k.tree) return;
+    k.tree = { busy: true };
+    cx.spawn(async (cx) => {
+      const r = await this.cli(["files", String(ticket.id), "--json"]);
+      let j = null;
+      try { j = r.code === 0 ? JSON.parse(r.stdout.trim().split("\n").at(-1)) : null; } catch {}
+      if (k.id === ticket.id) k.tree = j ? { paths: j.paths, cut: j.cut } : { error: TicketV2.why(r) || "no answer" };
+      cx.notify();
+    });
+  }
+  loadFile(ticket, path, cx) {
+    const k = this.dock;
+    k.file = path; k.text = { busy: true };
+    cx.spawn(async (cx) => {
+      const r = await this.cli(["file", String(ticket.id), path, "--json"]);
+      let j = null;
+      try { j = r.code === 0 ? JSON.parse(r.stdout.trim().split("\n").at(-1)) : null; } catch {}
+      if (k.file === path) k.text = j ? { text: j.text, note: j.note } : { note: TicketV2.why(r) || "no answer" };
+      cx.notify();
+    });
+  }
+
+  // The right dock: Files (the changed or all-files tree, a file's text under it) and Diff (the
+  // changed files, one file's diff under them). A click on a tree file picks it for the tab.
+  dockView(ticket, daemon, d, t, mono, cx) {
+    const k = this.dock;
+    const started = !["grooming", "queued"].includes(ticket.state);
+    const all = k.scope === "all";
+    if (k.id !== ticket.id) Object.assign(k, { id: ticket.id, file: null, text: null, tree: null, dirs: new Set() });
+    if (daemon && started && all && !checking()) this.loadTree(ticket, cx);
+    const changed = d?.raw != null ? parseDiff(d.raw, 3000).files : [];
+    const stat = new Map(changed.map((f) => [f.path, f]));
+    const paths = all && k.tree?.paths ? k.tree.paths : changed.map((f) => f.path);
+    const diffTab = k.tab === "diff";
+    const dirs = all ? k.dirs : new Set([...dirsOf(paths), ...k.dirs]);
+    const pill = (id, label, on, fn) => div().id(id).px(8).py(2).rounded(5).text_size(12).cursor_pointer().bg(on ? t.raised : t.surface)
+      .text_color(on ? t.foreground : t.muted).hover((st) => st.text_color(t.foreground)).on_click((_e, c) => { fn(); c.notify(); }).child(label);
+    const tree = v_flex().id("dock-tree").flex_none().max_h(220).overflow_y_scroll().py(4)
+      .children(treeRows(paths, dirs).map((r, i) => {
+        const f = stat.get(r.path);
+        const on = r.kind === "file" && (diffTab ? this.diffFile?.path === r.path : k.file === r.path);
+        return h_flex().id(`dock-r-${i}`).gap(6).px(8).py(2).items_center().cursor_pointer().bg(on ? t.raised : t.surface).hover((st) => st.bg(t.hover))
+          .child(div().flex_none().w(r.depth * 12))
+          .child(div().w(12).flex_none().text_color(t.dim).child(r.kind === "dir" ? (r.open ? "▾" : "▸") : ""))
+          .child(div().flex_1().min_w_0().truncate().text_color(r.kind === "dir" ? t.muted : t.foreground).child(r.name))
+          .when(Boolean(f), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.done).child(`+${f.add}`)).child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`−${f.del}`)))
+          .on_click((_e, c) => {
+            if (r.kind === "dir") { const n = new Set(k.dirs); if (n.has(r.path)) n.delete(r.path); else n.add(r.path); k.dirs = n; }
+            else if (diffTab) this.diffFile = { id: ticket.id, path: r.path };
+            else this.loadFile(ticket, r.path, c);
+            c.notify();
+          });
+      }));
+    const note = !started ? `#${ticket.id} hasn't started; no worktree yet.` : !daemon ? "Sample data: a real ticket's files show here."
+      : all ? (!k.tree || k.tree.busy ? "Reading the files…" : k.tree.error ? k.tree.error : null)
+      : !d ? "Reading the diff…" : d.error ? d.error : !changed.length ? "No changes yet." : null;
+    const fileEl = !k.file ? div().px(12).py(10).text_color(t.dim).child("Pick a file.")
+      : !k.text || k.text.busy ? div().px(12).py(10).text_color(t.dim).child("Reading the file…")
+      : k.text.text == null ? div().px(12).py(10).text_color(t.dim).child(k.text.note)
+      : v_flex().id("dock-file").flex_1().min_h(0).overflow_y_scroll().font_family(mono).text_size(12).px(12).py(6)
+        .children(k.text.text.split("\n").slice(0, 2000).map((l, i) => div().id(`df-${i}`).whitespace_nowrap().text_color(t.foreground).child(l || " ")));
+    return v_flex().id("dock").size_full().bg(t.surface).border_l(1).border_color(t.border)
+      .child(h_flex().id("dock-tabs").flex_none().gap(2).px(8).border_b(1).border_color(t.border)
+        .children(DOCK_TABS.map((x) => h_flex().id(`dock-tab-${x.id}`).px(10).py(6).cursor_pointer().border_b(2).border_color(x.id === k.tab ? t.accent : t.surface)
+          .text_color(x.id === k.tab ? t.foreground : t.muted).hover((st) => st.text_color(t.foreground)).on_click((_e, c) => { k.tab = x.id; c.notify(); }).child(x.title))))
+      .child(h_flex().id("dock-scope").flex_none().gap(4).px(8).py(6).border_b(1).border_color(t.border)
+        .child(pill("dock-changed", "Changed", !all, () => { k.scope = "changed"; }))
+        .child(pill("dock-all", "All files", all, () => { k.scope = "all"; })))
+      .child(note ? div().px(12).py(10).text_color(t.dim).child(note) : tree)
+      .child(diffTab ? this.diffView(ticket, daemon, d, t, mono, this.diffFile?.id === ticket.id ? this.diffFile.path : null) : fileEl);
   }
 
   // Send: in the asks state the answer is typed into the live terminal (the option's number, or
@@ -577,6 +655,9 @@ export class TicketV2 {
           .bg(v.id === view ? t.raised : t.background).text_color(v.id === view ? t.foreground : t.muted)
           .hover((st) => st.text_color(t.foreground)).on_click((_e, cx) => { page.view = v.id; cx.notify(); })
           .child(v.title))))
+      .when(view === "overview", (el) => el.child(div().id("dock-toggle").flex_none().px(10).py(2).rounded(6).border(1).border_color(t.border).text_size(12).cursor_pointer()
+        .bg(this.dock.open ? t.raised : t.background).text_color(this.dock.open ? t.foreground : t.muted).hover((st) => st.text_color(t.foreground))
+        .on_click((_e, cx) => { this.dock.open = !this.dock.open; cx.notify(); }).child("Dock")))
       .child(div().flex_none().text_size(11.5).text_color(t.dim).child("⌘⌥7–9"));
     const chatEl = (view === "chat" || this.chat.entity) && this.chat.render(ticket, s, cx, view === "chat", { open, folded: open && !panel });
     // The page focuses itself on mouse down; inside the chat (and its panel) that would pull focus
@@ -586,6 +667,9 @@ export class TicketV2 {
         .child(div().flex_1().min_w_0().h_full().child(chatEl))
         .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now)))
       : view === "diff" ? this.diffView(ticket, daemon, d, t, mono)
+      : this.dock.open ? h_resizable("ticket-dock").flex_1().min_h(0)
+        .child(resizable_panel().child(h_flex().size_full().child(left).child(right)))
+        .child(resizable_panel().size(DOCK_W).size_range(260, 900).child(this.dockView(ticket, daemon, d, t, mono, cx)))
       : h_flex().id("overview").flex_1().min_h(0).child(left).child(right);
 
     return v_flex().size_full().text_size(13).rounded(10).bg(t.background).border(1).border_color(t.border).overflow_hidden()
@@ -651,9 +735,9 @@ export class TicketV2 {
 
   // The Diff view: the ticket's diff as the d window draws it (factory-diff), from the same
   // `factory diff` the right column's file list reads. A file clicked in the panel shows alone.
-  diffView(ticket, daemon, d, t, mono) {
+  diffView(ticket, daemon, d, t, mono, pick) {
     const parsed = d?.raw != null ? parseDiff(d.raw, 3000) : null;
-    const only = this.diffFile?.id === ticket.id ? this.diffFile.path : null;
+    const only = pick !== undefined ? pick : this.diffFile?.id === ticket.id ? this.diffFile.path : null;
     let cur = null;
     const rows = !parsed ? [] : only ? parsed.rows.filter((r) => (r.kind === "file" ? (cur = r.file.path) : cur) === only) : parsed.rows;
     const one = only && parsed?.files.find((f) => f.path === only);
