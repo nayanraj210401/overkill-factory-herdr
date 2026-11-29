@@ -23,6 +23,8 @@ function element(kind) {
 }
 
 export const div = () => element("div");
+// An anchored surface: its trigger is a child; what a test checks is the `content` slot it was given.
+export const Popup = { new: (_id, trigger) => element("div").child(trigger) };
 export const h_flex = () => element("h");
 export const v_flex = () => element("v");
 export const svg = () => element("div");
@@ -59,7 +61,7 @@ export const appHome = () => "/fake";
 export const home = () => "/fake";
 export const spaces = () => [];
 export const agents = () => fake.agents ?? [];
-export const openOverlay = () => {};
+export const openOverlay = (o) => { fake.overlays?.push(o); };
 // factory-chat reads a terminal's status from terminals(); a test puts the ones it wants in fake.terminals.
 export const terminals = () => fake.terminals ?? [];
 export const nextCommand = () => new Promise(() => {});

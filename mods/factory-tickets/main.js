@@ -4,6 +4,7 @@ import { theme, run, setShared, shared, checking, notify, layout, exec, spaces, 
 import { repoBadge, warnMark, v2UI, v2Sidebar, factoryRepos } from "./lib/model.js";
 import { GLYPH, sidebarView, elapsed, tickMs, rowTitle, threadTarget, chatUnread, seenNext, railView } from "./lib/sidebar.js";
 import { scopeStatus, repoChoices } from "./lib/scope.js";
+import { RowMenu } from "./lib/rowmenu.js";
 import { STACK, activePage } from "./lib/pages.js";
 import { PICK as PICK_KEY } from "./lib/scope.js";
 import { VIEW_KEY, OPEN_KEY } from "./lib/ticketchat.js";
@@ -38,6 +39,7 @@ function openAgent(r) {
 // Settled (lib/sidebar.js). Only what's alive and what waits on you; the rest is on Tickets.
 export default class FactoryTickets extends View {
   init(_props, cx) {
+    this.menu = new RowMenu(cx);
     this.sizes = {}; // transcript → its bytes at the last look
     if (checking()) return;
     // ⌘G then a / 1..9 (keys.json): All factories, or the nth factory on the rail.
@@ -129,20 +131,23 @@ export default class FactoryTickets extends View {
     const title = rowTitle(r);
     // The repo badge ("api + web") ends the second line, so the title keeps the first.
     const sub = [r.sub, badge].filter(Boolean).join(" · ");
+    const go = () => {
+      if (other) return pickRail({ name: r.factory });
+      const to = threadTarget(r, { v2, ...ticketPage() });
+      return to.ticket != null ? openTicket(to.ticket, to.view) : openAgent(r);
+    };
     return v_flex().id(r.key).px(8).py(5).gap(1).rounded(7).cursor_pointer().bg(on ? t.selected : t.chrome)
       .hover((st) => st.bg(t.hover))
-      .on_click(() => {
-        if (other) return pickRail({ name: r.factory });
-        const to = threadTarget(r, { v2, ...ticketPage() });
-        return to.ticket != null ? openTicket(to.ticket, to.view) : openAgent(r);
-      })
+      .when(!!ticket, (el) => el.on_hover(this.menu.hover(r.key)).on_mouse_down("right", this.menu.onContext(r.key, ticket, other)))
+      .on_click(go)
       .child(h_flex().min_w_0().gap(6).items_center().text_size(13).text_color(t.foreground)
         .child(this.glyph(t, r))
         .child(div().id(`tt-${r.key}`).flex_1().min_w_0().truncate().tooltip(title).child(title))
         .when(!!ci, (el) => el.child(ci))
         .when(!!unread, (el) => el.child(div().id(`unread-${r.key}`).size(7).flex_none().rounded_full().bg(t.accent).tooltip("New in its chat since you last looked")))
         .when(!!warn, (el) => el.child(div().flex_none().px(5).rounded(7).text_size(10.5).border(1).border_color(t.blocked).text_color(t.blocked).child(warn)))
-        .when(!!right, (el) => el.child(div().flex_none().text_size(11.5).text_color(r.kind === "work" ? t.working : t.dim).child(right))))
+        .when(!!right, (el) => el.child(div().flex_none().text_size(11.5).text_color(r.kind === "work" ? t.working : t.dim).child(right)))
+        .when(!!ticket, (el) => el.child(this.menu.dots(t, { rid: r.key, ticket, all: other, open: go }))))
       .when(!!sub, (el) => el.child(h_flex().pl(20).gap(6).items_center().min_w_0()
         .child(div().flex_1().min_w_0().text_size(11.5).text_color(r.kind === "ask" ? t.blocked : t.muted).truncate().child(sub))
         .when(!!r.note, (el) => el.child(div().flex_none().px(5).rounded(7).text_size(10.5).border(1).border_color(t.accent).text_color(t.accent).tooltip(`Your note outweighs the factory's prompts in every brief: ${r.note}`).child("✎ note")))))
