@@ -4,7 +4,7 @@ import { theme, exec, notify, checking, watchFolder } from "herdr";
 import { compact } from "./lib/model.js";
 import { shapeReviews, splitFindings, findingsTally, riskLevel, label, key, sizeText, age, checksText, evidenceText, approveAsk, APPROVE_WIRED, lines, fitText } from "./lib/reviews.js";
 import { keyAction, clamp } from "./lib/keys.js";
-import { readReviews, ask, root, openReview } from "./lib/store.js";
+import { readReviews, ask, root, openReview, allOn, pickRail } from "./lib/store.js";
 
 const toast = (title, body) => notify({ title, body, level: "info", timeout: 3000 });
 
@@ -35,7 +35,17 @@ export default class FactoryReviews extends View {
     exec("open", [p.url]);
   }
 
+  // Under All factories a PR belongs to one factory, and approving or opening it acts on the
+  // shown one: switch to its factory (the rail's path) and let the person press again there.
+  elsewhere(p) {
+    if (!allOn() || !p?.factory) return false;
+    pickRail({ name: p.factory });
+    toast(`Switched to ${p.factory}`, `${label(p)} is its PR; do it again there.`);
+    return true;
+  }
+
   approve(p) {
+    if (this.elsewhere(p)) return;
     const a = approveAsk(p);
     if (a.error) return toast(a.error);
     if (!APPROVE_WIRED) return toast("Approving isn't wired yet", `${label(p)} stays as it is; approve it on GitHub (o) for now.`);
@@ -47,7 +57,7 @@ export default class FactoryReviews extends View {
     if (!a) return;
     const p = all[this.at];
     if (a.kind === "move") this.at = clamp(this.at + a.delta, all.length);
-    else if (a.kind === "open") { if (p) openReview(key(p)); }
+    else if (a.kind === "open") { if (p && !this.elsewhere(p)) openReview(key(p)); }
     else if (a.kind === "approve") this.approve(p);
     else if (a.kind === "github") this.openOnGithub(this.shown(all) ?? p);
     else if (a.kind === "noise") this.noise = !this.noise;
@@ -85,6 +95,7 @@ export default class FactoryReviews extends View {
           ? div().size(8).flex_none().rounded_full().bg(t.done)
           : div().w(42).flex_none().py(1).rounded_full().border(1).border_color(LEVEL[lvl]).text_color(LEVEL[lvl]).text_size(11).text_center().child(lvl))
         .child(div().flex_1().min_w_0().truncate().text_color(t.foreground).child(`${label(p)} ${p.title}`))
+        .when(!!p.factory, (el) => el.child(div().w(100).flex_none().truncate().text_size(12).text_color(t.muted).child(p.factory)))
         .child(div().w(330).flex_none().truncate().text_size(12).text_color(fitText(p) ? t.blocked : t.muted)
           .child(fitText(p) ? `${p.author} · ${fitText(p)}` : fast ? `${p.author} · ${sizeText(p)} · ${checksText(p)}${p.evidence === "verified" ? " · evidence ✓" : ""}` : `${p.author} · ${sizeText(p)} · ${text(p)}`))
         .child(fast

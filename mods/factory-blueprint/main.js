@@ -2,7 +2,8 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, readTextFile, watchFolder, checking, props } from "herdr";
 import { validateBlueprints, stageOrder, stageNotes, draftsFor } from "./lib/blueprints.js";
-import { root, status } from "./lib/store.js";
+import { root, status, allOn } from "./lib/store.js";
+import { pickOne } from "./lib/pickone.js";
 import { v2UI } from "./lib/model.js";
 import { BlueprintV2 } from "./v2.js";
 
@@ -47,6 +48,7 @@ export default class FactoryBlueprint extends View {
   }
 
   render() {
+    if (allOn()) return pickOne("Blueprint");
     if (v2UI(status())) return this.v2.render(this.doc, this.error);
     const t = theme();
     const current = this.doc?.blueprints ?? [];
