@@ -159,3 +159,12 @@ test("a very long plan: only the first sections and the visible rows are built, 
   assert.match(q.words, /Show 20 more of 180/);
   assert.ok(!/text 150\b/.test(q.words));
 });
+
+test("dock: closed it draws nothing; open it is a resizable panel with Files / Diff tabs and the changed files", () => {
+  assert.ok(!draw(t(412)).ids.has("dock"));
+  const raw = "diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1,1 +1,2 @@\n x\n+y\n";
+  const { ids, words } = draw(t(412), null, "daemon", (v2) => { v2.dock.open = true; v2.diffFor = 412; v2.diff = { raw, files: [], text: "" }; });
+  for (const id of ["dock", "dock-tabs", "dock-tab-files", "dock-tab-diff", "dock-changed", "dock-all", "dock-tree"]) assert.ok(ids.has(id), id);
+  assert.match(words, /a\.js/);
+  assert.match(words, /Pick a file\./);
+});
