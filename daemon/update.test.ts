@@ -79,7 +79,7 @@ test("runUpdate refuses a dirty worktree and an up-to-date checkout before touch
     const { run, calls } = fakeSh(routes);
     expect(() => runUpdate({ root: "/repo", home: "/no-such-home-xyz", run, backupFile: () => null })).toThrow(why);
     expect(calls.some((a) => a.join(" ").includes("merge"))).toBe(false);
-    expect(calls.some((a) => a[0] === "bash")).toBe(false);
+    expect(calls.some((a) => a.includes("bash"))).toBe(false);
   }
 });
 
@@ -96,7 +96,7 @@ test("a dry run lists the steps in order and runs none of them", () => {
   ]);
   // Nothing changed: no merge, no sync, no backups — only reads.
   expect(calls.some((a) => a.join(" ").includes("merge"))).toBe(false);
-  expect(calls.some((a) => a[0] === "bash")).toBe(false);
+  expect(calls.some((a) => a.includes("bash"))).toBe(false);
 });
 
 test("a real run backs up first, then merges, syncs and reinstalls, saying so", () => {
@@ -118,14 +118,14 @@ test("a real run backs up first, then merges, syncs and reinstalls, saying so", 
   expect(backed).toEqual([join(home, "one", "factory.db"), join(home, "two", "factory.db")]);
   const merge = calls.findIndex((a) => a.includes("merge"));
   expect(merge).toBeGreaterThan(calls.findIndex((a) => a.includes("status")));
-  expect(merge).toBeLessThan(calls.findIndex((a) => a[0] === "bash"));
+  expect(merge).toBeLessThan(calls.findIndex((a) => a.includes("bash")));
   expect(calls.at(-1)).toEqual([process.execPath, "/repo/daemon/cli.ts", "service", "install"]);
 });
 
 test("a failed merge stops the run and says why; a failed sync leaves the service alone", () => {
   const bad = fakeSh({ ...BEHIND, "merge --ff-only origin/develop": { code: 1, out: "fatal: Not possible to fast-forward" } });
   expect(() => runUpdate({ root: "/repo", run: bad.run, backupFile: () => null })).toThrow(/Not possible to fast-forward/);
-  expect(bad.calls.some((a) => a[0] === "bash")).toBe(false);
+  expect(bad.calls.some((a) => a.includes("bash"))).toBe(false);
   const badSync = fakeSh({ ...BEHIND, "sync.sh": { code: 1, out: "gen.mjs is stale" } });
   expect(() => runUpdate({ root: "/repo", run: badSync.run, backupFile: () => null })).toThrow(/sync\.sh failed: gen\.mjs is stale/);
   expect(badSync.calls.some((a) => a.join(" ").includes("service install"))).toBe(false);
@@ -140,7 +140,7 @@ test("a flaky service install is retried, and the log says launchd needed anothe
     if (argv.join(" ").includes("rev-parse")) return { code: 0, out: "abc1234" };
     if (argv.join(" ").includes("status --porcelain")) return { code: 0, out: "" };
     if (argv.join(" ").includes("merge")) return { code: 0, out: "Fast-forward" };
-    if (argv[0] === "bash") return { code: 0, out: "" };
+    if (argv.includes("bash")) return { code: 0, out: "" };
     return { code: 1, out: `fake: ${argv.join(" ")}` };
   };
   const pauses: number[] = [];
