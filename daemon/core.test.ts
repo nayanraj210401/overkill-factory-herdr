@@ -67,6 +67,16 @@ test("b sets a ticket's budget from what you type, and refuses nonsense or a fin
   expect(() => run("budget", "412", "5M")).toThrow("#412 is merged");
 });
 
+test("rename changes a ticket's title in status.json and its STATUS.md, and refuses an empty one", () => {
+  const { run, status } = factory();
+  run("ticket", "add", "412", "Rate-limit", "login");
+  run("rename", "412", "Throttle", "sign-in", "attempts");
+  expect(status().tickets[0].title).toBe("Throttle sign-in attempts");
+  expect(readFileSync(join(paths("acme-api").dir, "tickets", "412", "STATUS.md"), "utf8")).toContain("Throttle sign-in attempts");
+  expect(() => run("rename", "412")).toThrow(/usage/);
+  expect(() => run("rename", "999", "x")).toThrow("no ticket 999");
+});
+
 test("refresh rewrites status.json and the ticket files, and a failing PR check doesn't stop it", () => {
   const { run } = factory();
   run("ticket", "add", "409", "Bump", "dependencies");

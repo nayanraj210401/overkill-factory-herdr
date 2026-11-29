@@ -7,6 +7,7 @@ import { STACK } from "./lib/pages.js";
 import { keyAction, clamp } from "./lib/keys.js";
 import { status, act, root, pickTicket, allOn, allFactories, repoFilter, pickRail } from "./lib/store.js";
 import { scopeStatus } from "./lib/scope.js";
+import { RowMenu } from "./lib/rowmenu.js";
 
 const runTitle = (r) => (r.ticket == null ? r.title : `#${r.ticket} ${r.title}`);
 const open = (id) => { pickTicket(id); run("layout.select", { stack: STACK, child: "ticket" }); };
@@ -45,6 +46,7 @@ export default class FactoryList extends View {
     this.input.on("focus", () => { this.typing = true; });
     this.input.on("blur", () => { this.typing = false; });
     this.handle = cx.focus_handle();
+    this.menu = new RowMenu(cx);
     this.at = 0;
     this.view = props()?.view === "runs" ? "runs" : "tickets"; // a prop only smoke.sh passes
     this.kind = null; // a run kind, or null for every kind
@@ -206,13 +208,16 @@ export default class FactoryList extends View {
           return h_flex().id(`row-${rid}`).h(34).px(8).gap(8).items_center().rounded(6).cursor_pointer()
             .when(focused && i === this.at, (el) => el.bg(t.selected))
             .hover((st) => st.bg(t.hover))
+            .on_hover(this.menu.hover(rid))
+            .on_mouse_down("right", this.menu.onContext(rid, x, all))
             .on_click(() => openRow(x))
             .child(h_flex().flex_1().min_w_0().gap(8).items_center()
               .child(div().size(7).flex_none().rounded_full().bg(done ? t.done : t[DOT[g]]).opacity(done ? 0.5 : 1))
               .child(div().id(`title-${rid}`).flex_1().min_w_0().truncate().text_color(done ? t.muted : t.foreground)
                 .tooltip(`#${x.id} ${x.title}`).child(`#${x.id} ${x.title}`))
               .when(!!warnMark(x), (el) => el.child(div().flex_none().px(6).rounded(8).text_size(11).border(1).border_color(t.blocked).text_color(t.blocked).child(warnMark(x))))
-              .when(!all && !!repoBadge(s, x), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(repoBadge(s, x)))))
+              .when(!all && !!repoBadge(s, x), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(repoBadge(s, x))))
+              .child(this.menu.dots(t, { rid, ticket: x, all, open: () => openRow(x) })))
             .when(all, (el) => el.child(cell(110, x.factory, t.muted)))
             .child(cell(230, subtitle(x, now), g === "needs" ? t.blocked : x.where === "cloud" ? t.accent : t.muted))
             .child(prCell(x))

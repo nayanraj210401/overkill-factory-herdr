@@ -102,6 +102,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   start <id>                         worktree + first stage + its agent in a herdr-core terminal
   stage-done <id> [--fail reason]    the stage's work is over: follow the blueprint
   budget <id> <in>[/<out>]           set a ticket's token budget: 3M, or 3M/200k
+  rename <id> <title…>               change a ticket's title (STATUS.md and every list follow)
   send-back <id> <note…>             a ready PR goes back to its fix stage with your note (REVIEW.md)
   answer <id> <text…>                answer a parked ticket, or a grooming question ("A2: …" picks one), for scripts
   talk <id> [--json]                 a parked ticket's stage (or a grooming one's triage) starts fresh and asks you in its terminal first
@@ -722,6 +723,16 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         db.query(`UPDATE tickets SET budget_in = ?${output ? ", budget_out = ?" : ""}, updated_at = ? WHERE id = ?`)
           .run(...([input, ...(output ? [output] : []), now(), Number(sub)] as any[]));
         db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'you', ?, ?)").run(Number(sub), `set the budget to ${text}`, now());
+      });
+    } else if (cmd === "rename") {
+      const text = rest.join(" ").trim();
+      if (!text) throw new Error("usage: factory rename <id> <title…>");
+      change(db, () => {
+        const t = db.query("SELECT title FROM tickets WHERE id = ?").get(Number(sub)) as { title: string } | null;
+        if (!t) throw new Error(`no ticket ${sub}`);
+        if (t.title === text) return;
+        db.query("UPDATE tickets SET title = ?, updated_at = ? WHERE id = ?").run(text, now(), Number(sub));
+        db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'you', ?, ?)").run(Number(sub), `renamed it from "${t.title}" to "${text}"`, now());
       });
     } else if (cmd === "send-back" || cmd === "answer") {
       const repoDir = needLead(db).path;
