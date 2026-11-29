@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setMeta, setRepo } from "./db.ts";
 import { advance, answer, fixStage, loadBlueprint, mergeTicket, pause, restartStage, ticketDiff, resume, sendBack, sh, startTicket, tryPr, type Run } from "./runner.ts";
-import { openPr, readyRules, recordVerdict, templateProblems } from "./ready.ts";
+import { openPr, prTitle, readyRules, recordVerdict, templateProblems } from "./ready.ts";
 
 const GOOD_PR = "Rate-limits login per user; nothing else changes.\n\n**What changed:** middleware.\n**Why:** brute force.\n**How it was verified:** 14 tests.\n**Risk:** low.\n";
 
@@ -248,4 +248,13 @@ test("pr: { draft: false } opens the PR ready for review; the default stays a dr
   expect(open(false)).not.toContain("--draft");
   expect(open(true)).toContain("--draft");
   expect(open()).toContain("--draft");
+});
+
+test("PR title: PR.md's title comment, else the ticket title cut at 256", () => {
+  const a = prTitle("<!-- title: feat(x): add y -->\n\nBody.\n", "ticket");
+  expect(a).toEqual({ title: "feat(x): add y", body: "Body." });
+  expect(prTitle("Body.", "ticket")).toEqual({ title: "ticket", body: "Body." });
+  const long = prTitle("Body.", "a".repeat(300)).title;
+  expect(long).toBe("a".repeat(255) + "…");
+  expect(prTitle("Body.", "a".repeat(256)).title).toHaveLength(256);
 });

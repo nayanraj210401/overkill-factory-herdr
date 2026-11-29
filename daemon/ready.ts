@@ -119,6 +119,15 @@ export const rulesPass = (rules: Rule[]) => rules.every((r) => r.result !== "fai
 // A ticket's PR body text: its PR.md.
 export const prText = (dir: string, id: number) => readFileSync(join(dir, "tickets", String(id), "PR.md"), "utf8").trim();
 
+// The PR title: PR.md's `<!-- title: ... -->` line (removed from the body), else the ticket title.
+// GitHub rejects titles over 256 chars, so the fallback is cut with an ellipsis.
+export function prTitle(md: string, ticketTitle: string) {
+  const m = md.match(/^[ \t]*<!--\s*title:\s*(.*?)\s*-->[ \t]*\r?\n?/m);
+  const body = m ? md.replace(m[0], "").trim() : md;
+  const title = m?.[1] || ticketTitle;
+  return { title: title.length > 256 ? `${title.slice(0, 255)}…` : title, body };
+}
+
 export const RULE_MARK: Record<Rule["result"], string> = { pass: "✓", skipped: "–", broken: "⚠", fail: "✗" };
 
 // The PR body: PR.md, the other repos' PRs of a cross-repo change, the issue it closes,
@@ -144,7 +153,7 @@ export function closesIssue(db: Database, id: number, repo: { lead: number }, cr
 // (mergeOnGithub runs `gh pr ready` before `gh pr merge`, for `m` and for the auto gate alike). Agents can't push; only the daemon does (plan: Hard stops).
 export function openPr(db: Database, o: { id: number; dir: string; worktree: string; branch: string; rules: Rule[]; run: Run; existing?: number | null; others?: { repo: string; pr: number | null }[]; closes?: string | null; base?: string; draft?: boolean }) {
   const t = db.query("SELECT title FROM ticket_lead WHERE id = ?").get(o.id) as { title: string };
-  const md = prText(o.dir, o.id);
+  const { title, body: md } = prTitle(prText(o.dir, o.id), t.title);
   const bodyFile = join(o.dir, "tickets", String(o.id), ".pr-body.md");
   mkdirSync(join(o.dir, "tickets", String(o.id)), { recursive: true });
   writeFileSync(bodyFile, prBody(md, o.rules, o.others, o.closes));
@@ -158,7 +167,7 @@ export function openPr(db: Database, o: { id: number; dir: string; worktree: str
     if (edit.code !== 0) throw new Error(`gh pr edit failed: ${edit.out}`);
     return found;
   }
-  const pr = o.run(["gh", "pr", "create", ...(o.draft === false ? [] : ["--draft"]), "--head", o.branch, ...(o.base ? ["--base", o.base] : []), "--title", t.title, "--body-file", bodyFile], o.worktree);
+  const pr = o.run(["gh", "pr", "create", ...(o.draft === false ? [] : ["--draft"]), "--head", o.branch, ...(o.base ? ["--base", o.base] : []), "--title", title, "--body-file", bodyFile], o.worktree);
   if (pr.code !== 0) throw new Error(`gh pr create failed: ${pr.out}`);
   const number = Number(pr.out.match(/\/pull\/(\d+)/)?.[1]);
   if (!number) throw new Error(`gh pr create printed no PR link: ${pr.out}`);
