@@ -51,6 +51,7 @@ export const KINDS: Record<string, Rule> = {
       grooming: { object: { agent: str, blueprints: strs, questions: strs, product_owner: str } },
       max_running: num, defaults: { object: { harness: str, model: str, effort: str } },
       budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str } }, plan: { object: { pause_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
+      attention: { object: { review_minutes_per_day: num } }, // the Reviews tab's line: your review minutes a day
       verify: { object: { features: str } }, memory: { object: { chunk_days: num } },
       ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, secrets: { map: "any" }, mcp: "any",
       V2_UI: "boolean", // the V2 UI gate (account.ts v2UI), over the account's

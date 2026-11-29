@@ -583,6 +583,8 @@ Every posted comment and verdict gets an outcome, recorded without any step from
 
 Metrics gets a Reviews tab: comments kept unchanged, accepted, pushed back, misses, verdict agreement, cost per review, and your review minutes per day against `attention.review_minutes_per_day`. The learner reads the outcomes, turns patterns into lessons or reviewer-prompt changes, and asks the maintainer to apply them.
 
+**Built** (`daemon/review-outcomes.ts`). The posting stage records one `verdict` row and one `review-comment` row per comment (`recordReview`: the comment's `path:line`, its hunk, its text). Every 10 minutes the daemon reads each PR with a moving row from GitHub and settles it: `kept`, `edited` or `deleted` against your submitted review; `agreed` or `changed` for the verdict (its `ref` then holds `submitted <time>`); `accepted` when a later commit changes lines within 3 of the comment (old-side hunks); `pushed-back` when the author replied or the thread was resolved with no such commit; `missed` when, within 14 days of the merge, a fix, hotfix or revert commit lands on a file of a PR you passed (by file, not line). A PR closed over 14 days ago, and rows over 30 days old, are left alone. Review minutes are the gap from pending to submitted, at most 20 a review, an estimate. The reviewer's brief gets "Your past outcomes", and the learner's digest a `reviews` section.
+
 ### Agent memory
 
 **Built** (`daemon/memory.ts`, migration 34). Lessons are rules the learner distilled. Learning also needs the raw examples, so every agent gets a **memory store**: one row per thing it did, in SQLite with full-text search.

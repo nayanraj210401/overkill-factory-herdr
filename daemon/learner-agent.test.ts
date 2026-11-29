@@ -63,7 +63,7 @@ test("the digest: outcomes by setting value, the target's trend, reverts, lesson
     s.db.query("INSERT INTO comments (ticket, n, pr, gh_id, thread, author, body, at) VALUES (?, ?, 1, ?, 'th', 'sam', ?, ?)").run(t, n, `g${t}${n}`, n === 2 ? "Something else." : "Please add a test for this!", NOW);
 
   const d = learnerDigest(s.db, s.repo);
-  expect(Object.keys(d)).toEqual(["target", "floor", "tickets", "trend", "settings", "overrides", "lessons", "repeated_comments", "open_requests", "memory"]);
+  expect(Object.keys(d)).toEqual(["target", "floor", "tickets", "trend", "settings", "overrides", "lessons", "repeated_comments", "open_requests", "memory", "reviews"]);
   expect(d.target).toBe("cost_per_pr");
   expect(d.tickets).toEqual({ finished: 5, merged: 4, reverted: 1, revert_rate: 0.25 });
   expect(d.trend).toEqual([{ tickets: "#101–#102", value: 5, n: 2 }, { tickets: `#${a}–#${b}`, value: 2, n: 2 }]);

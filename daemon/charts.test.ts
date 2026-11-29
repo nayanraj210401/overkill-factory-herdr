@@ -107,7 +107,7 @@ test("writeCharts: both appearances of every chart, named by content, stale file
   writeFileSync(join(dir, "charts", "7-spend-light-0000000000.svg"), "<svg/>");
   const a = writeCharts(dir, doc);
   expect(Object.keys(a.manifest["7"])).toEqual(chartsFor(doc.ranges["7"]).map((c: Chart) => c.id));
-  expect(readdirSync(join(dir, "charts"))).toHaveLength(40 + 1);
+  expect(readdirSync(join(dir, "charts"))).toHaveLength(44 + 1);
   expect(a.stale.map((f) => f.split("/").at(-1))).toEqual(["7-spend-light-0000000000.svg"]);
   // same data, same names; changed data, a new name for that chart only
   expect(writeCharts(dir, doc).manifest).toEqual(a.manifest);

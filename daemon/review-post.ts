@@ -5,6 +5,7 @@
 //   submit (review.levels.<level>.output): the review goes out as you, with the agent's verdict.
 //     approve is allowed for low only; at medium and high an Approve verdict is posted as Comment.
 // Noise never reaches GitHub; the full record stays in reviews/<owner>-<repo>-<number>.REVIEW-DRAFT.md.
+import { recordReview } from "./review-outcomes.ts";
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -122,6 +123,9 @@ export function postReview(db: Database, o: { slug: string; number: number; dir:
   o.commit(() => {
     db.query("INSERT INTO review_posts_out (repo, number, level, output, event, verdict, outcome_sha, posted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
       .run(o.slug, o.number, level, output, event, out.verdict, sha, o.now);
+    // The memory store learns what was posted, so the outcome tracker can settle it (review-outcomes.ts).
+    recordReview(db, { agent: cfg.agent ?? "peer-reviewer", repo: o.slug, pr: o.number, ticket: row.ticket ?? null, verdict: out.verdict,
+      comments: inline.map((f) => ({ path: f.file as string, line: f.line as number, text: commentBody(f, fmt) })), at: o.now });
     if (output === "pending") db.query("UPDATE review_queue SET pending_review = 1, updated_at = ? WHERE repo = ? AND number = ?").run(o.now, o.slug, o.number);
     if (output === "submit" && !getMeta(db, "review_submit_warned")) {
       setMeta(db, "review_submit_warned", o.now);

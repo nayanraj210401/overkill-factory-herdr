@@ -3,6 +3,7 @@
 import type { Database } from "bun:sqlite";
 import { getMeta, leadRepo, setMeta } from "./db.ts";
 import { agreementMetrics } from "./agreement.ts";
+import { reviewMetrics } from "./review-outcomes.ts";
 import type { Run } from "./runner.ts";
 import { planFile, readPlan, usedNow } from "./planline.ts";
 import { readAccount } from "./account.ts";
@@ -277,6 +278,7 @@ export function buildMetrics(db: Database, now = new Date(), tokenCap: number | 
           comments_per_pr: round(mean(qOf(ms).map((x) => x.comments)), 2), rounds_per_pr: round(mean(qOf(ms).map((x) => x.rounds)), 1), ci_pass_rate: orNull(passes(ms), (v) => round(mean(v), 3)) };
       }),
       recent_prs: recentPrs(db, [...cur.opened, ...cur.merged], q),
+      reviews: reviewMetrics(db, now, days), // the Reviews tab: what became of the comments and verdicts you sent
     };
   }
   // The babysitter's agreement with you: not per range, it is the latest benchmark run.

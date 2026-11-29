@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateMetrics, headlineTiles, minutes, chartsFor, chartCards, chartAsset, prRow, PALETTE } from "../lib/metrics.js";
+import { validateMetrics, headlineTiles, reviewTiles, minutes, chartsFor, chartCards, chartAsset, prRow, PALETTE } from "../lib/metrics.js";
 
 const doc = JSON.parse(readFileSync(new URL("../fixtures/acme-api/metrics.json", import.meta.url), "utf8"));
 
@@ -29,12 +29,13 @@ test("charts per tab: every time series the sample has, opened vs merged togethe
   assert.deepEqual(byTab("Throughput"), ["time-to-pr:line:1", "prs:line:2", "interactions:line:1"]);
   assert.deepEqual(byTab("Cost"), ["spend:line:1", "tokens:line:1", "by-agent:stacked:3", "by-model:stacked:2"]);
   assert.deepEqual(byTab("Quality"), ["reverts:line:1", "first-try:line:1"]);
+  assert.deepEqual(byTab("Reviews"), ["review-minutes:line:1"]);
   assert.deepEqual(byTab("Learning"), ["target:line:1"]);
   assert.deepEqual(byTab("Benchmarks"), []);
 });
 
 test("a metrics.json from before the per-day series still gets the charts it has data for", () => {
-  const { opened_per_day, time_to_pr_per_day, usd_by_agent_per_day, usd_by_model_per_day, revert_rate_per_day, first_try_per_day, tokens_in_per_day, target_per_day, ...old } = doc.ranges["7"];
+  const { opened_per_day, time_to_pr_per_day, usd_by_agent_per_day, usd_by_model_per_day, revert_rate_per_day, first_try_per_day, tokens_in_per_day, target_per_day, reviews, ...old } = doc.ranges["7"];
   assert.deepEqual(chartsFor(old).map((c) => c.id), ["interactions", "spend"]);
 });
 
@@ -104,4 +105,23 @@ test("the four Quality charts appear only when their series exist; a recent PR r
   assert.deepEqual(quality.slice(2).map((c) => c.value), ["80%", String(days.length), "1.5", "0"]);
   assert.deepEqual(prRow({ ticket: 3, pr: 12, title: "Fix login", blueprint: "quick", comments: 1, change_requests: 0, rounds: 2, ci_pass: false, first_try: false, reverted: true }),
     { ticket: 3, text: "#12 · Fix login · quick · 1 comment · 0 change requests · 2 rounds · CI fail · retried · reverted", bad: true });
+});
+
+test("the Reviews tab: tiles are shares of the comments with an outcome, and the minutes chart carries the daily limit", () => {
+  const r = doc.ranges["7"];
+  assert.deepEqual(reviewTiles(r).map((x) => [x.label, x.value]), [
+    ["Kept unchanged", "58%"], ["Accepted", "8%"], ["Pushed back", "8%"], ["Edited or deleted", "33%"], ["Missed", "0"], ["Verdict agreement", "75%"], ["Cost per review", "310k tokens"],
+  ]);
+  assert.deepEqual(reviewTiles({}), []);
+  assert.deepEqual(reviewTiles({ reviews: { ...r.reviews, comments: { ...r.reviews.comments, settled: 0 } } }).slice(0, 2).map((x) => x.value), ["–", "–"]);
+  const card = chartsFor(r).find((c) => c.id === "review-minutes");
+  assert.deepEqual(card.ref, { name: "Daily limit", value: 45 });
+  assert.equal(chartsFor({ ...r, reviews: { ...r.reviews, minutes_cap: undefined } }).find((c) => c.id === "review-minutes").ref, undefined);
+});
+
+test("a malformed reviews section is named", () => {
+  const bad = structuredClone(doc);
+  bad.ranges["7"].reviews.minutes_per_day.pop();
+  delete bad.ranges["30"].reviews.verdicts.agreed;
+  assert.deepEqual(validateMetrics(bad), ["ranges.7.reviews.minutes_per_day: needs one number per day", "ranges.30.reviews.verdicts.agreed: needs a number"]);
 });

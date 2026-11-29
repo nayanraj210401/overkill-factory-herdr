@@ -18,7 +18,7 @@ registerHooks({
   },
 });
 
-const { cx } = await import(FAKE);
+const { cx, fake } = await import(FAKE);
 const { default: FactoryMetrics } = await import("../mods/factory-metrics/main.js");
 const { combineMetrics } = await import("../lib/combine.js");
 
@@ -33,12 +33,13 @@ test("every tab renders combined, labelled per factory where it can't combine", 
     { name: "new", dir: "/h/new", doc: null, error: "no metrics.json yet", bench: null, benchError: null }];
   view.all = { factories, doc: combineMetrics(factories.filter((f) => f.doc)), error: null };
   const seen = {};
-  for (const tab of ["Throughput", "Cost", "Quality", "Learning", "Benchmarks"]) { view.tab = tab; seen[tab] = words(view.render()); }
+  for (const tab of ["Throughput", "Cost", "Quality", "Reviews", "Learning", "Benchmarks"]) { view.tab = tab; seen[tab] = words(view.render()); }
   assert.match(seen.Throughput, /All factories \(3\)/);
   assert.match(seen.Throughput, /per factory/);
   assert.match(seen.Throughput, /Left out: new: no metrics.json yet/);
   assert.match(seen.Throughput, /acme · 10 merged/);
   assert.match(seen.Cost, /Summed over every factory/);
+  assert.match(seen.Reviews, /per factory/);
   assert.match(seen.Learning, /acme.*shop/s);
   assert.match(seen.Benchmarks, /Babysitter agreement · acme/);
   assert.match(seen.Benchmarks, /shop · Benchmarks/);
@@ -53,4 +54,14 @@ test("the global agents' spend is counted once, as entries of their own, under A
   assert.equal(both.usd_by_stage.find((s) => s.name === "overwatch").usd, 7);
   const plain = combineMetrics([{ name: "a", doc }, { name: "b", doc }]).ranges["7"];
   assert.equal(+(both.usd_per_day[0] - plain.usd_per_day[0]).toFixed(2), 1.5);
+});
+
+test("the Reviews tab on one factory shows the tiles and the minutes chart", () => {
+  const view = new FactoryMetrics();
+  view.init({}, cx);
+  fake.root = "/h/acme";
+  view.doc = doc;
+  view.tab = "Reviews";
+  const text = words(view.render());
+  for (const w of ["Kept unchanged", "Pushed back", "Verdict agreement", "Cost per review", "Your review minutes per day"]) assert.match(text, new RegExp(w));
 });
