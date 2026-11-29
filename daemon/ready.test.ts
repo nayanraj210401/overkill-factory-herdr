@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setMeta, setRepo } from "./db.ts";
 import { advance, answer, fixStage, loadBlueprint, mergeTicket, pause, restartStage, ticketDiff, resume, sendBack, sh, startTicket, tryPr, type Run } from "./runner.ts";
-import { readyRules, recordVerdict, templateProblems } from "./ready.ts";
+import { openPr, readyRules, recordVerdict, templateProblems } from "./ready.ts";
 
 const GOOD_PR = "Rate-limits login per user; nothing else changes.\n\n**What changed:** middleware.\n**Why:** brute force.\n**How it was verified:** 14 tests.\n**Risk:** low.\n";
 
@@ -238,4 +238,14 @@ test("merge_method in factory.yaml picks how the PR merges", () => {
   mergeTicket(db, { repo, id: 7, run });
   expect(gh[1]).toEqual(["gh", "pr", "merge", "42", "--rebase"]);
   expect((db.query("SELECT why FROM decisions ORDER BY id DESC").get() as any).why).toBe("rebase");
+});
+
+test("pr: { draft: false } opens the PR ready for review; the default stays a draft", () => {
+  const { db, dir, repo, run, gh, prFile } = setup();
+  writeFileSync(prFile, GOOD_PR);
+  const wt = (db.query("SELECT worktree, branch FROM ticket_lead WHERE id = 7").get() as any);
+  const open = (draft?: boolean) => { gh.length = 0; openPr(db, { id: 7, dir, worktree: wt.worktree, branch: wt.branch, rules: [], run, draft }); return gh.find((a) => a[2] === "create")!; };
+  expect(open(false)).not.toContain("--draft");
+  expect(open(true)).toContain("--draft");
+  expect(open()).toContain("--draft");
 });
