@@ -12,28 +12,12 @@ import { closeRound, openRound, writeBrief } from "./round.ts";
 import { prejudge } from "./prejudge.ts";
 import { journal } from "./journal.ts";
 import { setWork, ticketRepos, type TicketRepo } from "./db.ts";
+import { ciOf } from "../lib/prs.js";
 
 function ghJson(run: Run, argv: string[]) {
   const r = run(argv);
   if (r.code !== 0) throw new Error(`${argv.slice(0, 3).join(" ")} failed: ${r.out.slice(0, 200)}`);
   return JSON.parse(r.out);
-}
-
-// GitHub's check rollup folded into pass | fail | running | none, with the failing checks'
-// names (up to three): the sidebar's CI dot (lib/sidebar.js) and its tooltip read these.
-export function ciOf(rollup: any[] | undefined) {
-  const one = (c: any) => {
-    const s = String(c?.state ?? c?.conclusion ?? "").toUpperCase();
-    if (["SUCCESS", "NEUTRAL", "SKIPPED"].includes(s)) return "pass";
-    if (["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE"].includes(s)) return "fail";
-    if (["PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "PENDING_INPUT"].includes(s)) return "running";
-    return "none";
-  };
-  const checks = (rollup ?? []).map((c) => ({ state: one(c), name: c?.name ?? c?.context ?? "" }));
-  if (!checks.length) return { ci: "none", fail: null, checks };
-  const fail = checks.filter((c) => c.state === "fail");
-  const ci = fail.length ? "fail" : checks.some((c) => c.state === "running") ? "running" : "pass";
-  return { ci, fail: fail.length ? fail.map((c) => c.name).filter(Boolean).slice(0, 3).join(", ") : null, checks };
 }
 
 // One poll's checks into the history (ci_checks): a PR polled twice in the same instant stores once.

@@ -21,6 +21,8 @@ import { askTarget, openAsks } from "./ask.ts";
 import { healthOf } from "./health.ts";
 import { trackedFactory, UNTRACK } from "./local.ts";
 import { recentEvents } from "./journal.ts";
+import { readPrSync } from "./prsync.ts";
+import { linkIssues, linkPrs } from "../lib/prs.js";
 
 type Row = Record<string, any>;
 
@@ -164,6 +166,8 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
   const auto = autoGates(db, lead?.path);
   const beat = Date.parse(getMeta(db, "heartbeat") ?? "") || 0;
   const health = healthOf(db);
+  const synced = readPrSync(db);
+  const linkedPrs = synced ? linkPrs(synced.prs, tickets) : [];
   return {
     version: 1,
     generated_at: now.toISOString(),
@@ -194,6 +198,8 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
     overrides: overridesOf(db, lead?.path),
     // Open notes between agents (factory ask): to Overwatch they show in Needs you; all on Config's Pending changes.
     asks: openAsks(db).map((a) => ({ id: a.id, from: a.from, to: askTarget(a), text: a.text, why: a.why, ticket: a.about, at: a.at, delivered: !!a.delivered_at })),
+    // Your PRs and assigned issues, synced once a minute (prsync.ts), linked to the tickets above (lib/prs.js).
+    ...(synced ? { prs: linkedPrs, issues: linkIssues(synced.issues, linkedPrs) } : {}),
     to_review: reviewQueueCount(db),
     rules_failing: tickets.filter((t) => t.state === "running" && t.stage === "pr" && / ready rules · /.test(t.detail ?? "")).length,
     tickets,
