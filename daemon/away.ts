@@ -53,10 +53,13 @@ export function reviewRoundsLeft(db: Database, repo: string, ticket: number) {
 export function forbiddenTouched(db: Database, o: { repo: string; worktree: string; run: Run; always?: boolean }) {
   const never = awayPolicy(o.repo).never;
   if ((!o.always && !isAway(db)) || !never?.length) return [];
-  const base = o.run(["git", "-C", o.repo, "symbolic-ref", "--short", "HEAD"]).out;
-  const from = o.run(["git", "-C", o.worktree, "merge-base", base, "HEAD"]).out;
+  // The checkout's commit, not its branch name: a detached checkout has no branch, and a
+  // failed lookup must not drop the committed changes from the check (it would let them through).
+  const base = o.run(["git", "-C", o.repo, "rev-parse", "HEAD"]);
+  const fork = base.code === 0 ? o.run(["git", "-C", o.worktree, "merge-base", base.out.trim(), "HEAD"]) : base;
+  if (fork.code !== 0) throw new Error(`can't tell what the ticket changed in ${o.worktree}: ${fork.out.slice(0, 200)}`);
   const files = [
-    ...o.run(["git", "-C", o.worktree, "diff", "--name-only", from]).out.split("\n"),
+    ...o.run(["git", "-C", o.worktree, "diff", "--name-only", fork.out.trim()]).out.split("\n"),
     ...o.run(["git", "-C", o.worktree, "ls-files", "--others", "--exclude-standard"]).out.split("\n"),
   ].filter(Boolean);
   const globs = never.map((g) => new Bun.Glob(g));

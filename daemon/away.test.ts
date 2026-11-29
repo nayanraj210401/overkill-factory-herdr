@@ -50,6 +50,25 @@ test("away: a ticket that touches an away.never path parks at the end of its sta
   expect(ticket(3)).toMatchObject({ state: "parked", needs_text: "Touched src/auth/session.ts, which never runs while you're away" });
 });
 
+test("away: a committed away.never path parks the ticket while the checkout is detached, and one that can't be checked parks too", () => {
+  const { db, dir, repo, run, add, ticket } = setup('{ never: ["src/auth/**"] }');
+  add(3, "chore"); add(4, "chore");
+  startTicket(db, { dir, repo, id: 3, run });
+  startTicket(db, { dir, repo, id: 4, run });
+  sh(["git", "-C", repo, "checkout", "-q", "--detach"]); // no branch: symbolic-ref HEAD fails here
+  setAway(db, true, "2026-11-21T10:10:00Z");
+  const wt = ticket(3).worktree;
+  mkdirSync(join(wt, "src/auth"), { recursive: true });
+  writeFileSync(join(wt, "src/auth/session.ts"), "export {};\n");
+  sh(["git", "-C", wt, "add", "."]);
+  sh(["git", "-C", wt, "commit", "-q", "-m", "auth"]); // committed, so only the diff finds it
+  expect(advance(db, { dir, repo, id: 3, run })).toMatchObject({ parked: true, stage: "implement" });
+  expect(ticket(3).needs_text).toBe("Touched src/auth/session.ts, which never runs while you're away");
+  const broken: Run = (a, c) => (a[1] === "-C" && a[3] === "merge-base" ? { code: 1, out: "fatal: no merge base" } : run(a, c));
+  expect(advance(db, { dir, repo, id: 4, run: broken })).toMatchObject({ parked: true, stage: "implement" });
+  expect(ticket(4).needs_text).toBe("Can't check what it touched against away.never (can't tell what the ticket changed in " + ticket(4).worktree + ": fatal: no merge base)");
+});
+
 test("the digest lists what others decided while you were away, in status.json", () => {
   const { db } = setup("{}");
   expect(buildStatus(db).away).toBeNull();

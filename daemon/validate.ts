@@ -170,9 +170,12 @@ function check(v: unknown, rule: Rule, at: string, errors: string[]) {
   }
 }
 
-// A blueprint's stages must name each other: start, next and on_fail.
+// A blueprint's stages must name each other: start, next and on_fail. A stage id is
+// lowercase: the ticket keeps the stage it is in lowercased (enterStage), and the runner
+// looks the stage up by that, so `writeSpec` would leave its ticket stuck after the stage.
 function blueprintRefs(b: any, errors: string[]) {
   const ids = new Set(Object.keys(b?.stages ?? {}));
+  for (const id of ids) if (id !== id.toLowerCase()) errors.push(`stages.${id}: a stage id is lowercase (${id.toLowerCase()})`);
   if (b?.start && !ids.has(b.start)) errors.push(`start: no stage "${b.start}"`);
   for (const [id, s] of Object.entries<any>(b?.stages ?? {})) {
     for (const n of s?.next ?? []) if (n !== "end" && !ids.has(n)) errors.push(`stages.${id}.next: no stage "${n}"`);

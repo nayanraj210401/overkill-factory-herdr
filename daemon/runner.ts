@@ -405,7 +405,9 @@ export function advance(db: Database, o: { dir: string; repo: string; id: number
   // Review comments the stage handled: each needs a verdict; an escalation stops for you.
   const gate = o.failed ? null : commentGate(db, o.id, now);
   // While you're away, a ticket that touched a path away.never names stops for you.
-  const touched = t.worktree ? forbiddenTouched(db, { repo: o.repo, worktree: t.worktree, run }) : [];
+  // One that can't be checked stops too: away.never fails closed.
+  let touched: string[] = [], unchecked: string | null = null;
+  try { touched = t.worktree ? forbiddenTouched(db, { repo: o.repo, worktree: t.worktree, run }) : []; } catch (e) { unchecked = (e as Error).message; }
   // A worker the guard stopped (daemon/guard.ts) parks the ticket, whatever else it did.
   const hit = takeHardStop(hardStopLog(o.dir, o.id));
   if (hit) db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'guard', 'hard stop hit', ?, ?)").run(o.id, hit, now);
@@ -414,7 +416,7 @@ export function advance(db: Database, o: { dir: string; repo: string; id: number
   const round = gate ? null : roundUse(db, o.repo, t as any);
   const stop = hit ? `Hard stop hit: ${hit}` : round && round.frac >= 1 ? `Review round ${round.round} used its token cap (${round.text}; review.round_budget). Raise it, or take over`
     : use.frac >= 1 ? `Budget used up (${use.text}). Raise the budget or drop the ticket`
-    : gate && "park" in gate ? gate.park : touched.length ? `Touched ${touched.slice(0, 3).join(", ")}${touched.length > 3 ? "…" : ""}, which never runs while you're away` : null;
+    : gate && "park" in gate ? gate.park : unchecked ? `Can't check what it touched against away.never (${unchecked})` : touched.length ? `Touched ${touched.slice(0, 3).join(", ")}${touched.length > 3 ? "…" : ""}, which never runs while you're away` : null;
   if (stop) {
     db.query("UPDATE tickets SET state = 'parked', needs_kind = 'parked', needs_text = ?, updated_at = ? WHERE id = ?").run(stop, now, o.id);
     db.query("UPDATE stages SET ended_at = ? WHERE ticket = ? AND ended_at IS NULL").run(now, o.id);
@@ -723,7 +725,11 @@ export function finishPr(db: Database, o: { repo: string; id: number; run: Run; 
   db.query("UPDATE stages SET ended_at = ? WHERE ticket = ? AND ended_at IS NULL").run(o.now, o.id);
   db.query("DELETE FROM planned WHERE ticket = ?").run(o.id);
   db.query("UPDATE tickets SET state = ?, detail = NULL, needs_kind = NULL, needs_text = NULL, updated_at = ? WHERE id = ?").run(o.state, o.now, o.id);
-  setWork(db, o.id, { pr_watched: 0, merged_at: o.state === "merged" ? o.now : null });
+  // Every repo's PR stops being watched, not only the lead's. Merged: each repo is (one merged
+  // earlier keeps its time). Closed: a repo whose PR did merge stays merged.
+  setWork(db, o.id, { pr_watched: 0 }); // the lead's row, made if the ticket had none
+  db.query(`UPDATE ticket_repos SET pr_watched = 0${o.state === "merged" ? ", merged_at = COALESCE(merged_at, ?)" : ""} WHERE ticket = ?`)
+    .run(...((o.state === "merged" ? [o.now, o.id] : [o.id]) as any[]));
   db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, ?, ?, ?, ?)").run(o.id, o.who ?? "you", pr == null ? `${o.state} with no PR` : `${o.state} PR #${pr}`, o.why, o.now);
   journal(db, { ticket: o.id, kind: o.state, text: `${pr == null ? `${o.state} with no PR` : `${o.state} PR #${pr}`} by ${o.who ?? "you"}${o.why ? ` (${o.why})` : ""}`, ref: pr == null ? null : `pr:${pr}`, at: o.now });
   recordOutcome(db, { repo: o.repo, id: o.id, state: o.state, now: o.now }); // the experiments' outcome, and any shift it makes
