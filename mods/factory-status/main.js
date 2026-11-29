@@ -1,11 +1,31 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, agents } from "herdr";
+import { theme, agents, exec, checking } from "herdr";
 import { status } from "./lib/store.js";
-import { planPct, planAge } from "./lib/model.js";
+import { planPct, planAge, daemonSegment } from "./lib/model.js";
+import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 
-// The status bar: agents, cloud, watched PRs, plan windows, failing rules.
+// The status bar: daemon, agents, cloud, watched PRs, plan windows, failing rules.
 export default class FactoryStatus extends View {
+  // The daemon's state is the one the Config page's Daemon bar reads: `factory service status --json`.
+  // Herdr's own status bar has no slot a mod can add to, so the daemon segment starts this strip.
+  init(_props, cx) {
+    this.daemon = undefined; // undefined: not asked yet; null: the CLI didn't answer
+    if (checking()) return;
+    const ask = (cx) =>
+      cx.spawn(async (cx) => {
+        const r = await exec(CLI[0], [...CLI.slice(1), "service", "status", "--json"], { timeout: 20000 }).catch(() => null);
+        try {
+          this.daemon = r?.code === 0 ? JSON.parse(r.stdout) : null;
+        } catch {
+          this.daemon = null;
+        }
+        cx.notify();
+      });
+    ask(cx);
+    cx.timer.every(30000, ask);
+  }
+
   render() {
     const t = theme();
     const s = status();
@@ -21,6 +41,11 @@ export default class FactoryStatus extends View {
       `${s.rules_failing} rules failing`,
       ...(s.plan.hold ? [`nothing new starts: ${s.plan.hold}`] : []),
     ];
-    return bar.child(div().size(6).rounded_full().bg(s.rules_failing ? t.blocked : t.done)).child(parts.join(" · "));
+    const d = daemonSegment(this.daemon, s.plan);
+    return bar
+      .child(h_flex().id("daemon").gap(6).items_center().flex_none().text_color(d.on ? t.foreground : t.dim)
+        .child(div().size(6).rounded_full().bg(d.on ? t.done : t.dim)).child(d.text))
+      .child(div().size(6).rounded_full().bg(s.rules_failing ? t.blocked : t.done))
+      .child(parts.join(" · "));
   }
 }

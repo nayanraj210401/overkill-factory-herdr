@@ -56,6 +56,7 @@ export const watchFolder = () => ({ then() {}, cancel() {} });
 export const appHome = () => "/fake";
 export const home = () => "/fake";
 export const spaces = () => [];
+export const agents = () => fake.agents ?? [];
 export const openOverlay = () => {};
 // factory-chat reads a terminal's status from terminals(); a test puts the ones it wants in fake.terminals.
 export const terminals = () => fake.terminals ?? [];
