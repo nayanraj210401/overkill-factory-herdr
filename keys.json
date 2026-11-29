@@ -85,6 +85,13 @@
         "child": "config"
       }
     },
+    "cmd-0": {
+      "command": "layout.select",
+      "args": {
+        "stack": "pages",
+        "child": "inbox"
+      }
+    },
     "cmd-k": "mod.open:factory-picker",
     "cmd-j": "factory-chrome.needs-next",
     "cmd-shift-j": "factory-chrome.needs-prev",

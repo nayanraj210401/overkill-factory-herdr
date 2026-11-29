@@ -1123,7 +1123,37 @@
    },
    "merged": 5,
    "retired": 3
-  }
+  },
+  "runs": [
+   {
+    "id": 2,
+    "started_at": "2026-11-21T04:00:00.000Z",
+    "ended_at": "2026-11-21T04:01:25.000Z",
+    "model": "claude-sonnet-5-5",
+    "status": "done",
+    "why": null,
+    "merged": 22,
+    "tokens_in": 18400,
+    "tokens_out": 1200,
+    "usd": 0.11,
+    "proposals": 2,
+    "filed": "41,42"
+   },
+   {
+    "id": 1,
+    "started_at": "2026-11-14T04:00:00.000Z",
+    "ended_at": "2026-11-14T04:00:09.000Z",
+    "model": "claude-sonnet-5-5",
+    "status": "failed",
+    "why": "exit 1: rate limited",
+    "merged": 15,
+    "tokens_in": 900,
+    "tokens_out": 0,
+    "usd": null,
+    "proposals": 0,
+    "filed": null
+   }
+  ]
  },
  "charts": {
   "7": {

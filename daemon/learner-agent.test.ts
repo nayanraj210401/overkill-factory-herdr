@@ -187,12 +187,12 @@ test("budget.learning: a share of the day's budget or tokens, charged with each 
   expect(learningCap(setup("budget: { learning: 2M/100k }\n").repo)).toEqual({ input: 2_000_000, output: 100_000 });
   expect(learningCap(setup("budget: { learning: 10% }\n").repo)).toBeNull(); // a share of no cap
 
-  const s = setup("budget: { learning: 3000/1000 }\nlearn: { warmup_tickets: 0, pause_above: 100% }\n");
+  const s = setup("budget: { learning: 4000/1000 }\nlearn: { warmup_tickets: 0, pause_above: 100% }\n");
   expect(s.go()).toMatchObject({ ran: true });
   expect(learningSpent(s.db, new Date(NOW))).toEqual({ input: 1200, output: 50 });
   expect(tokensToday(s.db, new Date(NOW))).toEqual({ input: 1200, output: 50 });
   expect(s.go(NOW, true)).toMatchObject({ ran: true }); // 2400 spent
-  // The next prompt wouldn't fit in what's left of the 3000.
+  // The next prompt (~2000 tokens) wouldn't fit in what's left of the 4000.
   const r = s.go(NOW, true);
   expect(r).toMatchObject({ ran: false, why: expect.stringContaining("budget.learning is spent for today") });
   expect(s.calls.filter((c) => c[0] === "claude")).toHaveLength(2);

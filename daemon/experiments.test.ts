@@ -223,3 +223,13 @@ test("metrics.json's lessons: the active store by area, most used first, repeats
   expect(m.lessons[1]).toEqual({ id: 2, area: "src/auth/**", text: "Rate-limit tests need the fake clock or they flake.", source: "you", hits: 7, since: NOW });
   expect(validateMetrics({ ranges: {}, learning: m })).toEqual([]);
 });
+
+test("metrics.json's runs: the learner's newest 20 runs, newest first", () => {
+  const s = setup();
+  for (let i = 1; i <= 22; i++) s.db.query("INSERT INTO learner_runs (started_at, ended_at, model, status, merged, tokens_in, tokens_out, usd, proposals, filed) VALUES (?, ?, 'm', 'done', ?, 100, 5, 0.5, 1, '7')").run(`2026-11-${String(i).padStart(2, "0")}T04:00:00.000Z`, `2026-11-${String(i).padStart(2, "0")}T04:01:00.000Z`, i);
+  const m = learningMetrics(s.db, s.repo, new Date(NOW));
+  expect(m.runs.length).toBe(20);
+  expect(m.runs[0]).toEqual({ id: 22, started_at: "2026-11-22T04:00:00.000Z", ended_at: "2026-11-22T04:01:00.000Z", model: "m", status: "done", why: null, merged: 22, tokens_in: 100, tokens_out: 5, usd: 0.5, proposals: 1, filed: "7" });
+  expect(m.runs[19].id).toBe(3);
+  expect(validateMetrics({ ranges: {}, learning: m })).toEqual([]);
+});

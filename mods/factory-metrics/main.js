@@ -204,7 +204,7 @@ export default class FactoryMetrics extends View {
     page.children(this.charts(t, "Learning", [v.state === "warmup"
       ? this.card(t, "Nothing learned yet", null, div().text_color(t.muted).child(v.message)).flex_1()
       : this.shifts(t, v.shifts, ro).flex_1()], doc, dir));
-    return page.children(this.experiments(t, v.experiments)).child(this.lessons(t, v.lessons, v.upkeep));
+    return page.children(this.experiments(t, v.experiments)).child(this.lessons(t, v.lessons, v.upkeep)).child(this.runs(t, v.runs));
   }
 
   experiments(t, cards) {
@@ -218,6 +218,20 @@ export default class FactoryMetrics extends View {
         .child(cell(0, `${r.value}${r.in_force ? "  · in force" : ""}${r.winner ? "  ✓ winner" : ""}`, r.winner ? t.accent : r.in_force ? t.foreground : t.muted))
         .child(cell(1, r.n, t.muted)).child(cell(2, r.mean, t.foreground)).child(cell(3, r.first_try, t.muted)).child(cell(4, r.revert_rate, t.muted))
         .child(floor(r.floor))))));
+  }
+
+  // The learner's last runs, newest first, whatever the Days selector says.
+  runs(t, rows) {
+    const widths = [120, 60, 70, 80, 150, 60, 50, 60, 60];
+    const cell = (i, text, color) => (i === 9 ? div().flex_1().min_w(0).truncate() : div().w(widths[i]).flex_none()).text_size(12).text_color(color).child(text);
+    const head = ["Started", "Model", "Status", "Duration", "Tokens", "Cost", "Props", "Filed", "Merged", "Why"];
+    return this.card(t, "Run history", rows.length ? `last ${rows.length} learner runs` : null, rows.length
+      ? v_flex().gap(4)
+        .child(h_flex().gap(8).pb(4).border_b(1).border_color(t.border).children(head.map((x, i) => cell(i, x, t.dim))))
+        .children(rows.map((r) => h_flex().gap(8).items_center()
+          .children([[r.at, t.dim], [r.model, t.muted], [r.status, r.status === "done" ? t.done : t.blocked], [r.duration, t.muted], [r.tokens, t.muted], [r.cost, t.foreground], [r.proposals, t.muted], [r.filed, t.muted], [r.merged, t.muted], [r.why, t.dim]]
+            .map(([x, c], i) => cell(i, x, c)))))
+      : div().text_color(t.muted).child("The learner hasn't run yet."));
   }
 
   // Newest first; z (or a click on undo) asks before it drops the shift's override.

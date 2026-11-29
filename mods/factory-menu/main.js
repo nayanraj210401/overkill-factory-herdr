@@ -6,6 +6,7 @@ import { reviewCount } from "./lib/reviews.js";
 import { status, readReviews, readPrs, root, allOn } from "./lib/store.js";
 import { v2UI } from "./lib/model.js";
 import { badgeCount } from "./lib/prlist.js";
+import { badgeCount as inboxCount } from "./lib/inbox.js";
 import { needsOne } from "./lib/scope.js";
 
 // The factory menu at the foot of the sidebar. The highlight comes from the
@@ -37,7 +38,7 @@ export default class FactoryMenu extends View {
       .child(div().px(8).pb(4).text_size(11).text_color(t.dim).child(all ? "ALL FACTORIES" : "FACTORY"))
       .children(PAGES.filter((p) => p.key && (!p.v2 || v2UI(s))).map((p) => {
         const on = p.id === active;
-        const n = p.id === "reviews" ? waiting : p.id === "prs" ? badgeCount(this.prs) : 0;
+        const n = p.id === "reviews" ? waiting : p.id === "prs" ? badgeCount(this.prs) : p.id === "inbox" ? inboxCount(s, this.reviews) : 0;
         const badge = n > 0 ? String(n) : null;
         const dim = needsOne(p.id, all); // Blueprint and Repo config are per factory: under All they ask which one
         return h_flex().id(`page-${p.id}`).h(28).px(8).gap(9).items_center().rounded(7).cursor_pointer()

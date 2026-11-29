@@ -112,3 +112,10 @@ test("lesson upkeep: the last run's merges and retirements, the totals, and how 
   assert.equal(learningView(empty(), "7").upkeep, null); // a metrics.json from before upkeep
   assert.deepEqual(validateMetrics({ ...doc, learning: { ...doc.learning, upkeep: { last: null, merged: "x", retired: 0 } } }).filter((e) => e.startsWith("learning.upkeep")).length, 1);
 });
+
+test("run history: the learner's runs as the daemon sent them (newest first), shown as columns", () => {
+  const [a, b] = learningView(doc, "7").runs;
+  assert.deepEqual(a, { id: 2, at: "2026-11-21 04:00", model: "sonnet", status: "done", duration: "1m 25s", tokens: "18k in · 1k out", cost: "$0.11", proposals: "2", filed: "2", merged: "22", why: "" });
+  assert.deepEqual([b.status, b.duration, b.cost, b.filed, b.why], ["failed", "9s", "–", "0", "exit 1: rate limited"]);
+  assert.deepEqual(learningView({ ...doc, learning: { ...doc.learning, runs: undefined } }, "7").runs, []);
+});
