@@ -36,7 +36,7 @@
         "child": "prs"
       }
     },
-    "cmd-0": {
+    "cmd--": {
       "command": "layout.select",
       "args": {
         "stack": "pages",
