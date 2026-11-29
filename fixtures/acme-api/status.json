@@ -81,6 +81,51 @@
   ],
   "to_review": 5,
   "rules_failing": 0,
+  "issues": [
+    {
+      "repo": "acme/api",
+      "number": 421,
+      "title": "Rate-limit login attempts",
+      "url": "https://github.com/acme/api/issues/421",
+      "labels": [
+        "security"
+      ],
+      "author": "maya",
+      "comments": 3,
+      "body": "Login accepts unlimited tries.\n\nCap it per IP and per account.",
+      "created_at": "2026-11-18T09:00:00Z",
+      "updated_at": "2026-11-21T09:00:00Z"
+    },
+    {
+      "repo": "acme/api",
+      "number": 450,
+      "title": "Webhook retries double-send on timeout",
+      "url": "https://github.com/acme/api/issues/450",
+      "labels": [
+        "bug",
+        "p1"
+      ],
+      "author": "jon",
+      "comments": 7,
+      "body": "A timed-out delivery is retried while the first is still in flight.",
+      "created_at": "2026-11-15T12:00:00Z",
+      "updated_at": "2026-11-20T16:00:00Z"
+    },
+    {
+      "repo": "acme/api",
+      "number": 398,
+      "title": "Document the rate-limit headers",
+      "url": "https://github.com/acme/api/issues/398",
+      "labels": [
+        "docs"
+      ],
+      "author": "maya",
+      "comments": 0,
+      "body": null,
+      "created_at": "2026-11-10T08:00:00Z",
+      "updated_at": "2026-11-12T08:00:00Z"
+    }
+  ],
   "tickets": [
     {
       "id": 421,
