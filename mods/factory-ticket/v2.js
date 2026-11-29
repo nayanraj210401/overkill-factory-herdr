@@ -183,7 +183,7 @@ export class TicketV2 {
         const live = this.live;
         if (live) {
           const r = await hc(["read", live.terminal]).catch(() => null);
-          const lines = r?.code === 0 ? tail(r.stdout, 40) : null;
+          const lines = r?.code === 0 ? tail(r.stdout, 120) : null;
           if (this.live === live && JSON.stringify(lines) !== JSON.stringify(this.lines)) { this.lines = lines; cx.notify(); }
         }
         await new Promise((done) => cx.timer.after(TAIL_MS, done));
