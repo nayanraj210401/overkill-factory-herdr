@@ -272,7 +272,10 @@ export type LearningMetrics = {
   lessons: { id: number; area: string; text: string; source: string; hits: number; since: string }[];
   // The daily lesson upkeep: its last run and what it did, and how many lessons sit merged or retired now.
   upkeep: { last: { at: string; merged: number; retired: number } | null; merged: number; retired: number };
+  // The learner's newest RUNS_SHOWN runs (learner_runs), newest first; whatever the Days selector says.
+  runs: { id: number; started_at: string; ended_at: string | null; model: string; status: string; why: string | null; merged: number; tokens_in: number; tokens_out: number; usd: number | null; proposals: number; filed: string | null }[];
 };
+const RUNS_SHOWN = 20;
 
 const tokens = (t: Tokens | null) => (t ? { input: Number.isFinite(t.input) ? Math.round(t.input) : 0, output: Number.isFinite(t.output) ? Math.round(t.output) : 0 } : null);
 
@@ -309,10 +312,11 @@ export function learningMetrics(db: Database, repo: string, now = new Date()): L
     .map((r) => ({ at: r.at, key: r.key, context: r.context, from: JSON.parse(r.from_value ?? "null"), to: JSON.parse(r.to_value), override: r.override, why: r.why }));
   const lessons = (db.query("SELECT * FROM lessons WHERE retired_at IS NULL AND dup_of IS NULL ORDER BY area, hits DESC, id").all() as Lesson[])
     .map((l) => ({ id: l.id, area: l.area, text: l.text, source: l.source, hits: l.hits, since: l.created_at }));
+  const runs = db.query("SELECT id, started_at, ended_at, model, status, why, merged, tokens_in, tokens_out, usd, proposals, filed FROM learner_runs ORDER BY id DESC LIMIT ?").all(RUNS_SHOWN) as LearningMetrics["runs"];
   return {
     target, hold: experimentHold(db, repo, now),
     warmup: { merged, needed: learn.warmup_tickets ?? WARMUP_TICKETS },
     budget: { spent: tokens(spent)!, cap: tokens(learningCap(repo)) },
-    experiments, overrides, shifts, lessons, upkeep: lessonUpkeep(db),
+    experiments, overrides, shifts, lessons, upkeep: lessonUpkeep(db), runs,
   };
 }
