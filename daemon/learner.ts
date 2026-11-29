@@ -19,6 +19,7 @@ import { accountDayCap, dayCap, learningUsage, tokensToday } from "./budget.ts";
 import { pinModel } from "./models.ts";
 import { reviewDigest } from "./review-outcomes.ts";
 import { parseTokens } from "../lib/model.js";
+import { batchCandidates, toolStats } from "./toolcalls.ts";
 
 export const PROMOTE_AFTER = 30;
 const TARGET = "cost_per_pr";
@@ -41,6 +42,7 @@ export function ticketMetric(db: Database, id: number, target: string): number |
   }
   if (target === "interactions_per_pr") return opened ? interactionsBefore(db, id, opened) : null;
   if (target === "review_rounds_per_pr") return (db.query("SELECT COUNT(*) AS n FROM review_rounds WHERE ticket = ?").get(id) as { n: number }).n;
+  if (target === "tool_calls_per_pr") return (db.query("SELECT COUNT(*) AS n FROM tool_calls WHERE ticket = ?").get(id) as { n: number }).n || null;
   if (target === "ci_pass_rate") return ticketCi(db, id);
   return null;
 }
@@ -225,6 +227,9 @@ export type Digest = {
   memory: { agent: string; kind: string; outcome: string | null; rows: number }[];
   // What became of the reviewer's comments and verdicts on teammates' PRs (review-outcomes.ts), with the comments that didn't hold up.
   reviews: ReturnType<typeof reviewDigest>;
+  // Tool calls (toolcalls.ts): totals and where they went, calls made again and again, the biggest outputs,
+  // and runs of calls several tickets made that one script could do (batch_candidates).
+  tools: ReturnType<typeof toolStats> & { per_ticket: number | null; batch_candidates: ReturnType<typeof batchCandidates> };
 };
 
 const round = (v: number | null) => (v == null ? null : +v.toFixed(3));
@@ -285,6 +290,11 @@ export function learnerDigest(db: Database, repo: string): Digest {
     trend, settings, overrides, lessons, repeated_comments: repeated, open_requests: open,
     memory: db.query("SELECT agent, kind, outcome, COUNT(*) AS rows FROM memories GROUP BY agent, kind, outcome ORDER BY rows DESC, agent, kind LIMIT 30").all() as Digest["memory"],
     reviews: reviewDigest(db),
+    tools: (() => {
+      const s = toolStats(db, null);
+      const n = (db.query("SELECT COUNT(DISTINCT ticket) AS n FROM tool_calls").get() as { n: number }).n;
+      return { ...s, per_ticket: n ? +(s.calls / n).toFixed(1) : null, batch_candidates: batchCandidates(db) };
+    })(),
   };
 }
 

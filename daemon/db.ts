@@ -379,6 +379,13 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      output TEXT NOT NULL CHECK (output IN ('pending', 'submit')), event TEXT, verdict TEXT NOT NULL,
      outcome_sha TEXT NOT NULL, posted_at TEXT NOT NULL, reverted_at TEXT);
    CREATE INDEX review_posts_out_pr ON review_posts_out(repo, number);`,
+  // Tool calls (toolcalls.ts): one row per tool call an agent made, from its transcript, with the
+  // sizes of its input and of the output that came back, and a short preview of the input.
+  `CREATE TABLE tool_calls (
+     id TEXT PRIMARY KEY, ticket INTEGER NOT NULL REFERENCES tickets(id), session INTEGER REFERENCES sessions(id),
+     at TEXT NOT NULL, tool TEXT NOT NULL, input TEXT NOT NULL, input_bytes INTEGER NOT NULL,
+     output_bytes INTEGER NOT NULL, error INTEGER NOT NULL DEFAULT 0);
+   CREATE INDEX tool_calls_ticket ON tool_calls(ticket, at);`,
 ];
 
 export function open(path: string): Database {
