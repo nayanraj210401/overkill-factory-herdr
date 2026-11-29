@@ -94,6 +94,7 @@ export const ACCOUNT: Rule = {
     artifacts: ARTIFACTS,
     profile: { object: { taste: strs, rules: strs } },
     claude: { object: { path: str } }, // which claude every session runs (claude-bin.ts)
+    editors: { object: { default: str, commands: { map: str } } }, // Open in IDE (editors.ts)
     V2_UI: "boolean", // the V2 UI gate, for every factory unless its factory.yaml says otherwise
     V2_SIDEBAR: "boolean", // the v2 sidebar gate, the same shape
   },
