@@ -24,6 +24,7 @@ import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
 import { login, newTicket, pollQueue } from "./intake.ts";
 import { approvePr, pollReviews, writeReviews } from "./reviews.ts";
+import { syncPrs } from "./prsync.ts";
 import { autoStartReviews, startReview } from "./review-run.ts";
 import { postReview } from "./review-post.ts";
 import { settleReviews } from "./review-outcomes.ts";
@@ -1311,6 +1312,14 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     setMeta(db, "issues_read_at", nowIso); // outside the change: a failing gh waits a minute too
     try { change(db, () => { readIssueAnswers(db, { dir: p.dir, repo: repoDir, run, now: nowIso, log }); }); }
     catch (e) { log(`factory: reading issue answers: ${(e as Error).message}`); }
+  }
+  // PRs and issues for status.json (prsync.ts), once a minute. The clock is written first, outside the
+  // lock, so a failing gh or a locked database waits its turn instead of stalling the tick.
+  const lastPrs = getMeta(db, "prsync_at");
+  if (!lastPrs || Date.now() - Date.parse(lastPrs) >= 60_000) {
+    setMeta(db, "prsync_at", nowIso);
+    try { syncPrs(db, { repos: listRepos(db), run, now: nowIso, log }); }
+    catch (e) { log(`factory: syncing PRs and issues: ${(e as Error).message}`); }
   }
   // Transcript chunks (recall.ts), once a minute: sessions not indexed yet (from before layer 2,
   // or ended while Claude was still writing), then chunks of tickets settled memory.chunk_days ago.
