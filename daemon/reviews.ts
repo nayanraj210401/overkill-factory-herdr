@@ -30,6 +30,7 @@ import { login } from "./intake.ts";
 import { readFactory, type Run } from "./runner.ts";
 import { validateReviews, parseOutcome } from "../lib/reviews.js";
 import { existsSync, readFileSync } from "node:fs";
+import { storyUrl } from "./review-run.ts";
 
 // The risk score, pure so tests can pin it. `globs` are the repo's review.never_low_risk
 // patterns; `failing` the failing checks' names (one is enough to know).
@@ -249,6 +250,16 @@ export function prBudget(db: Database, o: { slug: string; number: number; lines:
 // Whether a review may start on its own: only when it fits. `anyway` is you saying run it.
 export const mayStart = (b: { fits: boolean }, anyway = false) => anyway || b.fits;
 
+
+// What the review ticket knows that the agent's file doesn't: the story's claude.ai link, and
+// the tokens and dollars the ticket really used (the daemon counts them; the agent's own figure is a guess).
+function ticketFacts(db: Database, id: number | null) {
+  if (id == null) return {};
+  const t = db.query("SELECT tokens_in + tokens_out AS tokens, usd FROM tickets WHERE id = ?").get(id) as { tokens: number; usd: number } | null;
+  const url = storyUrl(db, id);
+  return { ...(url ? { story_url: url } : {}), ...(t && t.tokens > 0 ? { cost: { tokens: t.tokens, usd: t.usd } } : {}) };
+}
+
 // The doc lib/reviews.js validates, from the open queue only.
 export function buildReviews(db: Database, now = new Date(), dir?: string) {
   const rows = db.query("SELECT * FROM review_queue WHERE approved_at IS NULL ORDER BY risk DESC, requested_at").all() as any[];
@@ -266,6 +277,7 @@ export function buildReviews(db: Database, now = new Date(), dir?: string) {
       checks: JSON.parse(r.checks ?? "[]"),
       budget: prBudget(db, { slug: r.repo, number: r.number, lines: r.additions + r.deletions, path: paths.get(r.repo), now }),
       ...(dir ? outcomeOf(dir, r.repo, r.number) : {}),
+      ...ticketFacts(db, r.ticket),
     })),
   };
 }

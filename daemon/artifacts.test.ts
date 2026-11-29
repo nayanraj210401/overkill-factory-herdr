@@ -46,7 +46,7 @@ test("artifacts: is checked in factory.yaml and config.yaml, and is off unless s
   expect(validateFile("factory.yaml", "name: x\nartifacts: { as: artifact, publish: [INTENT.md, SLICES.md] }\n")).toEqual([]);
   expect(validateFile("factory.yaml", "name: x\nartifacts: { as: page, publish: [NOTES.md] }\n")).toEqual([
     'artifacts.as: "page" is not one of artifact, doc, off',
-    'artifacts.publish[0]: "NOTES.md" is not one of INTENT.md, SLICES.md, PR.md, HANDOFF.md',
+    'artifacts.publish[0]: "NOTES.md" is not one of INTENT.md, SLICES.md, PR.md, HANDOFF.md, STORY.md',
   ]);
   expect(validateAccount("artifacts: { as: doc }\n")).toEqual([]);
   expect(validateAccount("artifacts: { publish: INTENT.md }\n")).toEqual(["artifacts.publish: expected a list, got string"]);

@@ -16,7 +16,7 @@ import { readAccount } from "./account.ts";
 import { PUBLISHABLE } from "./validate.ts";
 
 export { PUBLISHABLE };
-export const DEFAULT_PUBLISH = PUBLISHABLE;
+export const DEFAULT_PUBLISH = PUBLISHABLE.filter((f) => f !== "STORY.md"); // the story is a review ticket's, shared by review.story (review-run.ts)
 export const KINDS = ["artifact", "doc", "off"] as const;
 export type Kind = (typeof KINDS)[number];
 export type ArtifactPolicy = { as: Kind; publish: string[] };

@@ -16,6 +16,7 @@ import { budgetCap, forbiddenTouched } from "./away.ts";
 import { STOPS, guardSettings, hardStopLog, takeHardStop } from "./guard.ts";
 import { withHandoffHook } from "./handoff-hook.ts";
 import { budgetUse, roundUse, startHold } from "./budget.ts";
+import { isReview, reviewEnds, reviewStageDone, storyPolicy, withReviewAgent } from "./review-run.ts";
 import { profileText } from "./account.ts";
 import { DEFAULT_MODEL, pinModel } from "./models.ts";
 import { lessonsFor, settingOf, snapshotSettings, ticketPaths } from "./learn.ts";
@@ -166,7 +167,7 @@ export function startTicket(db: Database, o: { dir: string; repo: string; id: nu
 // What a stage's brief says about shared copies on claude.ai: the links, the publish step for its
 // output, and the tool the session may use for it without asking.
 export function shareFor(db: Database, o: { repo: string; id: number; folder: string; output?: string }) {
-  const p = artifactPolicy(readFactory(o.repo));
+  const p = storyPolicy(db, o.id, o.repo, artifactPolicy(readFactory(o.repo)));
   const links = sharedLinks(db, o.id, p);
   return {
     policy: p, links,
@@ -192,8 +193,10 @@ export function notePublishGap(db: Database, o: { repo: string; id: number; now:
 // `opening`: what the session does before anything else, last in its brief (talk(): ask the person).
 export function startStage(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; blueprint: Blueprint; stage: string; opening?: string }) {
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any>;
-  const s = o.blueprint.stages[o.stage];
-  if (!s) throw new Error(`blueprint ${o.blueprint.name} has no stage "${o.stage}"`);
+  const found = o.blueprint.stages[o.stage];
+  if (!found) throw new Error(`blueprint ${o.blueprint.name} has no stage "${o.stage}"`);
+  const s = withReviewAgent(db, o.id, o.repo, found); // a review ticket runs review.agent
+  const review = isReview(db, o.id);
   // per: slice: this session builds the first slice not done yet (slices.ts).
   const all = s.per === "slice" ? readSlices(o.dir, o.id) : [];
   const slice = s.per === "slice" ? sliceInHand(db, { dir: o.dir, id: o.id, stage: o.stage }) : null;
@@ -218,7 +221,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   // and notes other agents left this agent there come last in the brief (ask.ts).
   const workRepo = repos[0].repo;
   const notes = notesForBrief(db, { agent: s.agent, repo: workRepo, ticket: o.id });
-  const text = [brief(t as any, o.stage, withSkillsLine(agent?.prompt, agent), folder, agent?.role, repos, lessons, loadPrompt(o.repo, s.prompt ?? "stage"), slice?.text, share, factoryMap(db, workRepo), memory, digestBlock(db, o.id)), briefNotes(notes, basename(o.dir)), o.opening].filter(Boolean).join("\n\n");
+  const text = [brief(t as any, o.stage, withSkillsLine(agent?.prompt, agent), folder, review ? undefined : agent?.role, repos, lessons, loadPrompt(o.repo, s.prompt ?? "stage"), slice?.text, share, factoryMap(db, workRepo), memory, digestBlock(db, o.id)), briefNotes(notes, basename(o.dir)), o.opening].filter(Boolean).join("\n\n");
   // Only the skills and tools its frontmatter lists (skills.ts); the plugin sits in the ticket folder, never the repo.
   // A known Claude session id, so the session's row names its transcript (journal.ts).
   const cs = claudeSession(withHandoffHook(giveAccess(argvFor(use, defaults, text), agent, join(folder, ".skills", s.agent), from), o.dir, o.id, guard, readFactory(o.repo).quality_floor ?? [], [folder, ...repos.flatMap((r) => r.worktree ?? [])], share.allow), t.worktree);
@@ -249,7 +252,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   return terminal;
 }
 
-export type Factory = { tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[] }; merge_method?: "squash" | "merge" | "rebase"; quality_floor?: string[]; ready?: string[]; max_running?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; V2_UI?: boolean };
+export type Factory = { tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string } }; merge_method?: "squash" | "merge" | "rebase"; quality_floor?: string[]; ready?: string[]; max_running?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; V2_UI?: boolean };
 const DEFAULT_READY = ["evidence", "holdout", "quality_floor", "review", "template", "budget"];
 export const readFactory = (repo: string): Factory => {
   const text = readYaml(repo, "factory.yaml");
@@ -421,11 +424,15 @@ export function advance(db: Database, o: { dir: string; repo: string; id: number
   if (split) return { ...split, stage: at };
   // Past the stop, a gate can only have failed the stage: a park returned above.
   const gateFailed = gate && "failed" in gate ? gate.failed : null;
+  // A review ticket's post stage publishes its review.json, which must hold the contract.
+  const reviewFailed = o.failed || gate || !isReview(db, o.id) ? null : reviewStageDone(db, { dir: o.dir, id: o.id, at, now });
   const verdict = o.failed || gate ? null : stageVerdict(db, { dir: o.dir, repo: o.repo, id: o.id, stage: at, s: b.stages[at], now });
   // per: slice: a slice is built; the next one gets a fresh session in the same stage.
   if (!o.failed && !gateFailed && !verdict?.failed && b.stages[at]?.per === "slice" && finishSlice(db, { dir: o.dir, id: o.id, stage: at, now }))
     return { terminal: startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run, now, blueprint: b, stage: at }), stage: at };
-  return withNote(verdict?.undo ?? (() => {}), () => follow(db, { ...o, run, now, b, t, at, failed: o.failed ?? gateFailed ?? verdict?.failed ?? null }));
+  const ended = o.failed || gateFailed || reviewFailed || verdict?.failed || !isReview(db, o.id) ? null : reviewEnds(db, { id: o.id, at, now });
+  if (ended) return ended;
+  return withNote(verdict?.undo ?? (() => {}), () => follow(db, { ...o, run, now, b, t, at, failed: o.failed ?? gateFailed ?? reviewFailed ?? verdict?.failed ?? null }));
 }
 
 function follow(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; b: Blueprint; t: Record<string, any>; at: string; failed: string | null; opened?: boolean }) {
