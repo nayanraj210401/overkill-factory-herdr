@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { validateStatus } from "../lib/status.js";
-import { prLinks, watchNote, groupTickets, needsYou, subtitle, compact, parseTokens, sharedLinks, healthLine, v2UI } from "../lib/model.js";
+import { prLinks, watchNote, groupTickets, needsYou, subtitle, compact, parseTokens, sharedLinks, healthLine, v2UI, oneLine } from "../lib/model.js";
 
 const status = JSON.parse(readFileSync(new URL("../fixtures/acme-api/status.json", import.meta.url)));
 const now = Date.parse("2026-11-21T10:00:00Z");
@@ -334,4 +334,12 @@ test("planAge says how old Claude Code's plan reading is, once it's over an hour
   assert.equal(planAge({ source: "claude", as_of: "2026-11-25T09:00:00Z" }, now), "as of 3h ago");
   assert.equal(planAge({ source: "claude", as_of: "2026-11-24T08:57:00Z" }, now), "as of 1d ago");
   assert.equal(planAge({ source: "estimate", as_of: null }, now), null);
+});
+
+test("oneLine: collapses newlines and caps the length with an ellipsis", async () => {
+  assert.equal(oneLine("a\n\n  b   c"), "a b c");
+  const out = oneLine("x".repeat(500), 140);
+  assert.equal(out.length, 140);
+  assert.ok(out.endsWith("…"));
+  assert.equal(oneLine(null), "");
 });
