@@ -217,6 +217,14 @@ test("the question card reads the question and its options from the live screen"
   assert.equal(terminalQuestion([]), null);
 });
 
+test("the question card keeps a long multi-paragraph question whole", () => {
+  const screen = SCREEN.replace("The CLI needs railway login, which opens a browser. How should I get the generated file?",
+    "First paragraph of context.\nIt runs on two lines.\n\nSecond paragraph: why?\n\nWhich one should I pick?");
+  const q = terminalQuestion(tail(screen, 80));
+  assert.equal(q.question, "First paragraph of context.\nIt runs on two lines.\n\nSecond paragraph: why?\n\nWhich one should I pick?");
+  assert.equal(q.options.length, 2);
+});
+
 test("Send types the pick or your words into the live terminal", () => {
   const q = terminalQuestion(tail(SCREEN, 40));
   assert.deepEqual(answerKeys("t7", q, 2, ""), [["keys", "t7", "2"]]);
