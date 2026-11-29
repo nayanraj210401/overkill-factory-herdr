@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
+import { fakeFor } from "./fake-gpui.mjs";
 
 // Runs the Tickets page's and the sidebar's real render() against tests/fake-gpui.mjs, with a
 // ticket whose title is 300+ characters of mixed CJK, emoji and Latin text and a full set of
@@ -12,7 +13,7 @@ const LIB = pathToFileURL("lib/").href;
 const EMPTY = `data:text/javascript,${encodeURIComponent("export default null;")}`;
 registerHooks({
   resolve(spec, ctx, next) {
-    if (spec === "gpui-kit" || spec === "gpui-base" || spec === "herdr") return { url: FAKE, shortCircuit: true };
+    if (fakeFor(spec)) return { url: fakeFor(spec), shortCircuit: true };
     // A mod's ./lib/ is a copy of lib/ that scripts/sync.sh makes; sample*.js are written there too.
     if (spec === "./sample.js" || spec === "./sample-reviews.js") return { url: EMPTY, shortCircuit: true };
     if (spec.startsWith("./lib/") && ctx.parentURL?.includes("/mods/")) return next(new URL(spec.slice(6), LIB).href, ctx);

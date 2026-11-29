@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
+import { fakeFor } from "./fake-gpui.mjs";
 import { stageOutcomes, stageHistory, blueprintStats, usedBy, allSteps, compareGrid, stepsTable, flowRows, failArcs, statTiles, isLive, leaves, took, passTo } from "../lib/blueprint-v2.js";
 
 const doc = JSON.parse(readFileSync("fixtures/acme-api/blueprints.json", "utf8"));
@@ -112,7 +113,7 @@ const LIB = pathToFileURL("lib/").href;
 const EMPTY = `data:text/javascript,${encodeURIComponent("export default null;")}`;
 registerHooks({
   resolve(spec, ctx, next) {
-    if (spec === "gpui-kit" || spec === "gpui-base" || spec === "herdr") return { url: FAKE, shortCircuit: true };
+    if (fakeFor(spec)) return { url: fakeFor(spec), shortCircuit: true };
     if (spec === "./sample.js" || spec === "./sample-reviews.js" || spec === "./cli.js") return { url: EMPTY, shortCircuit: true };
     if (spec.startsWith("./lib/") && ctx.parentURL?.includes("/mods/")) return next(new URL(spec.slice(6), LIB).href, ctx);
     return next(spec, ctx);

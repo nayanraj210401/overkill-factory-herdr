@@ -3,6 +3,18 @@
 // layoutWidths() lays that tree out along x with the flexbox rules that decide whether a
 // row fits: basis, grow, shrink, and the automatic minimum width (min-content unless min_w_0).
 
+import * as me from "./fake-gpui.mjs";
+
+// What each real module exports (~/.config/herdr-app/gpui-kit.d.ts, herdr.d.ts). A test's resolve hook sends
+// "gpui-kit", "gpui-base" and "herdr" to fakeFor(spec), so a mod that imports a name the real one lacks fails to load.
+const REAL = {
+  "gpui-kit": "div svg image list uniform_list PathBuilder Background View",
+  "gpui-base": "h_flex v_flex Button Link Checkbox Switch TextView Tabs Tab Progress ProgressTrack ProgressIndicator Avatar AvatarImage AvatarFallback Pagination Accordion AccordionItem AccordionHeader AccordionPanel AccordionTrigger CalendarState pagination_items Radio Toggle RadioGroup ToggleGroup Table TableHeader TableBody TableRow TableHead TableCell TableCaption h_resizable v_resizable resizable_panel Collapsible Popover HoverCard Popup Select Combobox DatePicker Scrollbar v_virtual_list h_virtual_list ScrollHandle VirtualListScrollHandle InputState Input NumberInput TextareaState Textarea EditorState Editor SliderState Slider SliderTrack SliderIndicator SliderThumb OtpState OtpInput DockArea dock_area dock_content set_theme",
+  herdr: "exec hc home appHome checking readTextFile writeTextFile knownAgents pickFolder pickFiles playSound run machines spaces agents panes setAgentOrder terminals focused layout layouts commands window setWindowTitle setBadge placement theme themes fonts updates presentUpdateNotes telemetry feedbackPreview feedbackPasteImage feedbackPickImages feedbackAttachImages feedbackClearImages sendFeedback settings keys openOverlay closeOverlay notify props shared setShared nextCommand watchFolder",
+};
+// Only the names the real module has and this file fakes; the rest are not there to import.
+export const fakeFor = (spec) => REAL[spec] && `data:text/javascript,${encodeURIComponent(`export { ${REAL[spec].split(" ").filter((n) => n in me).join(", ")} } from ${JSON.stringify(import.meta.url)};`)}`;
+
 // `shared`: the per-viewer keys a test sets (shared.json); `layout`: the live layout tree.
 export const fake = { status: null, reviews: null, shared: {}, layout: null };
 
@@ -23,7 +35,7 @@ function element(kind) {
 }
 
 export const div = () => element("div");
-// An anchored surface: its trigger is a child; what a test checks is the `content` slot it was given.
+// An anchored surface (gpui-base): its trigger is a child; what a test checks is the `content` slot it was given.
 export const Popup = { new: (_id, trigger) => element("div").child(trigger) };
 export const h_flex = () => element("h");
 export const v_flex = () => element("v");
