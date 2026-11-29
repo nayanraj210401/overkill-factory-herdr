@@ -1,23 +1,19 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, setShared, shared, checking, notify, layout, exec, spaces, nextCommand } from "herdr";
-import { repoBadge, warnMark, v2UI, v2Sidebar } from "./lib/model.js";
-import { GLYPH, sidebarView, elapsed, tickMs, rowTitle, threadTarget, chatUnread, seenNext, railView, allScope } from "./lib/sidebar.js";
+import { repoBadge, warnMark, v2UI, v2Sidebar, factoryRepos } from "./lib/model.js";
+import { GLYPH, sidebarView, elapsed, tickMs, rowTitle, threadTarget, chatUnread, seenNext, railView } from "./lib/sidebar.js";
+import { scopeStatus, repoChoices } from "./lib/scope.js";
 import { STACK, activePage } from "./lib/pages.js";
+import { PICK as PICK_KEY } from "./lib/scope.js";
 import { VIEW_KEY, OPEN_KEY } from "./lib/ticketchat.js";
-import { status, liveAgents, pickTicket, pickedTicket, allFactories, switchFactory, factoryRows } from "./lib/store.js";
+import { status, liveAgents, pickTicket, pickedTicket, allFactories, factoryRows, pickRail, repoFilter, setRepoFilter } from "./lib/store.js";
 
 const FOLD = "factory.sidebar.settled"; // Settled unfolded: this viewer's choice, kept in shared.json
 const FOLD_WORK = "factory.sidebar.working"; // Working folded (v2 sidebar): the same, off by default
 const LIST_ASK = "factory.list-ask"; // what the Tickets page should show when it opens (factory-list reads it)
-const PICK = "factory.sidebar.repo"; // the repo rail: { all: true } for All factories, else the shown factory; this viewer's choice
 const SEEN = "factory.chat.seen"; // the chat-unread marker: each row's transcript size when this viewer last saw it
 
-// The rail's pick: All factories, or a factory (the shown one stays; another is switched to).
-const pickRail = (it) => {
-  setShared(PICK, it.all ? { all: true } : null);
-  if (!it.all) switchFactory(it.name);
-};
 const openPicker = () => run("mod.open", { name: "factory-picker" });
 
 const page = (child) => run("layout.select", { stack: STACK, child });
@@ -136,7 +132,7 @@ export default class FactoryTickets extends View {
     return v_flex().id(r.key).px(8).py(5).gap(1).rounded(7).cursor_pointer().bg(on ? t.selected : t.chrome)
       .hover((st) => st.bg(t.hover))
       .on_click(() => {
-        if (other) return switchFactory(r.factory);
+        if (other) return pickRail({ name: r.factory });
         const to = threadTarget(r, { v2, ...ticketPage() });
         return to.ticket != null ? openTicket(to.ticket, to.view) : openAgent(r);
       })
@@ -159,8 +155,9 @@ export default class FactoryTickets extends View {
     if (!s) return div().size_full().bg(t.chrome);
     const now = Date.now();
     const every = allFactories();
-    const rail = railView(factoryRows(), every, shared(PICK), s, spaces().find((x) => x.active)?.branch ?? null);
-    const scope = rail.all.on ? allScope(every) : s;
+    const rail = railView(factoryRows(), every, shared(PICK_KEY), s, spaces().find((x) => x.active)?.branch ?? null);
+    const repo = repoFilter();
+    const scope = scopeStatus({ all: rail.all.on, s, every, repo });
     const v = sidebarView(scope, liveAgents(), now);
     this.tick = tickMs(v.working, now);
     const tickets = new Map(scope.tickets.map((x) => [`${x.factory ?? ""}:${x.id}`, x]));
@@ -193,11 +190,22 @@ export default class FactoryTickets extends View {
         .child(div().absolute().bottom(-3).right(-3).size(9).rounded_full().border_2().border_color(t.raised).bg(it.daemon ? t.done : t.dim))))
       .child(div().id("rail-add").size(34).flex_none().rounded(9).border_1().border_dashed().border_color(t.border).cursor_pointer().flex().items_center().justify_center().text_color(t.dim)
         .hover((st) => st.bg(t.hover)).tooltip("Switch or add a factory (⌘K)").on_click(openPicker).child("+"));
-    // Under the brand: the shown factory (or All factories) and its repo · branch.
+    // A factory with more than one repo: one repo filter under its name; it drives this list, Tickets and Repo config.
+    const repos = rail.all.on ? [] : repoChoices(factoryRepos(s));
+    const subs = h_flex().id("repo-filter").flex_wrap().gap(4).pt(5)
+      .children([null, ...repos].map((slug) => {
+        const on = slug === repo;
+        return div().id(`sub-${slug ?? "all"}`).px(8).py(2).rounded(10).border(1).cursor_pointer().text_size(11.5)
+          .border_color(on ? t.accent : t.border).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
+          .hover((st) => st.text_color(t.foreground)).tooltip(slug ?? "Every repo of this factory")
+          .on_click(() => setRepoFilter(slug)).child(slug ? slug.slice(slug.indexOf("/") + 1) : "all repos");
+      }));
+    // Under the brand: the shown factory (or All factories), its repo · branch and the repo filter.
     const h = rail.header;
     const head2 = v_flex().id("rail-header").px(8).pt(8).pb(2).gap(1)
       .child(div().truncate().text_size(14).font_semibold().text_color(t.foreground).child(h.title))
-      .when(!!h.sub, (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(h.sub)));
+      .when(!!h.sub, (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(h.sub)))
+      .when(repos.length > 0, (el) => el.child(subs));
     const waiting = [
       head("waiting", "Waiting on you", v.waiting.length, t.blocked),
       ...rows(v.waiting),

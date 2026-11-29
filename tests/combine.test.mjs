@@ -90,7 +90,7 @@ test("columns: each day a share of the series' highest, a gap kept", () => {
   assert.deepEqual(columnRows([{ name: "x", values: [1, null, 4] }, { name: "z", values: [0, 0] }]), [{ name: "x", cols: [0.25, null, 1] }, { name: "z", cols: [0, 0] }]);
 });
 
-test("⇧A toggles all factories; a stays Reviews' approve", () => {
-  assert.deepEqual(keyAction({ key: "a", modifiers: { shift: true } }), { kind: "all-factories" });
+test("⇧A is no longer a key (Metrics follows the rail); a stays Reviews' approve", () => {
+  assert.equal(keyAction({ key: "a", modifiers: { shift: true } })?.kind ?? null, null);
   assert.deepEqual(keyAction({ key: "a", modifiers: {} }), { kind: "approve" });
 });

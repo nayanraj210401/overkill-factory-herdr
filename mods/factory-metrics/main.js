@@ -1,19 +1,16 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, settings, appHome, home, readTextFile, watchFolder, checking, props, shared, setShared, run } from "herdr";
+import { theme, settings, appHome, home, readTextFile, watchFolder, checking, props, run } from "herdr";
 import { validateMetrics, headlineTiles, reviewTiles, minutes, agreementCard, chartCards, chartAsset, prRow, CHART, PALETTE } from "./lib/metrics.js";
 import { validateBenchmarks, variantRows, suiteNote, COLUMNS } from "./lib/benchmarks.js";
 import { learningView } from "./lib/learning.js";
 import { liveFactories, parseDoc, combineMetrics, combinedTiles, columnRows, ALL_NOTE } from "./lib/combine.js";
-import { root, ask, pickTicket } from "./lib/store.js";
+import { root, ask, pickTicket, allOn } from "./lib/store.js";
 import { STACK } from "./lib/pages.js";
 import { keyAction, clamp } from "./lib/keys.js";
 
 const TABS = ["Throughput", "Cost", "Quality", "Reviews", "Learning", "Benchmarks"];
-// The "All factories" toggle (A): a preference that outlives a reload.
-const ALL_KEY = "factory.metrics.all";
-const allOn = () => !checking() && !!shared(ALL_KEY);
-
+// Metrics follows the rail: under All factories it combines every factory (lib/combine.js).
 // Metrics: the four numbers the factory is judged by, then one tab at a time, from
 // the daemon's metrics.json (docs/layouts/06-metrics.png).
 export default class FactoryMetrics extends View {
@@ -29,7 +26,8 @@ export default class FactoryMetrics extends View {
     this.prAt = 0; // the selected row of Recent PRs on the Quality tab
     this.prHandle = cx.focus_handle();
     this.handle = cx.focus_handle();
-    this.pageHandle = cx.focus_handle(); // the page's own keys (A)
+    this.pageHandle = cx.focus_handle();
+    this.scopeAll = false; // the rail's pick the data was loaded for
     this.all = null; // with the toggle on: {factories: [{name, dir, doc, error, bench, benchError}], doc, error}
     this.wake = () => {};
     cx.spawn(async (cx) => {
@@ -66,12 +64,6 @@ export default class FactoryMetrics extends View {
     }
     const have = factories.filter((f) => f.doc);
     return { factories, doc: have.length ? combineMetrics(have) : null, error: have.length ? null : "No factory has a metrics.json yet." };
-  }
-
-  toggleAll(cx) {
-    setShared(ALL_KEY, allOn() ? null : true);
-    this.wake();
-    cx.notify();
   }
 
   chip(t, id, label, on, click) {
@@ -129,17 +121,16 @@ export default class FactoryMetrics extends View {
 
   render() {
     const t = theme();
+    if (allOn() !== this.scopeAll) { this.scopeAll = allOn(); this.wake(); } // the rail moved: reload for the new scope
     const all = this.all;
     const r = (all?.doc ?? (all ? null : this.doc))?.ranges?.[this.days];
     const head = h_flex().gap(8).items_center()
       .children(TABS.map((x) => this.chip(t, `tab-${x}`, x, x === this.tab, (_e, cx) => { this.tab = x; cx.notify(); })))
       .child(div().flex_1())
       .when(!!all, (el) => el.child(div().font_semibold().text_color(t.foreground).child(`All factories (${all.factories.length})`)))
-      .child(this.chip(t, "all-factories", "All factories · A", !!all, (_e, cx) => this.toggleAll(cx)))
       .children(["7", "30"].map((d) => this.chip(t, `days-${d}`, `Last ${d} days`, d === this.days, (_e, cx) => { this.days = d; cx.notify(); })));
     const page = v_flex().id("root").track_focus(this.pageHandle)
       .on_mouse_down("left", () => { if (!this.handle.is_focused()) this.pageHandle.focus(); })
-      .on_key_down((e, cx) => { if (keyAction(e)?.kind === "all-factories") { this.toggleAll(cx); cx.stop_propagation(); } })
       .on_size_change((size, cx) => { this.width = size.width; cx.notify(); }).size_full().p(16).gap(12).text_size(13).bg(t.background).overflow_y_scroll().child(head);
     // Learning and Benchmarks with the toggle on: each factory's own, labelled.
     if (all && this.tab === "Learning") return this.allLearning(t, page);

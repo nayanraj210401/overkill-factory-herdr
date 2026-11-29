@@ -5,19 +5,20 @@ import { configFiles } from "./lib/model.js";
 import { repoChoices, leadOf, repoPrecedence, fileBadge, checkoutOf, maintainerAsk } from "./lib/configfiles.js";
 import { FileView, listFiles, badgesFor, badgedRow, viewerLabels, viewerDetail, maintainerLine } from "./lib/fileview.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
-import { root, status, factories, ask } from "./lib/store.js";
+import { root, status, factories, ask, allOn, repoFilter } from "./lib/store.js";
+import { pickOne } from "./lib/pickone.js";
 
 // `herdr-app check` has no factory index: the sample repo (its .factory/ is installed beside the
 // sample status.json) and a second repo with none, so both the list and the empty state draw.
 const CHECK_REPOS = () => [{ slug: "acme/api", path: `${appHome()}/factory-data/acme-api`, lead: true }, { slug: "acme/web", path: "/sample/acme-web", lead: false }];
 
-// The Repo config page: one repo of the shown factory at a time (a switcher, the lead first), its
+// The Repo config page: one repo of the shown factory at a time (the sidebar's repo filter, else the lead), its
 // own .factory/ files, the selected one read-only with its schema check, ⌘O to edit it in your
 // editor, and on each file what it overrides (lib/configfiles.js mirrors the daemon's lookups).
 export default class FactoryRepoConfig extends View {
   init(_props, cx) {
     this.view = new FileView("repo-config");
-    this.repo = null; // the shown repo's path; null: the lead
+    this.listed = null; // the path of the repo listed last
     this.error = null;
     this.badges = {};
     this.checks = {};
@@ -32,6 +33,7 @@ export default class FactoryRepoConfig extends View {
         // A repo without .factory/ has nothing to watch: look again soon. A switch pokes the loop.
         const watch = this.error ? null : watchFolder(this.dir);
         const poked = new Promise((done) => { this.poke = done; });
+        this.moved();
         await Promise.race([watch?.catch(() => new Promise(() => {})) ?? new Promise(() => {}), poked, wait(this.error ? 3000 : 30000)]);
         watch?.cancel?.();
         this.poke = null; // a pick from here on reloads by itself
@@ -46,10 +48,19 @@ export default class FactoryRepoConfig extends View {
     return checking() ? CHECK_REPOS() : repoChoices(factories(), status(), root());
   }
 
-  // The shown repo: the one picked, while the factory still has it, else the lead.
+  // The shown repo: the sidebar's repo filter, while the factory still has it, else the lead.
   shown() {
     const list = this.repos();
-    return list.find((r) => r.path === this.repo) ?? list[0] ?? null;
+    const slug = repoFilter();
+    return list.find((r) => r.slug === slug) ?? list[0] ?? null;
+  }
+
+  // The filter moved to another repo since the last listing: show that one's files.
+  moved() {
+    if (this.shown()?.path === this.listed) return;
+    this.checks = {};
+    this.badges = {};
+    this.poke?.();
   }
 
   get dir() {
@@ -57,19 +68,10 @@ export default class FactoryRepoConfig extends View {
     return r ? `${r.path}/.factory` : null;
   }
 
-  pick(r, cx) {
-    if (r.path === this.shown()?.path) return;
-    this.repo = r.path;
-    this.checks = {};
-    this.badges = {};
-    if (this.poke) this.poke();
-    else cx.spawn(async (cx) => { await this.list(); cx.notify(); });
-    cx.notify();
-  }
-
   async list() {
     const r = this.shown();
     const dir = this.dir;
+    this.listed = r?.path ?? null;
     const paths = dir ? await listFiles(dir) : null;
     if (paths == null) {
       this.error = r ? `${r.slug} has no .factory/ folder` : "No factory is shown";
@@ -96,21 +98,6 @@ export default class FactoryRepoConfig extends View {
     });
   }
 
-  switcher(t, list, shown) {
-    return h_flex().id("repo-switcher").flex_none().gap(6).items_center().flex_wrap()
-      .child(div().pr(4).text_size(11).text_color(t.dim).child("REPO"))
-      .children(list.map((r) => {
-        const on = r.path === shown?.path;
-        return h_flex().id(`repo-${r.slug}`).h(26).px(10).gap(6).items_center().rounded(7).border(1).cursor_pointer()
-          .border_color(on ? t.accent : t.border).bg(on ? t.selected : t.surface).text_color(on ? t.foreground : t.muted)
-          .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(r, cx))
-          .child(div().child(r.slug))
-          .when(r.lead, (el) => el.child(div().text_size(11).text_color(t.dim).child("lead")));
-      }))
-      .child(div().flex_1())
-      .child(div().text_size(12).text_color(t.dim).child("Local to this machine, never pushed"));
-  }
-
   empty(t, r) {
     return v_flex().id("no-factory").flex_1().min_h(0).items_center().justify_center().gap(6).rounded(10).bg(t.surface).border(1).border_color(t.border)
       .child(div().text_size(15).font_semibold().text_color(t.foreground).child(this.error))
@@ -123,13 +110,13 @@ export default class FactoryRepoConfig extends View {
   render() {
     const t = theme();
     const v = this.view;
-    const list = this.repos();
+    if (allOn()) return pickOne("Repo config");
+    this.moved();
     const shown = this.shown();
     const sel = v.selected?.path;
     const ask_ = () => ask(maintainerAsk(shown && !shown.lead ? shown.slug : null));
     return v_flex().size_full().min_h(0).gap(8).text_size(13)
-      .child(this.switcher(t, list, shown))
-      .child(maintainerLine(t, `${shown ? `${shown.slug}/.factory` : ".factory"}: this repo's own settings. The maintainer makes every change here; this view is read-only.`, ask_))
+      .child(maintainerLine(t, `${shown ? `${shown.slug}/.factory` : ".factory"}: this repo's own settings, local to this machine and never pushed. The maintainer makes every change here; this view is read-only.`, ask_))
       .child(this.error ? this.empty(t, shown) : h_flex().flex_1().min_h(0).w_full().gap(8)
         .child(v.list(t, ".FACTORY", v.files.map((f) => badgedRow(v, t, f, this.badges[f.path], this.checks[f.path]))))
         .child(v.pane(t, viewerLabels(t, this.badges[sel], this.checks[sel]), viewerDetail(t, this.badges[sel], this.checks[sel]))));
