@@ -2,8 +2,8 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, props, nextCommand, checking } from "herdr";
 import { compact } from "./lib/model.js";
-import { waitingOf, needsChip } from "./lib/sidebar.js";
-import { startLoader, state, wake, factoryRows, allFactories, switchFactory, stepFactory } from "./lib/store.js";
+import { waitingOf, needsChip, sumUsage } from "./lib/sidebar.js";
+import { startLoader, state, wake, factoryRows, allFactories, allOn, switchFactory, stepFactory } from "./lib/store.js";
 
 // Top of the sidebar: a thin strip that keeps the window's drag area and the traffic lights' room,
 // and holds the amber "N needs you" chip only while something waits (a click goes to the first
@@ -25,7 +25,19 @@ export default class FactoryChrome extends View {
     });
   }
 
+  // All factories: input and output, summed over every factory, on one line; the bar tracks the higher percentage.
+  footerAll(t) {
+    const u = sumUsage(allFactories());
+    const part = (name, k) => `${name} ${compact(u.used[k])}${u.limit[k] ? ` / ${compact(u.limit[k])} (${Math.round(u.pct[k] * 100)}%)` : ""}`;
+    const used = Math.max(u.pct.input ?? 0, u.pct.output ?? 0);
+    return v_flex().size_full().px(16).py(8).gap(5).bg(t.chrome).border_t(1).border_color(t.border).text_size(11.5).text_color(t.muted)
+      .child(div().child(`Today ${part("in", "input")} · ${part("out", "output")}`))
+      .child(div().h(4).w_full().rounded(2).bg(t.raised)
+        .child(div().h(4).w(`${Math.min(100, used * 100).toFixed(1)}%`).rounded(2).bg(used > 0.8 ? t.blocked : t.accent)));
+  }
+
   footer(t, s) {
+    if (allOn()) return this.footerAll(t);
     const used = s.today.tokens.input / s.today.budget.input;
     return v_flex().size_full().px(16).py(8).gap(5).bg(t.chrome).border_t(1).border_color(t.border).text_size(11.5).text_color(t.muted)
       .child(h_flex().child(div().flex_1().child(`Today ${compact(s.today.tokens.input)} / ${compact(s.today.budget.input)} in`)).child(`$${s.today.usd.toFixed(2)}`))
