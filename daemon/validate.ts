@@ -9,6 +9,7 @@ import { exampleFile, FACTORY_AGENTS, isFactoryAgent } from "./agents.ts";
 import { skillErrors, skillFileErrors } from "./skills.ts";
 import { applySteps } from "./steps.ts";
 import { formatErrors } from "./review-format.ts";
+import { leadErrors } from "./lead.ts";
 
 type Rule =
   | "string" | "number" | "boolean" | "strings" | "any"
@@ -53,7 +54,7 @@ export const KINDS: Record<string, Rule> = {
       budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str } }, plan: { object: { pause_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
       attention: { object: { review_minutes_per_day: num } }, // the Reviews tab's line: your review minutes a day
       verify: { object: { features: str } }, memory: { object: { chunk_days: num } },
-      ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, pr: { object: { draft: "boolean" } }, secrets: { map: "any" }, mcp: "any",
+      ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, pr: { object: { draft: "boolean" } }, ticket_lead: { object: { enabled: "any", idle_minutes: num, escalate: "any", lead_cap: "any" } }, secrets: { map: "any" }, mcp: "any",
       V2_UI: "boolean", // the V2 UI gate (account.ts v2UI), over the account's
       V2_SIDEBAR: "boolean", // the v2 sidebar gate (account.ts v2Sidebar), over the account's
     },
@@ -244,6 +245,7 @@ export function validateFile(path: string, text: string): string[] {
     if (fl !== undefined && !/^\s*\d+(\.\d+)?\s*%?\s*$/.test(String(fl)))
       errors.push("budget.floor: a share of budget.per_ticket, like 50% or 0.5");
     awayRange(doc, errors);
+    errors.push(...leadErrors(doc));
   }
   if (kind === "trigger") {
     const t = doc as any;
