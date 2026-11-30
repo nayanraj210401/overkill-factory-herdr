@@ -52,3 +52,16 @@ test("status.json's prs and issues are checked; an older file without them still
   assert.ok(errs({ prs: [prs[0], prs[0]] }).some((e) => /appears twice/.test(e)));
   assert.ok(errs({ issues: [{ number: 1 }] }).some((e) => /issues\[0\]/.test(e)));
 });
+
+test("rollupPrs: worst first; merged only when every PR is", async () => {
+  const { rollupPrs } = await import("../lib/prs.js");
+  const p = (state, ci = "pass", review = null) => ({ state, ci, review });
+  assert.equal(rollupPrs([]).state, "none");
+  assert.equal(rollupPrs([p("open"), p("open")]).state, "ready");
+  assert.equal(rollupPrs([p("open"), p("open", "running")]).state, "open");
+  assert.equal(rollupPrs([p("open"), p("open", "fail")]).state, "blocked");
+  assert.equal(rollupPrs([p("open", "pass", "changes_requested")]).state, "blocked");
+  assert.deepEqual(rollupPrs([p("merged"), p("open")]), { state: "partial", merged: 1, total: 2, text: "partial (1/2)" });
+  assert.equal(rollupPrs([p("merged"), p("open", "fail")]).state, "blocked");
+  assert.equal(rollupPrs([p("merged"), p("merged")]).state, "merged");
+});
