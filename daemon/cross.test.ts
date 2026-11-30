@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, cpSync, readFileSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { open, setRepo, setWork } from "./db.ts";
-import { advance, finishPr, mergeTicket, setMergeOrder, sh, startTicket, ticketDiff, tryPr, type Run } from "./runner.ts";
+import { buildStatus } from "./status.ts";
+import { advance, finishPr, mergeTicket, sendBack, setMergeOrder, sh, startTicket, ticketDiff, tryPr, type Run } from "./runner.ts";
 import { chooseRepos, triageBrief } from "./groom.ts";
 import { toCloud, toLocal } from "./cloud.ts";
 import { watchPrs } from "./watch.ts";
@@ -250,4 +251,25 @@ test("d shows every repo's changes, each path under its repo's name", () => {
   const diff = ticketDiff(db, { repo: api, id: 7, run });
   expect(diff).toContain("diff --git a/api/api.txt b/api/api.txt");
   expect(diff).toContain("diff --git a/web/README.md b/web/README.md");
+});
+
+test("--pr merges just that PR, leaves the ticket ready; send-back and diff take --pr too; status lists every PR with a rollup", () => {
+  const { db, dir, api, gh, run, rows, ticket } = crossFactory();
+  advance(db, { dir, repo: api, id: 7, run });
+  writeFileSync(join(dir, "tickets/7/PR.md"), GOOD_PR);
+  tryPr(db, { dir, repo: api, id: 7, run });
+  const t0 = buildStatus(db).tickets.find((t: any) => t.id === 7) as any;
+  expect(t0.prs.map((p: any) => [p.repo, p.number, p.merge, p.ready])).toEqual([["acme/web", 6, 1, true], ["acme/api", 5, 2, true]]);
+  expect(t0.pr_rollup).toMatchObject({ state: "ready", merged: 0, total: 2 });
+  expect(() => mergeTicket(db, { repo: api, id: 7, run, pr: 99 })).toThrow("#7 has no PR #99: #5, #6");
+  gh.length = 0;
+  expect(mergeTicket(db, { repo: api, id: 7, run, pr: 6, now: "2026-11-21T11:00:00Z" })).toMatchObject({ merged: ["acme/web#6"], partial: true });
+  expect(gh.map((g) => `${g.repo} ${g.argv[2]}`)).toEqual(["web ready", "web merge"]);
+  expect(ticket().state).toBe("ready");
+  expect((buildStatus(db).tickets.find((t: any) => t.id === 7) as any).pr_rollup).toMatchObject({ state: "partial", text: "partial (1/2)" });
+  expect(ticketDiff(db, { repo: api, id: 7, run, pr: 5 })).not.toContain("b/web/");
+  expect(() => sendBack(db, { dir, repo: api, id: 7, note: "fix", run, pr: 99 })).toThrow("has no PR #99");
+  expect(mergeTicket(db, { repo: api, id: 7, run, now: "2026-11-21T11:05:00Z" })).toMatchObject({ merged: ["acme/api#5"] });
+  expect(ticket().state).toBe("merged");
+  expect(rows().every((x) => x.merged_at)).toBe(true);
 });

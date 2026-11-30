@@ -1,0 +1,16 @@
+{
+  "id": 900, "title": "Wire the export across api and web", "state": "ready", "blueprint": "feature", "stage": "merge",
+  "detail": null, "updated_at": "2026-11-21T11:00:00Z",
+  "tokens": { "input": 1000000, "output": 40000 }, "budget": { "input": 3000000, "output": 150000 },
+  "usd": 1.2, "where": "local", "warning": null, "blocked_by": null, "needs": null, "terminal": null, "session": null,
+  "pr": { "number": 5, "watched": true, "checked_at": "2026-11-21T11:00:00Z", "url": "https://github.com/acme/api/pull/5", "state": "open", "ci": "pass" },
+  "repos": [
+    { "slug": "acme/api", "lead": true, "pr": { "number": 5, "watched": true, "checked_at": "2026-11-21T11:00:00Z", "url": "https://github.com/acme/api/pull/5", "state": "open", "ci": "pass" }, "worktree": null, "branch": "factory/900-wire-export", "merged_at": null, "merge": 2 },
+    { "slug": "acme/web", "lead": false, "pr": { "number": 6, "watched": true, "checked_at": "2026-11-21T11:00:00Z", "url": "https://github.com/acme/web/pull/6", "state": "merged", "ci": "pass" }, "worktree": null, "branch": "factory/900-wire-export", "merged_at": "2026-11-21T11:00:00Z", "merge": 1 }
+  ],
+  "prs": [
+    { "number": 6, "watched": true, "checked_at": "2026-11-21T11:00:00Z", "url": "https://github.com/acme/web/pull/6", "state": "merged", "ci": "pass", "repo": "acme/web", "review": "approved", "merged_at": "2026-11-21T11:00:00Z", "merge": 1, "ready": false },
+    { "number": 5, "watched": true, "checked_at": "2026-11-21T11:00:00Z", "url": "https://github.com/acme/api/pull/5", "state": "open", "ci": "pass", "repo": "acme/api", "review": "approved", "merged_at": null, "merge": 2, "ready": true }
+  ],
+  "pr_rollup": { "state": "partial", "merged": 1, "total": 2, "text": "partial (1/2)" }
+}

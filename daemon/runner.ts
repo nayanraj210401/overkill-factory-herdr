@@ -595,7 +595,14 @@ function linkPrs(db: Database, o: { dir: string; id: number }, prs: { repo: stri
 // (#110): mergeOnGithub only reads the database, recordMerge writes what happened.
 export type GithubMerge = { pr: number; method: string; merged: { repo: string; pr: number; slug: string }[]; failed?: string; count: number };
 
-export function mergeOnGithub(db: Database, o: { repo: string; id: number; run?: Run }): GithubMerge {
+// `pr`: merge just that PR (factory merge <id> --pr <n>), the rest stay open.
+const prRepo = (repos: { repo: string; pr_number: number | null }[], id: number, pr: number) => {
+  const r = repos.find((x) => x.pr_number === pr);
+  if (!r) throw new Error(`#${id} has no PR #${pr}: ${repos.filter((x) => x.pr_number != null).map((x) => `#${x.pr_number}`).join(", ") || "none"}`);
+  return r;
+};
+
+export function mergeOnGithub(db: Database, o: { repo: string; id: number; run?: Run; pr?: number }): GithubMerge {
   const run = o.run ?? sh;
   const t = db.query("SELECT state, pr_number FROM ticket_lead WHERE id = ?").get(o.id) as { state: string; pr_number: number | null } | null;
   if (!t) throw new Error(`no ticket ${o.id}`);
@@ -606,7 +613,8 @@ export function mergeOnGithub(db: Database, o: { repo: string; id: number; run?:
   const repos = ticketRepos(db, o.id);
   if (repos.some((r) => r.pr_number == null)) throw new Error(`#${o.id} has no PR in ${repos.filter((r) => r.pr_number == null).map((r) => r.repo).join(", ")}`);
   const merged: { repo: string; pr: number; slug: string }[] = [];
-  for (const r of mergeOrder(repos).filter((x) => !x.merged_at)) {
+  const only = o.pr == null ? null : prRepo(repos, o.id, o.pr);
+  for (const r of mergeOrder(repos).filter((x) => !x.merged_at && (!only || x === only))) {
     const pr = String(r.pr_number);
     for (const argv of [["gh", "pr", "ready", pr], ["gh", "pr", "merge", pr, `--${method}`]]) {
       const g = run(argv, r.path);
@@ -632,11 +640,17 @@ export function recordMerge(db: Database, o: { repo: string; id: number; r: Gith
     db.query("UPDATE tickets SET detail = ?, updated_at = ? WHERE id = ?").run(`merged ${merged.join(", ")}; ${o.r.failed}`, now, o.id);
     return { pr: o.r.pr, merged, failed: o.r.failed };
   }
+  // One PR of several merged on its own: the rest wait, and the ticket stays ready.
+  const left = ticketRepos(db, o.id).filter((r) => r.pr_number != null && !r.merged_at);
+  if (left.length) {
+    db.query("UPDATE tickets SET detail = ?, updated_at = ? WHERE id = ?").run(`merged ${merged.join(", ")}; ${left.map((r) => `${r.repo}#${r.pr_number}`).join(", ")} still to merge`, now, o.id);
+    return { pr: o.r.pr, merged, partial: true };
+  }
   finishPr(db, { repo: o.repo, id: o.id, run, now, state: "merged", why: `${o.r.method}${note}`, who: o.who });
   return { pr: o.r.pr, merged };
 }
 
-export function mergeTicket(db: Database, o: { repo: string; id: number; run?: Run; now?: string; dir?: string }) {
+export function mergeTicket(db: Database, o: { repo: string; id: number; run?: Run; now?: string; dir?: string; pr?: number }) {
   return recordMerge(db, { ...o, r: mergeOnGithub(db, o) });
 }
 
@@ -780,7 +794,7 @@ function restart(db: Database, o: { dir: string; repo: string; id: number; run: 
 }
 
 // `x`: a ready PR goes back with a note. The open PR stays; the pr stage updates it.
-export function sendBack(db: Database, o: { dir: string; repo: string; id: number; note: string; run?: Run; now?: string }) {
+export function sendBack(db: Database, o: { dir: string; repo: string; id: number; note: string; run?: Run; now?: string; pr?: number }) {
   const run = o.run ?? sh;
   const now = o.now ?? new Date().toISOString();
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
@@ -788,8 +802,9 @@ export function sendBack(db: Database, o: { dir: string; repo: string; id: numbe
   if (t.state !== "ready" || t.pr_number == null) throw new Error(`#${o.id} is ${t.state}${t.pr_number == null ? " with no PR" : ""}; only a ready PR goes back`);
   if (!o.note.trim()) throw new Error("say what to change: factory send-back <id> <note…>");
   const b = loadBlueprint(o.repo, t.blueprint);
-  const undo = note(o.dir, o.id, "REVIEW.md", `Sent back by you · ${now.slice(0, 16).replace("T", " ")} · PR #${t.pr_number}`, o.note);
-  return withNote(undo, () => restart(db, { ...o, run, now, b, stage: fixStage(b), who: `sent PR #${t.pr_number} back`, why: o.note.trim(), kind: "send-back" }));
+  const number = o.pr == null ? t.pr_number : prRepo(ticketRepos(db, o.id), o.id, o.pr).pr_number;
+  const undo = note(o.dir, o.id, "REVIEW.md", `Sent back by you · ${now.slice(0, 16).replace("T", " ")} · PR #${number}`, o.note);
+  return withNote(undo, () => restart(db, { ...o, run, now, b, stage: fixStage(b), who: `sent PR #${number} back`, why: o.note.trim(), kind: "send-back" }));
 }
 
 // The PR watcher: reviewers' comments on a ready PR send it back like `x` does, by the daemon.
@@ -914,12 +929,13 @@ export function resume(db: Database, o: { dir: string; repo: string; id: number;
 // `d`: what the ticket changed, as `git diff` text: its worktree (uncommitted work
 // too) against where its branch left the repo's current branch. A cross-repo ticket's
 // repos come one after another, each path under its repo's name (web/src/app.ts).
-export function ticketDiff(db: Database, o: { repo: string; id: number; run?: Run }) {
+export function ticketDiff(db: Database, o: { repo: string; id: number; run?: Run; pr?: number }) {
   const run = o.run ?? sh;
   if (!db.query("SELECT 1 FROM tickets WHERE id = ?").get(o.id)) throw new Error(`no ticket ${o.id}`);
   const repos = ticketRepos(db, o.id);
   if (!repos[0].worktree) throw new Error(`#${o.id} has no worktree: it hasn't started, or it merged and its worktree was removed`);
-  return repos.filter((r) => r.worktree).map((r) => {
+  const only = o.pr == null ? null : prRepo(repos, o.id, o.pr);
+  return repos.filter((r) => r.worktree && (!only || r === only)).map((r) => {
     const base = run(["git", "-C", r.path, "symbolic-ref", "--short", "HEAD"]);
     if (base.code !== 0) throw new Error(`can't tell ${r.repo}'s branch: ${base.out}`);
     const from = run(["git", "-C", r.worktree!, "merge-base", base.out, "HEAD"]);

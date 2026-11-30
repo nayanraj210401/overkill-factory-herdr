@@ -22,7 +22,7 @@ import { healthOf } from "./health.ts";
 import { trackedFactory, UNTRACK } from "./local.ts";
 import { recentEvents } from "./journal.ts";
 import { readPrSync } from "./prsync.ts";
-import { linkIssues, linkPrs } from "../lib/prs.js";
+import { linkIssues, linkPrs, prReady, rollupPrs } from "../lib/prs.js";
 
 type Row = Record<string, any>;
 
@@ -48,7 +48,18 @@ export const prOf = (r: Row, slug: string, ticket: string) => (r.pr_number == nu
   ...(r.pr_ci ? { ci: r.pr_ci, ...(r.pr_ci_fail ? { ci_fail: r.pr_ci_fail } : {}) } : {}),
 });
 
-export function ticketOf(r: Row, repos?: Row[], cap?: { input: number; output: number } | null) {
+// Every PR of a ticket, in merge order, with its repo, and the rollup of them all (lib/prs.js).
+// `review` is what GitHub last said, from the synced PR list when it holds this PR.
+export function prsOf(r: Row, repos: Row[] | undefined, synced: { repo: string; number: number; review?: string | null }[] = []) {
+  const prs = mergeOrder((repos ?? []) as any).filter((x) => x.pr_number != null).map((x) => {
+    const base = prOf(x, x.repo, r.state)!;
+    const review = synced.find((s) => s.repo === x.repo && s.number === x.pr_number)?.review ?? null;
+    return { ...base, repo: x.repo, review, merged_at: x.merged_at ?? null, merge: mergeOrder(repos as any).indexOf(x) + 1, ready: prReady({ ...base, review }) };
+  });
+  return { prs, pr_rollup: rollupPrs(prs) };
+}
+
+export function ticketOf(r: Row, repos?: Row[], cap?: { input: number; output: number } | null, synced?: { repo: string; number: number; review?: string | null }[]) {
   return {
     id: r.id, title: r.title, state: r.state, blueprint: r.blueprint,
     stage: r.stage, detail: r.detail, updated_at: r.updated_at,
@@ -57,6 +68,7 @@ export function ticketOf(r: Row, repos?: Row[], cap?: { input: number; output: n
     usd: r.usd, where: r.location,
     warning: r.state === "running" && budgetUse(r as any, cap).frac >= 0.8 ? `${Math.round(budgetUse(r as any, cap).frac * 100)}% of its token budget used` : null,
     pr: prOf({ ...r, ...repos?.find((x) => x.lead) }, r.repo ?? repos?.find((x) => x.lead)?.repo, r.state),
+    ...prsOf(r, repos, synced),
     ...(repos ? { repos: repos.map((x) => ({ slug: x.repo, lead: !!x.lead, pr: prOf(x, x.repo, r.state), worktree: x.worktree ?? null, branch: x.branch ?? null,
       merged_at: x.merged_at ?? null, merge: mergeOrder(repos as any).indexOf(x) + 1 })) } : {}),
     needs: r.needs_kind ? { kind: r.needs_kind, text: r.needs_text ?? "" } : null,
@@ -113,6 +125,7 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
   // A ticket's terminal: its latest session still open (the window's `e` opens it).
   // Each ticket's repos, lead first; one that hasn't started works in the factory's lead repo.
   const lead = leadRepo(db);
+  const synced = readPrSync(db);
   const work = Map.groupBy(db.query("SELECT * FROM ticket_repos ORDER BY ticket, lead DESC, repo").all() as Row[], (r) => r.ticket);
   const reposOf = (id: number) => work.get(id) ?? (lead ? [{ repo: lead.slug, lead: 1 }] : undefined);
   // Stage progress for the sidebar's bar (lib/sidebar.js stageBar): a ticket's finished stages,
@@ -145,7 +158,7 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
     (SELECT started_at FROM stages st WHERE st.ticket = t.id AND st.ended_at IS NULL ORDER BY st.id DESC LIMIT 1) AS stage_started_at,
     (SELECT detail FROM stages st WHERE st.ticket = t.id AND st.ended_at IS NULL ORDER BY st.id DESC LIMIT 1) AS stage_detail
     FROM ticket_lead t ORDER BY t.id`).all() as Row[]).map((r) => ({
-    ...ticketOf(r, reposOf(r.id), lead ? budgetCap(db, lead.path) : null),
+    ...ticketOf(r, reposOf(r.id), lead ? budgetCap(db, lead.path) : null, synced?.prs),
     // The open questions of a ticket in grooming, or parked on one (u talks it through), numbered as the `A1:` answers are.
     ...((r.state === "grooming" || r.state === "parked") && open.has(r.id) ? { questions: questionsOf(r.id) } : {}),
     ...(shared.has(r.id) ? { artifacts: shared.get(r.id)!.map((a) => ({ file: a.file, url: a.url, kind: a.kind, at: a.published_at })) } : {}),
@@ -166,7 +179,6 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
   const auto = autoGates(db, lead?.path);
   const beat = Date.parse(getMeta(db, "heartbeat") ?? "") || 0;
   const health = healthOf(db);
-  const synced = readPrSync(db);
   const linkedPrs = synced ? linkPrs(synced.prs, tickets) : [];
   return {
     version: 1,

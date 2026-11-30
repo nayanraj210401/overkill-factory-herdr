@@ -106,7 +106,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   stage-done <id> [--fail reason]    the stage's work is over: follow the blueprint
   budget <id> <in>[/<out>]           set a ticket's token budget: 3M, or 3M/200k
   rename <id> <title…>               change a ticket's title (STATUS.md and every list follow)
-  send-back <id> <note…>             a ready PR goes back to its fix stage with your note (REVIEW.md)
+  send-back <id> [--pr n] <note…>    a ready PR goes back to its fix stage with your note (REVIEW.md)
   answer <id> <text…>                answer a parked ticket, or a grooming question ("A2: …" picks one), for scripts
   talk <id> [--json]                 a parked ticket's stage (or a grooming one's triage) starts fresh and asks you in its terminal first
   open <id> [--in <ide>] [--file <path> [--line <n>]]  open the ticket's worktree (or a file at a line) in an IDE; --in, else editors.default in config.yaml
@@ -119,7 +119,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   diff <id>                          what the ticket changed, against the repo's branch
   files <id> [--json]                the ticket worktree's files (the dock's tree), tracked and new
   file <id> <path> [--json]          one worktree file's text (the dock's file view); paths stay inside the worktree
-  merge <id>                         merge a ready ticket's PR by merge_method, squash by default (marks it ready first)
+  merge <id> [--pr n]                merge a ready ticket's PRs in order (or just PR n) by merge_method, squash by default (marks it ready first)
   merge-order <id> owner/name…       the order a cross-repo ticket's PRs merge in (default: the others, then the lead)
   ready <id>                         the ready rules for a ticket, as the pr stage sees them
   sessions <id> [--json]             the agent sessions started for a ticket, with their tokens and transcripts
@@ -764,11 +764,12 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       });
     } else if (cmd === "send-back" || cmd === "answer") {
       const repoDir = needLead(db).path;
+      const prN = cmd === "send-back" ? flag(rest, "pr") : null;
       const text = rest.join(" ");
       let r: any = null;
       change(db, () => {
         r = cmd === "answer" ? answer(db, { dir: p.dir, repo: repoDir, id: Number(sub), text })
-          : sendBack(db, { dir: p.dir, repo: repoDir, id: Number(sub), note: text });
+          : sendBack(db, { dir: p.dir, repo: repoDir, id: Number(sub), note: text, ...(prN ? { pr: Number(prN) } : {}) });
       });
       log(r.children ? `#${sub}: split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.rejected ? `#${sub}: kept as one ticket` : r.answered ? `#${sub}: answered ${r.answered.map((n: number) => `Q${n}`).join(", ")}; ${r.left ? `${r.left} open` : r.started ? "groomed and started" : "groomed, queued"}`
         : `#${sub}: back to ${r.stage}${r.terminal ? `, agent in ${r.terminal}` : ""}`);
@@ -810,7 +811,8 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       return log(`#${sub}: opened ${target} in ${ide.name}`);
     } else if (cmd === "diff") {
       const repoDir = needLead(db).path;
-      return log(ticketDiff(db, { repo: repoDir, id: Number(sub) }));
+      const prN = flag(rest, "pr");
+      return log(ticketDiff(db, { repo: repoDir, id: Number(sub), ...(prN ? { pr: Number(prN) } : {}) }));
     } else if (cmd === "files" || cmd === "file") {
       // The ticket dock's readers (files.ts): the lead repo's worktree, never a path outside it.
       const id = Number(sub);
@@ -867,7 +869,8 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       const repoDir = needLead(db).path;
       let r: any = null;
       // gh runs outside the transaction (#110); the record of it is the short one.
-      const gh = mergeOnGithub(db, { repo: repoDir, id: Number(sub) });
+      const pr = flag(rest, "pr");
+      const gh = mergeOnGithub(db, { repo: repoDir, id: Number(sub), ...(pr ? { pr: Number(pr) } : {}) });
       change(db, () => { r = recordMerge(db, { repo: repoDir, id: Number(sub), r: gh }); });
       if (r.failed) {
         // The merges that went through are recorded; the ticket stays ready for `m` again.
@@ -875,6 +878,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         writeTicketFiles(db, p.dir, Number(sub));
         throw new Error(`#${sub}: merged ${r.merged.join(", ")}, then stopped: ${r.failed}`);
       }
+      if (r.partial) return log(`#${sub}: merged ${r.merged.join(", ")}; the rest of its PRs wait`);
       log(`#${sub}: merged ${r.merged.length > 1 ? r.merged.join(", ") : r.pr == null ? "its account config change" : `PR #${r.pr}`}`);
     } else if (cmd === "merge-order") {
       const id = Number(sub);
