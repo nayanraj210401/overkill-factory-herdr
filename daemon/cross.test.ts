@@ -251,3 +251,20 @@ test("d shows every repo's changes, each path under its repo's name", () => {
   expect(diff).toContain("diff --git a/api/api.txt b/api/api.txt");
   expect(diff).toContain("diff --git a/web/README.md b/web/README.md");
 });
+
+test("a cross-repo ticket that ends with one PR merged and one closed: it closes, the merged one stays merged, none stays watched", () => {
+  for (const [merged, closed] of [["web", "api"], ["api", "web"]] as const) {
+    const { db, dir, api, views, run, ticket } = crossFactory();
+    advance(db, { dir, repo: api, id: 7, run });
+    writeFileSync(join(dir, "tickets/7/PR.md"), GOOD_PR);
+    tryPr(db, { dir, repo: api, id: 7, run });
+    views[merged] = { state: "MERGED", comments: [], reviews: [] };
+    views[closed] = { state: "CLOSED", comments: [], reviews: [] };
+    expect(watchPrs(db, { dir, repo: api, me: "pat", run, now: "2026-11-21T11:10:00Z" })).toEqual([{ id: 7, event: "closed" }]);
+    expect(ticket().state).toBe("closed");
+    expect(db.query("SELECT repo, merged_at, pr_watched FROM ticket_repos WHERE ticket = 7 ORDER BY repo").all()).toEqual([
+      { repo: "acme/api", merged_at: merged === "api" ? "2026-11-21T11:10:00Z" : null, pr_watched: 0 },
+      { repo: "acme/web", merged_at: merged === "web" ? "2026-11-21T11:10:00Z" : null, pr_watched: 0 },
+    ]);
+  }
+});

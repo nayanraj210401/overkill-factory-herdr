@@ -43,7 +43,9 @@ export function whyNotCloud(db: Database, o: Ctx, id: number): string | null {
   if (t.resume_at) return "waits for the plan limit to reset, which the cloud shares";
   const only = awayPolicy(o.repo).blueprints;
   if (only && !only.includes(t.blueprint)) return `blueprint ${t.blueprint} isn't in away.blueprints`;
-  const touched = forbiddenTouched(db, { repo: o.repo, worktree: t.worktree, run: o.run, always: true });
+  let touched: string[];
+  try { touched = forbiddenTouched(db, { repo: o.repo, worktree: t.worktree, run: o.run, always: true }); }
+  catch (e) { return `away.never can't be checked: ${(e as Error).message}`; }
   if (touched.length) return `touches ${touched.slice(0, 3).join(", ")}${touched.length > 3 ? "…" : ""}, which away.never keeps off unattended runs`;
   return null;
 }
