@@ -67,7 +67,7 @@ export default class FactoryPrs extends View {
     const sel = this.shown(all);
     const now = Date.now();
     const focused = this.handle.is_focused();
-    const CI = { pass: t.done, fail: t.blocked, running: t.accent };
+    const CI = { pass: t.done, fail: t.blocked, running: t.accent, none: t.dim };
     const pill = (id, label, on, click) => div().id(id).px(10).py(3).rounded_full().border(1).border_color(on ? t.accent : t.border)
       .text_size(12).text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.selected)).cursor_pointer().hover((st) => st.bg(t.hover))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { click(); cx.notify(); }).child(label);

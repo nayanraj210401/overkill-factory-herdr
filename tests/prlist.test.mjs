@@ -109,3 +109,15 @@ test("menu: Pull requests and its badge show only with V2_UI on", () => {
   assert.deepEqual(ids(menu(), /^page-prs$/), ["page-prs"]);
   assert.deepEqual(ids(menu(), /^prs-badge$/), ["prs-badge"]);
 });
+
+test("page: a PR with no checks (ci none) draws in the list and the detail, no undefined colour", () => {
+  const v = new FactoryPrs();
+  v.init({}, cx);
+  const pr = { ...fixture.prs[0], ci: "none" };
+  v.res = { doc: { ...fixture, prs: [pr] }, error: null, missing: false };
+  const draw = () => layoutWidths(v.render(), 1400);
+  click(draw(), `pr-${pr.repo}#${pr.number}`);
+  const root = draw();
+  assert.ok(find(root, (n) => text(n).includes("No checks")).length > 0);
+  assert.deepEqual(find(root, (n) => n.calls.text_color && n.calls.text_color[0] === undefined), []);
+});
