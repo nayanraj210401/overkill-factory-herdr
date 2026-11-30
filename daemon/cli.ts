@@ -2,6 +2,7 @@
 // `factory`: the CLI agents and people use to change factory state, and
 // `factory run`, the daemon. Every change is checked against the status.json
 // contract inside its transaction, so a bad write never lands.
+import { leadTick } from "./lead.ts";
 import { claudeChoice } from "./claude-bin.ts";
 import { homedir } from "node:os";
 import { readWorktreeFile, worktreeFiles, writeIfChanged } from "./files.ts";
@@ -1196,6 +1197,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         part("heartbeat", () => setMeta(db, "heartbeat", now()));
         part("usage", () => recordUsage(db, log));
         part("sessions", () => watchSessions(db, p));
+        part("ticket lead", () => leadTick(db, { dir: p.dir, now: now(), run: sh }));
         part("files", () => writeAll(db, p));
         part("live roster", () => writeLive(liveRoster({ run: sh, now: now(), db: (n) => (n === name ? db : undefined) })));
       };
