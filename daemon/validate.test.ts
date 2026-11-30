@@ -29,6 +29,12 @@ test("blueprint stages must reference each other", () => {
   ]);
 });
 
+test("a stage id is lowercase: the ticket keeps its stage lowercased, so writeSpec would strand it", () => {
+  const yaml = "name: b\nstart: writeSpec\nstages:\n  writeSpec: { agent: w, next: [build] }\n  build: { agent: b, next: [end] }\n";
+  expect(validateFile("blueprints/b.yaml", yaml)).toEqual(["stages.writeSpec: a stage id is lowercase (writespec)"]);
+  expect(validateFile("blueprints/b.yaml", yaml.replaceAll("writeSpec", "write-spec"))).toEqual([]);
+});
+
 test("agents need a header with a role and a prompt; bad YAML and stray files are reported", () => {
   expect(validateFile("agents/a.md", "---\nrole: review\n---\nGrade the diff.\n")).toEqual([]);
   expect(validateFile("agents/a.md", "---\nmodel: opus\n---\nx\n")).toEqual(["file: needs role, or from another agent"]);

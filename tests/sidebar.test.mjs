@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { oneLine } from "../lib/model.js";
-import { railView, initials, uniqueInitials, waitingOf, needsChip, avatarColor, allScope, EVERY, sidebarView, waitingLine, workingLine, quietLine, elapsed, age, tickMs, rowTitle, SETTLED_MAX, threadTarget, chatUnread, seenNext } from "../lib/sidebar.js";
+import { sumUsage, railView, initials, uniqueInitials, waitingOf, needsChip, avatarColor, allScope, EVERY, sidebarView, waitingLine, workingLine, quietLine, elapsed, age, tickMs, rowTitle, SETTLED_MAX, threadTarget, chatUnread, seenNext } from "../lib/sidebar.js";
 
 const status = JSON.parse(readFileSync(new URL("../fixtures/acme-api/status.json", import.meta.url)));
 const now = Date.parse("2026-11-21T10:00:00Z");
@@ -224,4 +224,13 @@ test("the chip names the first waiting factory in rail order and totals every fa
   const items = [{ name: "a", waiting: 0 }, { name: "b", waiting: 2 }, { name: "c", waiting: 3 }];
   assert.deepEqual(needsChip(items), { n: 5, name: "b", text: "5 needs you" });
   assert.equal(needsChip([{ name: "a", waiting: 0 }]), null);
+});
+
+test("sumUsage: tokens and budgets add across factories; no budget, no percentage", () => {
+  const f = (i, o, bi, bo) => ({ today: { tokens: { input: i, output: o }, budget: { input: bi, output: bo } } });
+  const u = sumUsage([f(100, 20, 1000, 200), f(300, 80, 1000, 0), {}]);
+  assert.deepEqual(u.used, { input: 400, output: 100 });
+  assert.deepEqual(u.limit, { input: 2000, output: 200 });
+  assert.deepEqual(u.pct, { input: 0.2, output: 0.5 });
+  assert.equal(sumUsage([f(5, 5, 0, 0)]).pct.input, null);
 });
