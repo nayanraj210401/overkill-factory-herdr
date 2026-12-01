@@ -40,7 +40,8 @@ const WORK = {
   agent: str, prompt: str, check: { enum: ["evidence", "tests", "lint", "factory"] }, output: str,
   max_retries: num, per: { enum: ["ticket", "slice"] }, requires: str, template: str, gate,
 } satisfies Record<string, Rule>;
-const STAGE: Rule = { object: { step: str, ...WORK, next: strs, on_fail: str, stages: "any" } };
+const SPAWN: Rule = { enum: ["allow", "deny"] }; // may an agent at this stage run factory new --from
+const STAGE: Rule = { object: { step: str, ...WORK, spawn: SPAWN, next: strs, on_fail: str, stages: "any" } };
 
 export const KINDS: Record<string, Rule> = {
   factory: {
@@ -49,7 +50,7 @@ export const KINDS: Record<string, Rule> = {
       name: str, repos: strs, cross_check: str, tickets: { either: [TICKET_SOURCE, { object: { source: TICKET_SOURCE, split: gate } }] },
       queue: { object: { github_project: str, column: str, assignee: str } },
       grooming: { object: { agent: str, blueprints: strs, questions: strs, product_owner: str } },
-      max_running: num, defaults: { object: { harness: str, model: str, effort: str } },
+      max_running: num, max_spawned: num, defaults: { object: { harness: str, model: str, effort: str } },
       budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str } }, plan: { object: { pause_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
       attention: { object: { review_minutes_per_day: num } }, // the Reviews tab's line: your review minutes a day
       verify: { object: { features: str } }, memory: { object: { chunk_days: num } },
@@ -58,7 +59,7 @@ export const KINDS: Record<string, Rule> = {
       V2_SIDEBAR: "boolean", // the v2 sidebar gate (account.ts v2Sidebar), over the account's
     },
   },
-  blueprint: { required: ["name", "start", "stages"], object: { name: str, description: str, orchestrator: str, start: str, stages: { map: STAGE } } },
+  blueprint: { required: ["name", "start", "stages"], object: { name: str, description: str, orchestrator: str, spawn: SPAWN, start: str, stages: { map: STAGE } } },
   step: { required: ["description"], object: { description: str, ...WORK } },
   agent: {
     object: {
