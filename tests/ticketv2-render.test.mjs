@@ -34,14 +34,14 @@ const files = (id) => Object.fromEntries(["STATUS.md", "SLICES.md", "EVIDENCE.md
 
 // `tab`: the tab picked on this ticket; none, and the ticket opens on its state's own tab.
 // `prep(v2)`: state set before the render, as the CLI's answers would have left it.
-function draw(ticket, tab, source = "fixture", prep = () => {}, extra = {}) {
-  const s = { ...structuredClone(status), source, ui: { v2: true } };
+function draw(ticket, tab, source = "fixture", prep = () => {}, extra = {}, sx = {}) {
+  const s = { ...structuredClone(status), source, ui: { v2: true }, ...sx };
   fake.status = s;
   const v2 = new TicketV2();
   v2.init();
   prep(v2);
   if (tab) v2.opened = ticket.id;
-  const page = { files: { ...files(ticket.id), ...extra }, tab: tab ?? "1", handle: cx.focus_handle(), refresh() {} };
+  const page = { files: { ...files(ticket.id), ...extra }, tab: tab ?? "1", view: extra.view, handle: cx.focus_handle(), refresh() {} };
   const tree = v2.render(page, ticket, s, cx);
   const all = find(tree, () => true);
   return { tab: page.tab, v2, ids: new Set(all.map(({ n }) => n.calls.id?.[0]).filter(Boolean)), words: all.map(({ n }) => text(n)).join("\n") };
@@ -167,4 +167,27 @@ test("dock: closed it draws nothing; open it is a resizable panel with Files / D
   for (const id of ["dock", "dock-tabs", "dock-tab-files", "dock-tab-diff", "dock-changed", "dock-all", "dock-tree"]) assert.ok(ids.has(id), id);
   assert.match(words, /a\.js/);
   assert.match(words, /Pick a file\./);
+});
+
+// Ticket lead 4/4: ticket_lead on (status.json) puts the lead into Overview, Chat and Diff; off, none of it.
+const LEAD = { ticket_lead: { enabled: true } };
+const twoPrs = () => t(412, { prs: [{ repo: "acme/api", number: 7, state: "open" }, { repo: "acme/web", number: 9, state: "open" }],
+  events: [{ kind: "lead-idle", text: "implement agent silent for 10+ minutes", at: "2026-11-22T11:00:00Z" }, { kind: "ask", text: "you asked acme/api:lead: skip S3", at: "2026-11-22T11:05:00Z" }] });
+
+test("lead on: Overview shows the lead and its PRs; Chat talks only to the lead; Diff picks a PR", () => {
+  const ov = draw(twoPrs(), "1", "fixture", () => {}, { "LEAD.md": "# Lead notes for #412" }, LEAD);
+  assert.ok(ov.ids.has("lead-line")); assert.match(ov.words, /web #9 open/); assert.match(ov.words, /silent for 10\+ minutes/);
+  const chat = draw(twoPrs(), "1", "fixture", () => {}, { view: "chat", "LEAD.md": "# Lead notes for #412" }, LEAD);
+  for (const id of ["lead-chat", "lead-box", "lead-send"]) assert.ok(chat.ids.has(id), id);
+  assert.match(chat.words, /you asked acme\/api:lead: skip S3/);
+  const diff = draw(twoPrs(), "1", "fixture", () => {}, { view: "diff" }, LEAD);
+  assert.ok(diff.ids.has("pr-7") && diff.ids.has("pr-9"));
+});
+
+test("lead off: none of the lead's parts, and Chat and Diff are as before", () => {
+  for (const sx of [{}, { ticket_lead: { enabled: false } }]) {
+    assert.ok(!draw(twoPrs(), "1", "fixture", () => {}, {}, sx).ids.has("lead-line"));
+    assert.ok(!draw(twoPrs(), "1", "fixture", () => {}, { view: "chat" }, sx).ids.has("lead-chat"));
+    assert.ok(!draw(twoPrs(), "1", "fixture", () => {}, { view: "diff" }, sx).ids.has("pr-7"));
+  }
 });

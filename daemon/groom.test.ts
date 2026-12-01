@@ -308,3 +308,23 @@ test("grooming again withdraws the questions nobody answered and keeps the old G
   expect(advance(db, { dir, repo, id: 412, run: dies, now })).toMatchObject({ stage: "groom" });
   expect(ticket().needs_text).toContain("Triage stopped before it finished");
 });
+
+test("a groomed ticket whose blueprint the repo lacks parks, naming the ones that exist; it isn't retried", () => {
+  const { db, dir, repo, run, add, ticket } = setup();
+  add(7);
+  db.query("UPDATE tickets SET blueprint = 'ghost', groomed_at = ? WHERE id = 7").run(now);
+  const logs: string[] = [];
+  expect(startGroomed(db, { dir, repo, run, now, log: (s) => logs.push(s) })).toEqual([]);
+  expect(ticket(7)).toMatchObject({ state: "parked", needs_kind: "parked" });
+  expect(ticket(7).needs_text).toMatch(/no "ghost" blueprint.*bugfix.*chore.*feature/);
+  expect(startGroomed(db, { dir, repo, run, now, log: (s) => logs.push(s) })).toEqual([]);
+  expect(logs).toEqual([]);
+});
+
+test("with one groomable blueprint, a missing one falls back to it", () => {
+  const { db, dir, repo, run, add, ticket } = setup('name: t\nquality_floor: ["true"]\ngrooming:\n  blueprints: [chore]\n');
+  add(8);
+  db.query("UPDATE tickets SET blueprint = 'ghost', groomed_at = ? WHERE id = 8").run(now);
+  expect(startGroomed(db, { dir, repo, run, now })).toEqual([8]);
+  expect(ticket(8).blueprint).toBe("chore");
+});

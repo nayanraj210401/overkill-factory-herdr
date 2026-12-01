@@ -41,7 +41,22 @@ import { digestBlock, writeMemoryFile } from "./digest.ts";
 import { closeChat } from "./chat.ts";
 
 export type Run = (argv: string[], cwd?: string) => { code: number; out: string };
+// change() (cli.ts) sets this while it holds the write lock: a command first commits what the change
+// wrote so far, so git, gh, hc and npm test never run with the lock held, and it takes the lock again after.
+export const lockHook: { release: (() => () => void) | null } = { release: null };
+
+// For tests: a run that throws when a command would start with a write transaction open.
+export const guardRun = (db: { inTransaction: boolean }, run: Run): Run => (argv, cwd) => {
+  if (db.inTransaction) throw new Error(`command ran while a write transaction is open: ${argv.slice(0, 3).join(" ")}`);
+  return run(argv, cwd);
+};
+
 export const sh: Run = (argv, cwd) => {
+  const reacquire = lockHook.release?.();
+  try { return spawn(argv, cwd); } finally { reacquire?.(); }
+};
+
+const spawn: Run = (argv, cwd) => {
   // Tests stub claude; one that forgot must never start the user's real Claude.
   // Tests never reach real agents or GitHub: a stub that falls through to sh gets a failure.
   if (["claude", "codex", "gh"].includes(argv[0]) && process.env.FACTORY_TEST_SANDBOX) return { code: 1, out: `${argv[0]} is stubbed in tests` };
@@ -51,8 +66,8 @@ export const sh: Run = (argv, cwd) => {
   return { code: r.exitCode, out: (r.stdout.toString() + r.stderr.toString()).trim() };
 };
 
-type Stage = { step?: string; agent?: string; check?: string; next?: string[]; output?: string; prompt?: string; per?: "ticket" | "slice" };
-type Blueprint = { name: string; orchestrator?: string; start: string; stages: Record<string, Stage> };
+type Stage = { spawn?: "allow" | "deny"; step?: string; agent?: string; check?: string; next?: string[]; output?: string; prompt?: string; per?: "ticket" | "slice" };
+type Blueprint = { name: string; spawn?: "allow" | "deny"; orchestrator?: string; start: string; stages: Record<string, Stage> };
 
 function readYaml(repo: string, path: string) {
   const file = join(repo, ".factory", path);
@@ -254,7 +269,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   return terminal;
 }
 
-export type Factory = { attention?: { review_minutes_per_day?: number }; tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string }; levels?: Partial<Record<"low" | "medium" | "high", { output?: "pending" | "submit" }>>; format?: string }; merge_method?: "squash" | "merge" | "rebase"; pr?: { draft?: boolean }; quality_floor?: string[]; ready?: string[]; max_running?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; V2_UI?: boolean; ticket_lead?: { enabled?: unknown; idle_minutes?: number; escalate?: string[]; lead_cap?: unknown } };
+export type Factory = { attention?: { review_minutes_per_day?: number }; tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string }; levels?: Partial<Record<"low" | "medium" | "high", { output?: "pending" | "submit" }>>; format?: string }; merge_method?: "squash" | "merge" | "rebase"; pr?: { draft?: boolean }; quality_floor?: string[]; ready?: string[]; max_running?: number; max_spawned?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; V2_UI?: boolean; ticket_lead?: { enabled?: unknown; idle_minutes?: number; escalate?: string[]; lead_cap?: unknown } };
 const DEFAULT_READY = ["evidence", "holdout", "quality_floor", "review", "template", "budget"];
 export const readFactory = (repo: string): Factory => {
   const text = readYaml(repo, "factory.yaml");

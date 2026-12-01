@@ -23,7 +23,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
-import { ticketViews, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { ticketViews, leadOn, leadSend, leadEvents, leadLine, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
 const TAIL_MS = 2000; // the live terminal's tail, while it shows
@@ -43,6 +43,8 @@ export class TicketV2 {
     this.diff = null; // { files, add, del, text } | { error }
     this.rules = null;
     this.live = null; // what the tail loop reads: { id, terminal } while a terminal shows
+    this.prDiffs = {}; // "<ticket id>:<pr number>" → that PR's diff, as this.diff
+    this.diffPr = null; // the PR the lead's Diff view shows
     this.loaded = {}; // ticket id → when the diff and rules were last read
     this.memory = null; // { id, key, digest } once `factory digest --json` answers, or { id, key, error }
     this.hits = null; // { id, query, rows } | { id, query, error } | { id, query, busy }
@@ -66,6 +68,10 @@ export class TicketV2 {
     this.input.on("focus", () => this.focus("answer", true));
     this.input.on("blur", () => this.focus("answer", false));
     this.input.on("submit", (_e, cx) => this.send(cx));
+    this.leadInput = InputState.new({ placeholder: "Message the ticket lead…" });
+    this.leadInput.on("focus", () => this.focus("lead", true));
+    this.leadInput.on("blur", () => this.focus("lead", false));
+    this.leadInput.on("submit", (_e, cx) => this.sendLead(cx));
     this.search = InputState.new({ placeholder: "Search this ticket's journal and transcripts…" });
     this.search.on("change", () => { this.query = this.search.value(); });
     this.search.on("focus", () => this.focus("search", true));
@@ -204,7 +210,10 @@ export class TicketV2 {
       const run = (args) => this.cli(args);
       if (!["grooming", "queued"].includes(ticket.state)) {
         const r = await run(["diff", String(ticket.id)]);
-        this.diff = r.code === 0 ? { ...diffFiles(r.stdout), raw: r.stdout } : { error: `No diff: ${cut((r.stderr || r.stdout || "").replace(/^factory: /, "").trim().split("\n")[0], 90)}` };
+        const parse = (r) => (r.code === 0 ? { ...diffFiles(r.stdout), raw: r.stdout } : { error: `No diff: ${cut((r.stderr || r.stdout || "").replace(/^factory: /, "").trim().split("\n")[0], 90)}` });
+        this.diff = parse(r);
+        // The lead's Diff view: one diff per PR of an N-PR ticket.
+        for (const p of diffPrs(ticket, state().status) ?? []) this.prDiffs[`${ticket.id}:${p.number}`] = parse(await run(diffArgs(ticket, p.number)));
       }
       if (kind === "ready") {
         const r = await run(["ready", String(ticket.id)]);
@@ -288,6 +297,34 @@ export class TicketV2 {
         .child(pill("dock-all", "All files", all, () => { k.scope = "all"; })))
       .child(note ? div().px(12).py(10).text_color(t.dim).child(note) : tree)
       .child(diffTab ? this.diffView(ticket, daemon, d, t, mono, this.diffFile?.id === ticket.id ? this.diffFile.path : null) : fileEl);
+  }
+
+  // The lead's chat: what you typed goes to the lead as a note (lib/ticketchat.js leadSend), never into an agent's terminal.
+  sendLead(cx) {
+    const args = leadSend(this.ticket, state().status, this.leadInput.value());
+    if (!args) return;
+    if (state().status?.source !== "daemon") return notify({ title: "This is sample data", body: "Start a factory (factory init) to message the lead.", level: "info", timeout: 3500 });
+    this.leadInput.set_value("");
+    cx.spawn(async () => {
+      const r = await this.cli(args);
+      if (r.code !== 0) notify({ title: "Couldn't message the lead", body: String(r.stderr || r.stdout || "").trim().slice(0, 300), level: "error" });
+      cx.notify();
+    });
+  }
+
+  // The lead's Chat view: LEAD.md and the lead's events, and a box that talks only to the lead.
+  leadChat(page, ticket, t, now) {
+    const evs = activity(leadEvents(ticket).map((e) => e), now, 50).reverse();
+    return v_flex().id("lead-chat").flex_1().min_w_0().min_h(0)
+      .child(v_flex().id("lead-scroll").flex_1().min_h(0).overflow_y_scroll().px(16).py(12).gap(8)
+        .child(div().text_size(12).text_color(t.dim).child("You talk to the ticket lead here. It reads what you write at its next run; agents on the ticket stay out of this chat."))
+        .child(page.files["LEAD.md"] ? TextView.markdown(`md-lead-${ticket.id}-${page.files["LEAD.md"].length}`, page.files["LEAD.md"]) : div().text_color(t.dim).child("No LEAD.md yet: the daemon writes it once the lead sees the ticket."))
+        .children(evs.map((e, i) => h_flex().id(`le-${i}`).gap(10).text_size(12).child(div().w(48).flex_none().text_color(t.dim).child(e.time)).child(div().flex_1().min_w_0().text_color(t.foreground).child(e.text)))))
+      .child(h_flex().id("lead-box").flex_none().gap(8).px(16).py(10).border_t(1).border_color(t.border)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(div().flex_1().min_w_0().child(Input.new(this.leadInput).w_full().h(32).px(9).rounded(6).border(1).border_color(t.border).bg(t.background).text_size(12.5).text_color(t.foreground)))
+        .child(div().id("lead-send").flex_none().px(12).py(5).rounded(6).border(1).border_color(t.border).cursor_pointer().text_color(t.foreground)
+          .hover((st) => st.border_color(t.accent)).on_click((_e, cx) => this.sendLead(cx)).child("Send")));
   }
 
   // Send: in the asks state the answer is typed into the live terminal (the option's number, or
@@ -619,6 +656,8 @@ export class TicketV2 {
     const right = v_flex().id("ticket-right").flex_1().min_w_0().h_full().bg(t.surface).border_l(1).border_color(t.border)
       .child(v_flex().id("right-scroll").flex_1().min_h(0).overflow_y_scroll()
         .child(agentEl)
+        .when(leadOn(s), (el) => { const l = leadLine(ticket); return el.child(v_flex().id("lead-line").px(16).py(10).gap(3).border_b(1).border_color(t.border).text_size(12)
+          .child(label("Ticket lead")).child(div().text_color(t.muted).child(l.last)).children(l.prs.map((x, i) => div().id(`lp-${i}`).text_color(t.dim).child(x)))); })
         .when(Boolean(termEl), (el) => el.child(termEl))
         .when(Boolean(qEl), (el) => el.child(qEl))
         .when(Boolean(rules), (el) => el.child(rules))
@@ -644,8 +683,11 @@ export class TicketV2 {
         if (shared(VIEW_KEY) !== view) setShared(VIEW_KEY, view);
       });
     }
+    const lead = leadOn(s);
+    const dprs = diffPrs(ticket, s);
+    const pr = dprs?.find((p) => p.number === this.diffPr) ?? dprs?.[0];
     const open = panelOpen(shared(PANEL_KEY));
-    const panel = view === "chat" && panelShown(open, this.chatW);
+    const panel = view === "chat" && !lead && panelShown(open, this.chatW);
     if (panel && daemon && !checking()) this.loadMemory(ticket, cx);
     const switchEl = h_flex().id("views").flex_none().gap(10).px(16).py(7).items_center().border_b(1).border_color(t.border)
       .child(div().flex_1().min_w_0().truncate().text_size(12.5).text_color(t.muted)
@@ -659,13 +701,19 @@ export class TicketV2 {
         .bg(this.dock.open ? t.raised : t.background).text_color(this.dock.open ? t.foreground : t.muted).hover((st) => st.text_color(t.foreground))
         .on_click((_e, cx) => { this.dock.open = !this.dock.open; cx.notify(); }).child("Dock")))
       .child(div().flex_none().text_size(11.5).text_color(t.dim).child("⌘⌥7–9"));
-    const chatEl = (view === "chat" || this.chat.entity) && this.chat.render(ticket, s, cx, view === "chat", { open, folded: open && !panel });
+    const chatEl = !lead && (view === "chat" || this.chat.entity) && this.chat.render(ticket, s, cx, view === "chat", { open, folded: open && !panel });
     // The page focuses itself on mouse down; inside the chat (and its panel) that would pull focus
     // out of its message box right after a click puts it there, so the chat keeps its own clicks.
-    const body = view === "chat" ? h_flex().id("chat-view").flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    const body = view === "chat" && lead ? this.leadChat(page, ticket, t, now)
+      : view === "chat" ? h_flex().id("chat-view").flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_size_change((size, cx) => { const w = Math.round(size.width); if (w !== this.chatW) { this.chatW = w; cx.notify(); } })
         .child(div().flex_1().min_w_0().h_full().child(chatEl))
         .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now)))
+      : view === "diff" && pr ? v_flex().id("diff-prs").flex_1().min_h(0)
+        .child(h_flex().flex_none().gap(6).px(16).py(6).border_b(1).border_color(t.border).children(dprs.map((p) => div().id(`pr-${p.number}`).px(10).py(2).rounded(6).border(1)
+          .border_color(p.number === pr.number ? t.accent : t.border).text_size(12).cursor_pointer().text_color(p.number === pr.number ? t.foreground : t.muted)
+          .on_click((_e, cx) => { this.diffPr = p.number; this.diffFile = null; cx.notify(); }).child(p.label))))
+        .child(this.diffView(ticket, daemon, this.prDiffs[`${ticket.id}:${pr.number}`] ?? null, t, mono))
       : view === "diff" ? this.diffView(ticket, daemon, d, t, mono)
       : this.dock.open ? h_resizable("ticket-dock").flex_1().min_h(0)
         .child(resizable_panel().child(h_flex().size_full().child(left).child(right)))
