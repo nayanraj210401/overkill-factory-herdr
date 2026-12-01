@@ -306,6 +306,23 @@ function each(db: Database, ids: number[], start: (id: number) => unknown, log?:
   return ok;
 }
 
+// A ticket whose blueprint the repo lacks never starts. The repo's only groomable blueprint
+// stands in for it; with several, the ticket parks and says which exist, instead of failing every tick.
+function haveBlueprint(db: Database, o: { dir: string; repo: string; now: string }, w: { id: number; blueprint: string }): string | null {
+  if (existsSync(join(o.repo, ".factory", "blueprints", `${w.blueprint}.yaml`)) || w.blueprint === "default") return w.blueprint;
+  const have = grooming(o.repo).blueprints;
+  if (have.length === 1) {
+    db.query("UPDATE tickets SET blueprint = ?, updated_at = ? WHERE id = ?").run(have[0], o.now, w.id);
+    db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'daemon', ?, ?)").run(w.id, `blueprint "${w.blueprint}" isn't in this repo; runs ${have[0]}, its only one`, o.now);
+    return have[0];
+  }
+  const why = `This repo has no "${w.blueprint}" blueprint. It has: ${have.join(", ") || "none"}. Pick one: factory pick ${w.id} <blueprint>`;
+  db.query("UPDATE tickets SET state = 'parked', needs_kind = 'parked', needs_text = ?, updated_at = ? WHERE id = ?").run(why, o.now, w.id);
+  db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'daemon', ?, ?)").run(w.id, `parked: no "${w.blueprint}" blueprint in this repo`, o.now);
+  journal(db, { ticket: w.id, kind: "parked", text: why, at: o.now });
+  return null;
+}
+
 // Groomed tickets start oldest first while fewer than max_running tickets run.
 export function startGroomed(db: Database, o: { dir: string; repo: string; run: Run; now: string; log?: (s: string) => void }) {
   const max = readFactory(o.repo).max_running ?? 3;
@@ -315,7 +332,9 @@ export function startGroomed(db: Database, o: { dir: string; repo: string; run: 
   // A trigger's concurrency caps its own tickets: one at its cap waits, and the next ticket starts.
   const waiting = withinCaps(
     (db.query("SELECT id, blueprint, trigger_name AS trigger FROM tickets WHERE state = 'queued' AND groomed_at IS NOT NULL ORDER BY groomed_at, id").all() as { id: number; blueprint: string; trigger: string | null }[])
-      .filter((w) => mayStart(db, o.repo, w.blueprint)), runningByTrigger(db), capsOf(readTriggers(o.repo).triggers),
+      .map((w) => ({ ...w, blueprint: haveBlueprint(db, o, w) }))
+      .filter((w) => w.blueprint !== null)
+      .filter((w) => mayStart(db, o.repo, w.blueprint as string)), runningByTrigger(db), capsOf(readTriggers(o.repo).triggers),
   ).slice(0, Math.max(0, max - running));
   return each(db, waiting.map((w) => w.id), (id) => startTicket(db, { dir: o.dir, repo: o.repo, id, run: o.run, now: o.now }), o.log);
 }
