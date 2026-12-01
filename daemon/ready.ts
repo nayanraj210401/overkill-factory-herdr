@@ -91,7 +91,7 @@ export function readyRules(db: Database, o: { id: number; dir: string; worktrees
       const broken = brokenOf(latest);
       out.push(!latest.length ? { rule, result: "fail", detail: "no checks recorded" }
         : failing.length ? { rule, result: "fail", detail: `failing: ${failing.join(", ")}` }
-        : stale.length ? { rule, result: "fail", detail: `older than the last commit: ${stale.join(", ")}` }
+        : stale.length ? { rule, result: "fail", detail: "older than the last commit" }
         : broken.length ? { rule, result: "broken", detail: `${latest.length - broken.length} checks pass after the last commit; check broken: ${broken.join(", ")}` }
         : { rule, result: "pass", detail: `${latest.length} checks pass after the last commit` });
     } else if (rule === "quality_floor") {

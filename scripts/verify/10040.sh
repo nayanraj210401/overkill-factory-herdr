@@ -34,7 +34,7 @@ cd "$T/repo"
 READY=$($F ready "$ID" 2>&1 | grep "evidence:" | sed 's/^[^ ]* //')
 OUT=$($F stage-done "$ID" 2>&1); echo "stage-done: $OUT"; echo "ready:      $READY"
 case "$OUT" in *"$READY") ;; *) echo "FAIL: stage-done doesn't carry the factory ready line"; exit 1;; esac
-case "$READY" in "evidence: older than the last commit: C1: run the checks again") ;; *) echo "FAIL: no fix in the rule line"; exit 1;; esac
+case "$READY" in "evidence: older than the last commit: run the checks again") ;; *) echo "FAIL: no fix in the rule line"; exit 1;; esac
 N1=$(bun -e 'const {Database}=require("bun:sqlite");console.log(new Database(process.argv[1]).query("SELECT COUNT(*) n FROM ticket_events").get().n)' "$DB")
 OUT2=$($F stage-done "$ID" 2>&1); echo "again:      $OUT2"
 N2=$(bun -e 'const {Database}=require("bun:sqlite");console.log(new Database(process.argv[1]).query("SELECT COUNT(*) n FROM ticket_events").get().n)' "$DB")
