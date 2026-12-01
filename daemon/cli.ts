@@ -66,7 +66,7 @@ import { activeOverrides, addLesson, exportPatch, listLessons, parseValue, resto
 import { ask, chooseRepos, pick, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
 import { hardStopLog, hasHardStop } from "./guard.ts";
 import { describePlan, hcAgent, holdSuite, planSuite, runSuite, scheduledSuites, writeBenchmarks } from "./bench.ts";
-import { advance, answer, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
+import { lockHook, advance, answer, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
 import { publishFailed, recordArtifact } from "./artifacts.ts";
 import { migrateFlowStack } from "./migrate.ts";
 import { claudeConfig, MIGRATION_META, MIGRATION_REQUEST, migrationRequest, realProbe, skipStep, setupSteps, skippedSteps, showSteps, trust, writeSetup } from "./setup.ts";
@@ -256,12 +256,19 @@ export function paths(name: string, home = factoryHome()) {
 }
 
 // Runs a change, then refuses it (rolling back) if status.json would break the contract.
+// A command (sh) inside it commits the writes so far and releases the write lock while it runs
+// (lockHook), so a slow `npm test` or `gh` never blocks other writers ("database is locked").
 export function change(db: Database, fn: () => void) {
-  db.transaction(() => {
-    fn();
+  const check = () => {
     const errors = validateStatus(buildStatus(db));
     if (errors.length) throw new Error(errors.join("\n"));
-  })();
+  };
+  if (db.inTransaction) return void db.transaction(() => { fn(); check(); })(); // nested: the outer change owns the lock
+  db.exec("BEGIN IMMEDIATE");
+  lockHook.release = () => { db.exec("COMMIT"); return () => db.exec("BEGIN IMMEDIATE"); };
+  try { fn(); check(); db.exec("COMMIT"); }
+  catch (e) { if (db.inTransaction) db.exec("ROLLBACK"); throw e; }
+  finally { lockHook.release = null; }
 }
 
 function flag(args: string[], name: string) {
