@@ -2,6 +2,7 @@
 // `factory`: the CLI agents and people use to change factory state, and
 // `factory run`, the daemon. Every change is checked against the status.json
 // contract inside its transaction, so a bad write never lands.
+import { daemonLog } from "./log.ts";
 import { leadTick } from "./lead.ts";
 import { claudeChoice } from "./claude-bin.ts";
 import { homedir } from "node:os";
@@ -440,6 +441,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     return;
   }
   if (cmd === "run") {
+    log = daemonLog(log, { file: join(factoryHome(), "logs", "daemon.log") });
     // The service is the daemon; a second one, by hand, doubles every tick. --force for debugging.
     const pid = servicePid({ factoryHome: factoryHome() });
     if (pid && pid !== process.pid && !args.includes("--force"))
