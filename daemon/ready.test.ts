@@ -46,7 +46,7 @@ test("the template rule wants one plain sentence, then the reviewer's fields", (
 test("the pr stage waits while a rule fails, then pushes the branch and opens the PR ready for review", () => {
   const { db, dir, repo, origin, run, gh, prFile, ticket } = setup();
   expect(advance(db, { dir, repo, id: 7, run })).toMatchObject({ stage: "pr", waiting: true }); // implement → verify → pr
-  expect(ticket().detail).toBe("4 of 5 ready rules · template: PR.md is missing");
+  expect(ticket().detail).toBe("4 of 5 ready rules · template: PR.md is missing: fix PR.md");
   writeFileSync(prFile, GOOD_PR);
   const r = tryPr(db, { dir, repo, id: 7, run });
   expect(r).toMatchObject({ pr: 42, ready: true, stage: "merge" });
