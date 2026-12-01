@@ -261,6 +261,7 @@ test("PR title: PR.md's title comment, else the ticket title cut at 256", () => 
 
 test("a research ticket at its human gate: accept finishes it, send-back reruns research with the note", () => {
   const { db, dir, repo, run, ticket } = setup();
+  writeFileSync(join(repo, ".factory/blueprints/research.yaml"), "name: research\norchestrator: foreman\nstart: research\nstages:\n  research: { agent: researcher, output: RESEARCH.md, next: [review] }\n  review: { gate: human, on_fail: research, next: [end] }\n");
   db.query("INSERT INTO tickets (id, title, blueprint, updated_at) VALUES (8, 'Which queue?', 'research', '2026-11-21T10:00:00Z')").run();
   startTicket(db, { dir, repo, id: 8, run });
   expect(() => acceptGate(db, { repo, id: 8, run })).toThrow("accept is for a ticket waiting");

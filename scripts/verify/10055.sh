@@ -16,6 +16,14 @@ FAKE
 chmod +x "$T/bin/hc"
 export PATH="$T/bin:$PATH"
 cp -R fixtures/acme-api/. "$T/repo/"
+cat >"$T/repo/.factory/blueprints/research.yaml" <<'BP'
+name: research
+orchestrator: foreman
+start: research
+stages:
+  research: { agent: researcher, output: RESEARCH.md, next: [review] }
+  review: { gate: human, on_fail: research, next: [end] }
+BP
 git -C "$T/repo" init -q -b main && git -C "$T/repo" add -A && git -C "$T/repo" -c user.email=t@t -c user.name=t commit -qm init
 F="bun $ROOT/daemon/cli.ts"
 cd "$T/repo" && $F init --repo acme/api --path "$T/repo" >/dev/null || { echo "init failed"; exit 2; }
