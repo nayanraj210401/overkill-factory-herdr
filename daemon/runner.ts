@@ -41,7 +41,22 @@ import { digestBlock, writeMemoryFile } from "./digest.ts";
 import { closeChat } from "./chat.ts";
 
 export type Run = (argv: string[], cwd?: string) => { code: number; out: string };
+// change() (cli.ts) sets this while it holds the write lock: a command first commits what the change
+// wrote so far, so git, gh, hc and npm test never run with the lock held, and it takes the lock again after.
+export const lockHook: { release: (() => () => void) | null } = { release: null };
+
+// For tests: a run that throws when a command would start with a write transaction open.
+export const guardRun = (db: { inTransaction: boolean }, run: Run): Run => (argv, cwd) => {
+  if (db.inTransaction) throw new Error(`command ran while a write transaction is open: ${argv.slice(0, 3).join(" ")}`);
+  return run(argv, cwd);
+};
+
 export const sh: Run = (argv, cwd) => {
+  const reacquire = lockHook.release?.();
+  try { return spawn(argv, cwd); } finally { reacquire?.(); }
+};
+
+const spawn: Run = (argv, cwd) => {
   // Tests stub claude; one that forgot must never start the user's real Claude.
   // Tests never reach real agents or GitHub: a stub that falls through to sh gets a failure.
   if (["claude", "codex", "gh"].includes(argv[0]) && process.env.FACTORY_TEST_SANDBOX) return { code: 1, out: `${argv[0]} is stubbed in tests` };

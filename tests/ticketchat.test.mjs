@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
-import { TICKET_VIEWS, ticketViews, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
+import { TICKET_VIEWS, ticketViews, leadOn, leadSend, leadEvents, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
 
 // The V2 Chat view (mods/factory-chat): which session it shows, the transcript it reads and the
 // terminal it types into, then its real render() against tests/fake-gpui.mjs, and the gate.
@@ -481,4 +481,18 @@ test("the picked ticket is per factory: switching away and back keeps each one's
   show("/f/web");
   assert.equal(pickedTicket(), 10001);
   fake.root = null;
+});
+
+test("lead helpers: the gate, the message to the lead, the per-PR diff", () => {
+  const on = { ui: { v2: true }, ticket_lead: { enabled: true }, factory: { repo: "acme/api" } };
+  assert.ok(leadOn(on)); assert.ok(!leadOn({ ...on, ticket_lead: { enabled: false } })); assert.ok(!leadOn({ ...on, ui: { v2: false } })); assert.ok(!leadOn({ ui: { v2: true } }));
+  assert.deepEqual(leadSend({ id: 5 }, on, " skip S3 "), ["ask", "acme/api:lead", "skip S3", "--ticket", "5", "--from", "you"]);
+  assert.equal(leadSend({ id: 5 }, on, "  "), null);
+  const t = { id: 5, prs: [{ repo: "acme/api", number: 7 }, { repo: "acme/web", number: 9 }] };
+  assert.deepEqual(diffPrs(t, on).map((p) => p.number), [7, 9]);
+  assert.equal(diffPrs(t, { ...on, ticket_lead: { enabled: false } }), null);
+  assert.equal(diffPrs({ id: 5, prs: [t.prs[0]] }, on), null);
+  assert.deepEqual(diffArgs(t, 9), ["diff", "5", "--pr", "9"]);
+  assert.deepEqual(diffArgs(t), ["diff", "5"]);
+  assert.deepEqual(leadEvents({ events: [{ kind: "lead-idle", text: "x" }, { kind: "ask", text: "babysitter asked" }, { kind: "ask", text: "you asked a" }] }).map((e) => e.text), ["x", "you asked a"]);
 });

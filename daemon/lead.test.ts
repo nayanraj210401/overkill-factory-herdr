@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { open, setRepo } from "./db.ts";
 import { isIdle, leadConfig, leadErrors, leadTick, leadUse } from "./lead.ts";
 import { journal } from "./journal.ts";
+import { buildStatus } from "./status.ts";
 import type { Run } from "./runner.ts";
 
 const t0 = "2026-11-30T10:00:00Z", t1 = "2026-11-30T10:11:00Z";
@@ -76,4 +77,10 @@ test("lead tokens count against a share of the ticket's budget", () => {
   db.query("INSERT INTO sessions (ticket, stage, agent, argv, started_at, tokens_in, tokens_out) VALUES (1, 'build', 'lead', '[]', ?, 150, 1)").run(t0);
   expect(leadUse(db, 1, 0.1).over).toBe(true);
   expect(leadUse(db, 1, 0.2).over).toBe(false);
+});
+
+test("status.json carries ticket_lead.enabled, which the ticket page gates on", () => {
+  expect((buildStatus(setup(on).db) as any).ticket_lead).toEqual({ enabled: true });
+  expect((buildStatus(setup("ticket_lead:\n  enabled: off\n").db) as any).ticket_lead).toEqual({ enabled: false });
+  expect((buildStatus(setup("").db) as any).ticket_lead).toEqual({ enabled: false });
 });
