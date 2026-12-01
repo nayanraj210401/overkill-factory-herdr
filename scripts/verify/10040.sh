@@ -24,7 +24,7 @@ const id = (db.query("SELECT MAX(id) n FROM tickets").get() as any).n;
 db.query("UPDATE tickets SET state = 'running', stage = 'pr', blueprint = 'feature' WHERE id = ?").run(id);
 db.query("INSERT OR IGNORE INTO ticket_repos (ticket, repo, lead) VALUES (?, 'acme/api', 1)").run(id);
 db.query("UPDATE ticket_repos SET worktree = ?, branch = 'main' WHERE ticket = ? AND lead = 1").run(repo, id);
-db.query("INSERT INTO evidence (ticket, check_name, result, detail, at) VALUES (?, 'evidence', 'PASS', 'ok', '2020-01-01T00:00:00Z')").run(id);
+db.query("INSERT INTO evidence (ticket, check_name, result, detail, at) VALUES (?, 'C1', 'PASS', 'ok', '2020-01-01T00:00:00Z')").run(id);
 db.query("INSERT INTO sessions (ticket, stage, agent, argv, started_at) VALUES (?, 'pr', 'pr-writer', '[]', '2020-01-01T00:00:00Z')").run(id);
 console.log(id);
 TS
@@ -34,7 +34,7 @@ cd "$T/repo"
 READY=$($F ready "$ID" 2>&1 | grep "evidence:" | sed 's/^[^ ]* //')
 OUT=$($F stage-done "$ID" 2>&1); echo "stage-done: $OUT"; echo "ready:      $READY"
 case "$OUT" in *"$READY") ;; *) echo "FAIL: stage-done doesn't carry the factory ready line"; exit 1;; esac
-case "$READY" in *"run the checks again") ;; *) echo "FAIL: no fix in the rule line"; exit 1;; esac
+case "$READY" in "evidence: older than the last commit: C1: run the checks again") ;; *) echo "FAIL: no fix in the rule line"; exit 1;; esac
 N1=$(bun -e 'const {Database}=require("bun:sqlite");console.log(new Database(process.argv[1]).query("SELECT COUNT(*) n FROM ticket_events").get().n)' "$DB")
 OUT2=$($F stage-done "$ID" 2>&1); echo "again:      $OUT2"
 N2=$(bun -e 'const {Database}=require("bun:sqlite");console.log(new Database(process.argv[1]).query("SELECT COUNT(*) n FROM ticket_events").get().n)' "$DB")
