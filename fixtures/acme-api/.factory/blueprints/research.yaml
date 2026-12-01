@@ -1,0 +1,8 @@
+# .factory/blueprints/research.yaml
+name: research
+description: "A question to answer: RESEARCH.md, then a person accepts it or sends it back."
+orchestrator: foreman
+start: research
+stages:
+  research: { agent: researcher, output: RESEARCH.md, next: [review] }
+  review:   { gate: human, on_fail: research, next: [end] }
