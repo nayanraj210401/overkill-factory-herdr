@@ -7,6 +7,7 @@ import { writeIfChanged } from "./files.ts";
 import { existsSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateStatus } from "../lib/status.js";
+import { leadConfig } from "./lead.ts";
 import { getMeta, leadRepo, listRepos, mergeOrder, MIGRATIONS } from "./db.ts";
 import { appCheckout } from "./globals.ts";
 import { reviewQueueCount } from "./reviews.ts";
@@ -197,6 +198,7 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
     },
     away: digest(db, now.toISOString()),
     // Which pages the mods draw (lib/model.js v2UI/v2Sidebar): V2_UI and V2_SIDEBAR in factory.yaml, else config.yaml.
+    ...(lead ? { ticket_lead: { enabled: leadConfig(lead.path).enabled } } : {}),
     ui: { v2: v2UI(lead ? readFactory(lead.path) : {}), sidebar: v2Sidebar(lead ? readFactory(lead.path) : {}) },
     ...(auto.length ? { auto_gates: auto } : {}),
     // Each repo's last full-suite run (health.ts), for Home.
