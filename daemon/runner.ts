@@ -555,7 +555,7 @@ export function tryPr(db: Database, o: { dir: string; repo: string; id: number; 
   const rules = checkReady(db, { dir: o.dir, repo: o.repo, id: o.id, run });
   if (!rulesPass(rules)) {
     const failing = rules.filter((r) => r.result === "fail");
-    const detail = `${rules.length - failing.length} of ${rules.length} ready rules · ${ruleLine(failing[0])}`;
+    const detail = `${rules.length - failing.length} of ${rules.length} ready rules · ${failing[0].rule}: ${failing[0].detail}`;
     db.query("UPDATE stages SET detail = ? WHERE ticket = ? AND ended_at IS NULL").run(detail, o.id);
     db.query("UPDATE tickets SET detail = ? WHERE id = ?").run(detail, o.id);
     return { waiting: true, stage: t.stage, failing: failing.length, why: ruleLine(failing[0]) };
