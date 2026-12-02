@@ -386,6 +386,8 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      at TEXT NOT NULL, tool TEXT NOT NULL, input TEXT NOT NULL, input_bytes INTEGER NOT NULL,
      output_bytes INTEGER NOT NULL, error INTEGER NOT NULL DEFAULT 0);
    CREATE INDEX tool_calls_ticket ON tool_calls(ticket, at);`,
+  // The pr stage's red tries in a row; the third sends the ticket back to verify.
+  `ALTER TABLE tickets ADD COLUMN pr_tries INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function open(path: string): Database {

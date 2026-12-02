@@ -522,6 +522,11 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
       if (next.requires === "ready") return tryPr(db, { dir: o.dir, repo: o.repo, id: o.id, run, now });
       return { waiting: true, stage: to };
     }
+    // A PR.md written since the last commit still matches HEAD: the writer has nothing to redo.
+    if (next.requires === "ready" && prTextCurrent(db, o, run)) {
+      enterStage(db, o.id, title(to), null, plannedPath(b, to).map(title), now);
+      return tryPr(db, { dir: o.dir, repo: o.repo, id: o.id, run, now });
+    }
     const terminal = startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run, now, blueprint: b, stage: to });
     return { terminal, stage: to };
   }
@@ -561,10 +566,18 @@ export function tryPr(db: Database, o: { dir: string; repo: string; id: number; 
   if (!rulesPass(rules)) {
     const failing = rules.filter((r) => r.result === "fail");
     const detail = `${rules.length - failing.length} of ${rules.length} ready rules · ${failing[0].rule}: ${failing[0].detail}`;
-    db.query("UPDATE stages SET detail = ? WHERE ticket = ? AND ended_at IS NULL").run(detail, o.id);
-    db.query("UPDATE tickets SET detail = ? WHERE id = ?").run(detail, o.id);
+    // Red again and again is stale evidence, as a rule: the third try runs verify afresh.
+    const tries = (t.pr_tries as number) + 1;
+    if (tries >= PR_TRIES) {
+      const back = backToVerify(db, { ...o, run, now, t, why: detail });
+      if (back) return back;
+    }
+    const shown = `${detail}; try ${Math.min(tries, PR_TRIES)} of ${PR_TRIES}, then back to verify`;
+    db.query("UPDATE stages SET detail = ? WHERE ticket = ? AND ended_at IS NULL").run(shown, o.id);
+    db.query("UPDATE tickets SET detail = ?, pr_tries = ? WHERE id = ?").run(shown, tries, o.id);
     return { waiting: true, stage: t.stage, failing: failing.length };
   }
+  db.query("UPDATE tickets SET pr_tries = 0 WHERE id = ?").run(o.id);
   // One PR per repo. A cross-repo change's bodies then name each other's PRs.
   const repos = ticketRepos(db, o.id);
   // .factory/ stays local (local.ts): a branch that commits to it never reaches a PR.
@@ -577,21 +590,48 @@ export function tryPr(db: Database, o: { dir: string; repo: string; id: number; 
     return { waiting: true, stage: t.stage, failing: 1 };
   }
   const prs = repos.map((r) => {
-    const number = openPr(db, { id: o.id, dir: o.dir, worktree: r.worktree!, branch: r.branch!, rules, run, existing: r.pr_number,
+    const { number, adopted } = openPr(db, { id: o.id, dir: o.dir, worktree: r.worktree!, branch: r.branch!, rules, run, existing: r.pr_number,
       others: repos.filter((x) => x !== r).map((x) => ({ repo: x.repo, pr: x.pr_number })), closes: closesIssue(db, o.id, r, repos.length > 1), draft: readFactory(o.repo).pr?.draft !== false });
     setWork(db, o.id, { pr_number: number, pr_watched: 1, pr_checked_at: now, pr_state: "open" }, r.repo);
-    return { ...r, pr_number: number };
+    return { ...r, pr_number: number, adopted };
   });
   if (prs.length > 1 && prs.some((p, i) => repos[i].pr_number == null)) linkPrs(db, o, prs, rules, run);
   // A review round's fixes are pushed: its replies and summary go on the PRs.
   closeRound(db, { ticket: o.id, run, now });
   const others = prs.slice(1).map((p) => `${p.repo}#${p.pr_number}`).join(", ");
   db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'daemon', ?, ?, ?)")
-    .run(o.id, `${t.pr_number == null ? "opened" : "updated"} PR #${prs[0].pr_number}`, `${rules.map((r) => `${r.rule} ${r.result}`).join(", ")}${others ? `; with ${others}` : ""}`, now);
+    .run(o.id, `${prs[0].adopted ? "adopted" : t.pr_number == null ? "opened" : "updated"} PR #${prs[0].pr_number}`, `${prs[0].adopted ? "already open on the branch; " : ""}${rules.map((r) => `${r.rule} ${r.result}`).join(", ")}${others ? `; with ${others}` : ""}`, now);
   const head = repos[0].worktree ? run(["git", "-C", repos[0].worktree, "rev-parse", "HEAD"]) : null;
-  journal(db, { ticket: o.id, kind: "pr", text: `${t.pr_number == null ? "opened" : "updated"} PR #${prs[0].pr_number}${others ? ` with ${others}` : ""}; ${rules.map((r) => `${r.rule} ${r.result}`).join(", ")}`,
+  journal(db, { ticket: o.id, kind: "pr", text: `${prs[0].adopted ? "adopted" : t.pr_number == null ? "opened" : "updated"} PR #${prs[0].pr_number}${others ? ` with ${others}` : ""}; ${rules.map((r) => `${r.rule} ${r.result}`).join(", ")}`,
     ref: head?.code === 0 && /^[0-9a-f]{40}$/.test(head.out.trim()) ? `commit:${head.out.trim()}` : `pr:${prs[0].pr_number}`, at: now });
   return { ...advance(db, { dir: o.dir, repo: o.repo, id: o.id, run, now, opened: true }), pr: prs[0].pr_number };
+}
+
+const PR_TRIES = 3;
+
+function prTextCurrent(db: Database, o: { dir: string; id: number }, run: Run) {
+  const file = join(o.dir, "tickets", String(o.id), "PR.md");
+  if (!existsSync(file)) return false;
+  const last = ticketRepos(db, o.id).map((r) => (r.worktree ? Date.parse(run(["git", "-C", r.worktree, "log", "-1", "--format=%cI"]).out.trim()) : NaN)).filter((x) => !Number.isNaN(x));
+  return last.length > 0 && statSync(file).mtimeMs >= Math.max(...last);
+}
+
+// The pr stage stayed red: run the stage before it again (verify, by name), so the evidence
+// is fresh, and come back to the pr stage. An agent stage gets a session instead.
+function backToVerify(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; t: Record<string, any>; why: string }) {
+  const b = loadBlueprint(o.repo, o.t.blueprint);
+  const path = [b.start, ...plannedPath(b, b.start)];
+  const i = path.indexOf(o.t.stage);
+  const to = path.includes("verify") && path.indexOf("verify") < i ? "verify" : path[i - 1];
+  const s = to ? (b.stages[to] as BlueprintStage) : undefined;
+  if (!s || (!s.check && !s.agent)) return null;
+  db.query("UPDATE tickets SET pr_tries = 0 WHERE id = ?").run(o.id);
+  db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'daemon', ?, ?, ?)").run(o.id, `pr stage red ${PR_TRIES} times: back to ${to}`, o.why, o.now);
+  journal(db, { ticket: o.id, kind: "retry", text: `pr stage red ${PR_TRIES} times (${o.why}); back to ${to}`, at: o.now });
+  if (s.agent) return { stage: to, terminal: startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, blueprint: b, stage: to }) };
+  enterStage(db, o.id, title(to), `check: ${s.check}`, plannedPath(b, to).map(title), o.now);
+  const ok = runCheck(db, { id: o.id, repo: o.repo, worktree: o.t.worktree, check: s.check!, run: o.run, now: o.now, dir: o.dir });
+  return follow(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, b, t: o.t, at: to, failed: ok ? null : `${s.check} check failed` });
 }
 
 // New PRs of a cross-repo change didn't know each other's numbers: every body gets them.

@@ -162,14 +162,16 @@ export function openPr(db: Database, o: { id: number; dir: string; worktree: str
   // A PR this branch already has: one a failed run opened before its rows rolled back.
   const found = o.existing ?? (Number(o.run(["gh", "pr", "list", "--head", o.branch, "--state", "open", "--json", "number", "-q", ".[0].number"], o.worktree).out) || null);
   // Sent back and fixed: the PR it already has gets the new commits and a fresh body.
+  // A PR a person opened on the branch is adopted as it is: its description stays theirs.
+  if (found != null && o.existing == null) return { number: found, adopted: true };
   if (found != null) {
     const edit = o.run(["gh", "pr", "edit", String(found), "--body-file", bodyFile], o.worktree);
     if (edit.code !== 0) throw new Error(`gh pr edit failed: ${edit.out}`);
-    return found;
+    return { number: found, adopted: false };
   }
   const pr = o.run(["gh", "pr", "create", ...(o.draft === false ? [] : ["--draft"]), "--head", o.branch, ...(o.base ? ["--base", o.base] : []), "--title", title, "--body-file", bodyFile], o.worktree);
   if (pr.code !== 0) throw new Error(`gh pr create failed: ${pr.out}`);
   const number = Number(pr.out.match(/\/pull\/(\d+)/)?.[1]);
   if (!number) throw new Error(`gh pr create printed no PR link: ${pr.out}`);
-  return number;
+  return { number, adopted: false };
 }
