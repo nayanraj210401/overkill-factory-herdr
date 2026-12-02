@@ -391,6 +391,8 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
   addColumn("tickets", "origin_ticket", "INTEGER"),
   addColumn("tickets", "origin_stage", "TEXT"),
   addColumn("tickets", "origin_reason", "TEXT"),
+  // The pr stage's red tries in a row; the third sends the ticket back to verify.
+  `ALTER TABLE tickets ADD COLUMN pr_tries INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function open(path: string): Database {

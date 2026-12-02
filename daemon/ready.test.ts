@@ -46,7 +46,7 @@ test("the template rule wants one plain sentence, then the reviewer's fields", (
 test("the pr stage waits while a rule fails, then pushes the branch and opens the PR ready for review", () => {
   const { db, dir, repo, origin, run, gh, prFile, ticket } = setup();
   expect(advance(db, { dir, repo, id: 7, run })).toMatchObject({ stage: "pr", waiting: true }); // implement → verify → pr
-  expect(ticket().detail).toBe("4 of 5 ready rules · template: PR.md is missing");
+  expect(ticket().detail).toBe("4 of 5 ready rules · template: PR.md is missing; try 1 of 3, then back to verify");
   writeFileSync(prFile, GOOD_PR);
   const r = tryPr(db, { dir, repo, id: 7, run });
   expect(r).toMatchObject({ pr: 42, ready: true, stage: "merge" });
@@ -276,4 +276,25 @@ test("a research ticket at its human gate: accept finishes it, send-back reruns 
   expect(t8().state).toBe("merged");
   expect(() => sendBack(db, { dir, repo, id: 7, note: "x", run })).toThrow("only a ready PR goes back");
   expect(ticket().state).toBe("running");
+});
+
+test("a PR a person opened on the ticket's branch is adopted, not duplicated", () => {
+  const { db, dir, repo, run: base, gh, prFile, ticket } = setup();
+  const run: Run = (argv, cwd) => argv[0] === "gh" && argv[2] === "list" ? (gh.push(argv), { code: 0, out: "77\n" }) : base(argv, cwd);
+  advance(db, { dir, repo, id: 7, run });
+  writeFileSync(prFile, GOOD_PR);
+  expect(tryPr(db, { dir, repo, id: 7, run })).toMatchObject({ pr: 77, ready: true, stage: "merge" });
+  expect(ticket()).toMatchObject({ pr_number: 77, pr_watched: 1 });
+  expect(gh.some((a) => a[2] === "create" || a[2] === "edit")).toBe(false); // no second PR, and theirs keeps its description
+  expect((db.query("SELECT what FROM decisions").get() as any).what).toBe("adopted PR #77");
+});
+
+test("the pr stage stays red: it prints the rule and its fix, and the third try goes back to verify", () => {
+  const { db, dir, repo, run, ticket } = setup();
+  advance(db, { dir, repo, id: 7, run }); // waits at pr: PR.md is missing
+  expect(ticket().detail).toContain("template: PR.md is missing; try 1 of 3, then back to verify");
+  tryPr(db, { dir, repo, id: 7, run });
+  expect(ticket().detail).toContain("try 2 of 3");
+  tryPr(db, { dir, repo, id: 7, run });
+  expect((db.query("SELECT what FROM decisions ORDER BY id DESC").get() as any).what).toBe("pr stage red 3 times: back to verify");
 });
