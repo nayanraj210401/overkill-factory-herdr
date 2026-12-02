@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { getMeta, listRepos, setMeta, ticketRepos } from "./db.ts";
 import { journal } from "./journal.ts";
 import { liveTerminals } from "./live.ts";
-import { readFactory, type Run } from "./runner.ts";
+import { readFactory, settleOutput, type Run } from "./runner.ts";
 
 export const RISKS = ["low-risk", "medium-risk", "high-risk"];
 export const LEAD_EVENTS = ["lead-idle", "lead-stage-ended", "lead-pr-event", "lead-person-message"];
@@ -86,6 +86,8 @@ export function leadTick(db: Database, o: { dir: string; now: string; run: Run }
     const last = [s.started_at, s.last_usage].filter(Boolean).sort().pop()!;
     if (!isIdle({ status: live.get(s.terminal)!.status, lastTokenAt: last, now: o.now, idleMinutes: cfg.idle_minutes })) continue;
     if (db.query("SELECT 1 FROM ticket_events WHERE kind = 'lead-idle' AND session = ? AND at >= ?").get(s.id, last)) continue;
+    // Idle with no output file counts as the stage failing: retry once, then a DEGRADED placeholder (runner.ts).
+    try { settleOutput(db, { dir: o.dir, repo: repo.path, id: s.ticket, run: o.run, now: o.now }); } catch {}
     journal(db, { ticket: s.ticket, session: s.id, kind: "lead-idle", text: `${s.stage} agent silent for ${cfg.idle_minutes}+ minutes (last tokens ${last})`, ref: `session:${s.id}`, at: o.now });
   }
   // The journal's own moments, once each: a stage's session ended, a PR opened or reviewed, the person wrote.

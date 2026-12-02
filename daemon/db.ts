@@ -386,6 +386,12 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      at TEXT NOT NULL, tool TEXT NOT NULL, input TEXT NOT NULL, input_bytes INTEGER NOT NULL,
      output_bytes INTEGER NOT NULL, error INTEGER NOT NULL DEFAULT 0);
    CREATE INDEX tool_calls_ticket ON tool_calls(ticket, at);`,
+  // Factory problems (problems.ts): one row per distinct agent problem, with a count.
+  `CREATE TABLE factory_problems (
+     key TEXT PRIMARY KEY, kind TEXT NOT NULL, agent TEXT NOT NULL, item TEXT NOT NULL, detail TEXT NOT NULL,
+     first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, count INTEGER NOT NULL, tickets TEXT NOT NULL,
+     routed_to TEXT NOT NULL, needs_person INTEGER NOT NULL DEFAULT 0);
+   CREATE TABLE factory_problem_calls (id TEXT PRIMARY KEY);`,
 ];
 
 export function open(path: string): Database {

@@ -20,6 +20,7 @@ import { isLastGate, loadBlueprint, readFactory } from "./runner.ts";
 import { loadAgent } from "./agents.ts";
 import { askTarget, openAsks } from "./ask.ts";
 import { healthOf } from "./health.ts";
+import { factoryHealth } from "./problems.ts";
 import { trackedFactory, UNTRACK } from "./local.ts";
 import { recentEvents } from "./journal.ts";
 import { readPrSync } from "./prsync.ts";
@@ -203,6 +204,8 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
     ...(auto.length ? { auto_gates: auto } : {}),
     // Each repo's last full-suite run (health.ts), for Home.
     ...(health.length ? { health } : {}),
+    // Each distinct agent problem once, with a count (problems.ts), for Home's Factory health.
+    ...(() => { const f = factoryHealth(db); return f.length ? { factory_health: f } : {}; })(),
     // Repos that track .factory/ in git: Home says so, with the command to stop (local.ts).
     ...(() => { const x = trackedRepos(listRepos(db), now.getTime()); return x.length ? { tracked_factory: x } : {}; })(),
     // No .factory/ yet: Home shows the setup checklist instead.
