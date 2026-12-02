@@ -118,6 +118,14 @@ test("Plan: SLICES.md's slices as done, the one in hand, or still to do", () => 
   assert.deepEqual(slices(file(412, "SLICES.md"), { ...working(), slice: { n: 1, of: 3 } }, "working").map((s) => s.state), ["done", "now", "next"]);
 });
 
+test("Plan: unnumbered checkbox bullets and numbered 'Slice N:' items are slices", () => {
+  const a = slices("# Slices\n\n- [x] Slice 1: Add the setting\n  - detail\n- [ ] Slice 2: Use it — wires run.ts\n", { state: "running" }, "working");
+  assert.deepEqual(a.map((s) => [s.n, s.title, s.state]), [[1, "Add the setting", "done"], [2, "Use it", "now"]]);
+  assert.equal(a[1].note, "wires run.ts");
+  const b = slices("- [x] 1. Daemon: editors: write the file\n- [ ] 2. UI: show it\n", { state: "running" }, "working");
+  assert.deepEqual(b.map((s) => [s.title, s.note]), [["Daemon", "editors: write the file"], ["UI", "show it"]]);
+});
+
 test("Checks: EVIDENCE.md's checks and verdicts, each with its result", () => {
   const rows = checks(file(412, "EVIDENCE.md"));
   assert.deepEqual(rows.map((r) => [r.name, r.result, r.detail]), [
