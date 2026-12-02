@@ -864,6 +864,33 @@ export function restart(db: Database, o: { dir: string; repo: string; id: number
   return { stage: o.stage, terminal: startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, blueprint: o.b, stage: o.stage, opening: o.opening }) };
 }
 
+// `factory skip <id>` / `factory force <id> <Stage>`: the person overrides the blueprint. Whatever the
+// ticket is doing ends (open terminals are closed); it enters the next planned stage (skip) or the named
+// one (force), any stage, check or gate included. Logged in decisions, and in GATES.md so the PR says so.
+export function override(db: Database, o: { dir: string; repo: string; id: number; stage?: string; why?: string; run?: Run; now?: string }) {
+  const run = o.run ?? sh;
+  const now = o.now ?? new Date().toISOString();
+  const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
+  if (!t) throw new Error(`no ticket ${o.id}`);
+  if (!t.worktree || !["running", "parked", "paused", "ready"].includes(t.state)) throw new Error(`#${o.id} is ${t.state}${t.worktree ? "" : " with no worktree"}; only a started, unfinished ticket takes an override`);
+  const b = loadBlueprint(o.repo, t.blueprint);
+  const names = Object.keys(b.stages);
+  const to = o.stage ? names.find((n) => n.toLowerCase() === o.stage!.toLowerCase())
+    : plannedPath(b, t.stage).find((n) => names.includes(n));
+  if (!to) throw new Error(o.stage ? `${t.blueprint} has no stage "${o.stage}": ${names.join(", ")}` : `${t.stage} is the last stage; nothing to skip to`);
+  const open_ = db.query("SELECT terminal FROM sessions WHERE ticket = ? AND ended_at IS NULL AND terminal IS NOT NULL").all(o.id) as { terminal: string }[];
+  endSessions(db, { ticket: o.id, at: now, why: `you moved it to ${to}` });
+  const what = o.stage ? `forced into ${to}` : `skipped ${t.stage ?? "its stage"} to ${to}`;
+  const undo = note(o.dir, o.id, "GATES.md", `Override by you · ${now.slice(0, 16).replace("T", " ")}`, `You ${what} (it was at ${t.stage ?? "start"}).${o.why ? ` ${o.why}` : ""} Mention it in PR.md.`);
+  const r = withNote(undo, () => restart(db, { ...o, run, now, b, stage: to, who: what, why: o.why ?? "", kind: "override" }));
+  for (const s of open_) run(["hc", "kill", s.terminal]);
+  return r;
+}
+
+// `factory answer <id> judgment`: the agent decides each open question itself.
+export const JUDGMENT = /^\s*(judg(e)?ment|use your judg(e)?ment)\s*\.?\s*$/i;
+export const JUDGMENT_ANSWER = "Use your judgment: take your recommended (first) option, and record the guess in HANDOFF.md under open decisions.";
+
 const gateOf = (b: Blueprint, t: { stage: string }) => {
   const s = Object.entries(b.stages).find(([k]) => k.toLowerCase() === t.stage)?.[1] as BlueprintStage | undefined;
   return s && !s.agent && s.gate === "human" ? s : null;
@@ -926,6 +953,7 @@ export function answer(db: Database, o: { dir: string; repo: string; id: number;
     if (yes === no) throw new Error(`#${o.id} has a split proposed: answer approve (make the parts) or reject (one ticket)`);
     return { stage: t.stage, ...decideSplit(db, { dir: o.dir, repo: o.repo, id: o.id, approve: yes, run, now }) };
   }
+  if (JUDGMENT.test(o.text)) o = { ...o, text: JUDGMENT_ANSWER };
   if (t.state === "grooming" && t.needs_kind === "question")
     return { stage: "groom", ...answerQuestions(db, { dir: o.dir, repo: o.repo, id: o.id, text: o.text, by: "you", where: "herdr", run, now }) };
   if (t.state !== "parked") throw new Error(`#${o.id} is ${t.state}; only a parked ticket waits for an answer`);

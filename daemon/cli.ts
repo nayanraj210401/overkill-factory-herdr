@@ -69,7 +69,7 @@ import { activeOverrides, addLesson, exportPatch, listLessons, parseValue, resto
 import { ask, chooseRepos, pick, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
 import { hardStopLog, hasHardStop } from "./guard.ts";
 import { describePlan, hcAgent, holdSuite, planSuite, runSuite, scheduledSuites, writeBenchmarks } from "./bench.ts";
-import { lockHook, advance, answer, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, acceptGate, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
+import { lockHook, advance, answer, override, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, acceptGate, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
 import { publishFailed, recordArtifact } from "./artifacts.ts";
 import { migrateFlowStack } from "./migrate.ts";
 import { claudeConfig, MIGRATION_META, MIGRATION_REQUEST, migrationRequest, realProbe, skipStep, setupSteps, skippedSteps, showSteps, trust, writeSetup } from "./setup.ts";
@@ -109,6 +109,8 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   start <id>                         worktree + first stage + its agent in a herdr-core terminal
   recover [id]                       run the recovery pass now (idle agent with output, dead terminal); the daemon runs it when factory.yaml recovery.enabled
   stage-done <id> [--fail reason]    the stage's work is over: follow the blueprint
+  skip <id>                          you skip the current stage; the next one starts (logged)
+  force <id> <Stage> [why…]          you move a started ticket to any stage of its blueprint (logged)
   budget <id> <in>[/<out>]           set a ticket's token budget: 3M, or 3M/200k
   rename <id> <title…>               change a ticket's title (STATUS.md and every list follow)
   send-back <id> [--pr n] <note…>    a ready PR goes back to its fix stage with your note (REVIEW.md);
@@ -739,7 +741,13 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       let out = "";
       change(db, () => {
         if (cmd === "groom") out = `#${id}: triage agent in ${startGrooming(db, { dir: p.dir, repo: repoDir, id, run: sh, now: now() })}`;
-        else if (cmd === "pick") { pick(db, { repo: repoDir, id, blueprint: rest[0] ?? "", now: now() }); out = `#${id} runs the ${rest[0]} blueprint`; }
+        else if (cmd === "pick") {
+          const started = !!(db.query("SELECT worktree FROM ticket_lead WHERE id = ?").get(id) as { worktree: string | null } | null)?.worktree;
+          pick(db, { repo: repoDir, id, blueprint: rest[0] ?? "", now: now() });
+          // A started ticket keeps its worktree and notes, and resumes at the new blueprint's start.
+          if (started) override(db, { dir: p.dir, repo: repoDir, id, stage: loadBlueprint(repoDir, rest[0]).start, why: `changed blueprint to ${rest[0]}` });
+          out = `#${id} runs the ${rest[0]} blueprint`;
+        }
         else out = `#${id}: Q${ask(db, { id, kind: rest[0] ?? "", text: rest.slice(1).join(" "), now: now() })} asked`;
       });
       log(out);
@@ -788,6 +796,13 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         db.query("UPDATE tickets SET title = ?, updated_at = ? WHERE id = ?").run(text, now(), Number(sub));
         db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'you', ?, ?)").run(Number(sub), `renamed it from "${t.title}" to "${text}"`, now());
       });
+    } else if (cmd === "skip" || cmd === "force") {
+      const repoDir = needLead(db).path;
+      const stage = cmd === "force" ? rest[0] : undefined;
+      if (!Number.isInteger(Number(sub)) || (cmd === "force" && !stage)) throw new Error("usage: factory skip <id> | factory force <id> <Stage> [why…]");
+      let r: any = null;
+      change(db, () => { r = override(db, { dir: p.dir, repo: repoDir, id: Number(sub), stage, why: rest.slice(cmd === "force" ? 1 : 0).join(" ") || undefined }); });
+      log(`#${sub}: ${cmd === "force" ? "forced" : "skipped"} to ${r.stage}${r.terminal ? `, agent in ${r.terminal}` : ""}`);
     } else if (cmd === "send-back" || cmd === "answer") {
       const repoDir = needLead(db).path;
       const prN = cmd === "send-back" ? flag(rest, "pr") : null;
