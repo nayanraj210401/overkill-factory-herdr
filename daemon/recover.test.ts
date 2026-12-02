@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setRepo, setWork } from "./db.ts";
-import { recover, recoveryConfig } from "./recover.ts";
+import { recover, recoveryConfig, prConflict, staleEvidence } from "./recover.ts";
 import { recoveryErrors } from "./validate.ts";
 import { buildStatus } from "./status.ts";
 import type { Run } from "./runner.ts";
@@ -113,4 +113,28 @@ test("hard stop: a configured command restarts with a note; any other stop stays
   const u = setup(false);
   park(u, "Hard stop hit: push-to-main: agents don't push; the daemon opens the PR");
   expect(go(u, started)[0]).toContain("[hard-stop]");
+});
+
+test("pr conflict: names the files, tells the builder to merge the base in; capped, then ONE note", () => {
+  const s = setup(false);
+  const run: Run = (a) => (a.includes("merge-tree") ? { code: 1, out: "abc123\nlib/a.js\ndaemon/b.ts\n\nCONFLICT (content)" } : { code: 0, out: "origin/develop" });
+  const args = { repo: s.repo, slug: "a/b", id: 1, run, now: t1, on: "PR #5", worktrees: [{ worktree: "/w", base: "origin/develop" }] };
+  const r = prConflict(s.db, args) as { note: string };
+  expect(r.note).toContain("lib/a.js, daemon/b.ts");
+  expect(r.note).toContain("git merge origin/develop");
+  prConflict(s.db, args);
+  expect(prConflict(s.db, args)).toEqual({ parked: true });
+  prConflict(s.db, args);
+  expect(s.db.query("SELECT COUNT(*) AS n FROM asks WHERE to_agent = 'overwatch'").get()).toEqual({ n: 1 });
+  const off = setup(false);
+  writeFileSync(join(off.repo, ".factory/factory.yaml"), "name: t\n");
+  expect(prConflict(off.db, { ...args, repo: off.repo })).toBeNull();
+});
+
+test("stale evidence: routed back to verify up to the cap, then parked with ONE note", () => {
+  const s = setup(false);
+  const a = { repo: s.repo, slug: "a/b", id: 1, run: (() => ({ code: 0, out: "" })) as Run, now: t1, why: "evidence: older than the last commit" };
+  expect([staleEvidence(s.db, a), staleEvidence(s.db, a), staleEvidence(s.db, a), staleEvidence(s.db, a)]).toEqual(["route", "route", "parked", "parked"]);
+  expect(s.db.query("SELECT COUNT(*) AS n FROM asks WHERE to_agent = 'overwatch'").get()).toEqual({ n: 1 });
+  expect(s.db.query("SELECT state FROM tickets WHERE id = 1").get()).toEqual({ state: "parked" });
 });

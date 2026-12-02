@@ -33,7 +33,7 @@ export function recoveryConfig(repo: string): RecoveryConfig {
   };
 }
 
-export const CAUSES = ["idle-stage-done", "dead-terminal", "budget", "missing-blueprint", "hard-stop"] as const;
+export const CAUSES = ["idle-stage-done", "dead-terminal", "budget", "missing-blueprint", "hard-stop", "pr-conflict", "stale-evidence"] as const;
 type Cause = (typeof CAUSES)[number];
 
 const attempts = (db: Database, id: number, cause: Cause) =>
@@ -66,6 +66,43 @@ const record = (db: Database, id: number, cause: Cause, text: string, now: strin
   db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'recovery', ?, ?)").run(id, `[${cause}] ${text}`, now);
   return `#${id}: [${cause}] ${text}`;
 };
+
+const isParked = (db: Database, id: number) => (db.query("SELECT state FROM tickets WHERE id = ?").get(id) as { state: string }).state === "parked";
+
+// (4) A PR that conflicts with its base: the files git merge-tree says clash, and the note that sends the
+// builder back to merge the base in. null when recovery is off (the watcher's own rebase note stands);
+// parked once the cause has been tried max_attempts times (one Overwatch note).
+export function conflictFiles(run: Run, worktree: string, base: string): string[] {
+  const r = run(["git", "-C", worktree, "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", base]);
+  if (r.code !== 1) return []; // 1 = conflicts; their names follow the tree id, up to the blank line
+  const lines = r.out.split("\n").slice(1), end = lines.findIndex((l) => !l.trim());
+  return (end < 0 ? lines : lines.slice(0, end)).map((l) => l.trim());
+}
+export function prConflict(db: Database, o: { repo: string; slug: string; id: number; run: Run; now: string; on: string; worktrees: { worktree: string; base: string }[] }): { parked: true } | { note: string } | null {
+  const cfg = recoveryConfig(o.repo);
+  if (!cfg.enabled) return null;
+  if (attempts(db, o.id, "pr-conflict") >= cfg.max_attempts) {
+    parkAfterCap(db, { id: o.id, cause: "pr-conflict", max: cfg.max_attempts, slug: o.slug, run: o.run, now: o.now, parked: isParked(db, o.id) });
+    return { parked: true };
+  }
+  const files = [...new Set(o.worktrees.flatMap((w) => conflictFiles(o.run, w.worktree, w.base)))];
+  const base = o.worktrees[0]?.base ?? "the base branch";
+  record(db, o.id, "pr-conflict", `${o.on} conflicts with ${base}${files.length ? ` in ${files.join(", ")}` : ""}; sent the builder back to merge it in`, o.now);
+  return { note: `${o.on} has merge conflicts with ${base}${files.length ? `, in: ${files.join(", ")}` : ""}. Run \`git fetch\` then \`git merge ${base}\`, resolve every conflict keeping both sides' intent, run the affected tests, and commit. Never push: the factory does. Change nothing else.` };
+}
+
+// The stale-evidence routing (the pr stage red on "older than the last commit" sends the ticket back to
+// verify): each trip counts as an attempt; past max_attempts it parks instead, with one note. null: recovery off.
+export function staleEvidence(db: Database, o: { repo: string; slug: string; id: number; run: Run; now: string; why: string }): "route" | "parked" | null {
+  const cfg = recoveryConfig(o.repo);
+  if (!cfg.enabled) return null;
+  if (attempts(db, o.id, "stale-evidence") >= cfg.max_attempts) {
+    parkAfterCap(db, { id: o.id, cause: "stale-evidence", max: cfg.max_attempts, slug: o.slug, run: o.run, now: o.now, parked: isParked(db, o.id) });
+    return "parked";
+  }
+  record(db, o.id, "stale-evidence", `${o.why}; sent back through verify`, o.now);
+  return "route";
+}
 
 // Parked tickets and blueprints the repo lacks: (3), (5), (7). No Herdr needed to decide.
 function recoverParked(db: Database, o: { dir: string; repo: string; slug: string; run: Run; now: string; id?: number }, cfg: RecoveryConfig): string[] {
