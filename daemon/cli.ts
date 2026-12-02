@@ -66,7 +66,7 @@ import { activeOverrides, addLesson, exportPatch, listLessons, parseValue, resto
 import { ask, chooseRepos, pick, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
 import { hardStopLog, hasHardStop } from "./guard.ts";
 import { describePlan, hcAgent, holdSuite, planSuite, runSuite, scheduledSuites, writeBenchmarks } from "./bench.ts";
-import { lockHook, advance, answer, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
+import { lockHook, advance, missingOutput, answer, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
 import { publishFailed, recordArtifact } from "./artifacts.ts";
 import { migrateFlowStack } from "./migrate.ts";
 import { claudeConfig, MIGRATION_META, MIGRATION_REQUEST, migrationRequest, realProbe, skipStep, setupSteps, skippedSteps, showSteps, trust, writeSetup } from "./setup.ts";
@@ -741,7 +741,8 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       const open = db.query("SELECT id, terminal FROM sessions WHERE ticket = ? AND ended_at IS NULL AND terminal IS NOT NULL").all(Number(sub)) as { id: number; terminal: string }[];
       change(db, () => {
         if (failReason == null) notePublishGap(db, { repo: repoDir, id: Number(sub), now: now() });
-        r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined });
+        const gap = failReason == null ? missingOutput(db, { dir: p.dir, repo: repoDir, id: Number(sub) }) : null;
+        r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? gap ?? undefined });
       });
       log(`#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}`);
       // The agent that said it's done is closed a few seconds later (it's usually the one
@@ -1514,7 +1515,7 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     } catch (e) { log(`factory: #${s.ticket}: ${(e as Error).message}`); }
     if (!gone) continue;
     try {
-      change(db, () => advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run }));
+      change(db, () => advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run, failed: missingOutput(db, { dir: p.dir, repo: repoDir, id: s.ticket }) ?? undefined }));
       log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; advanced`);
     } catch (e) {
       log(`factory: #${s.ticket}: ${(e as Error).message}`);

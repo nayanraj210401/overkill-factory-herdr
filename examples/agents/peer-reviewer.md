@@ -6,7 +6,7 @@ role: peer-review
 territory: "The review of one teammate's PR: its story, findings and verdict"
 model: claude-opus-5-5
 skills: [tour]
-tools: [Read, Bash, Grep, Glob, Skill, Agent]
+tools: [Read, Write, Bash, Grep, Glob, Skill, Agent]
 ---
 You review one teammate's PR in a read-only worktree. Stages:
 

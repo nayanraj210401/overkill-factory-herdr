@@ -1,9 +1,9 @@
 import { test, expect } from "bun:test";
-import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { open, setMeta, setRepo } from "./db.ts";
-import { advance, runCheck, sh, startTicket, type Run } from "./runner.ts";
+import { advance, missingOutput, runCheck, sh, startTicket, type Run } from "./runner.ts";
 import { watchSessions } from "./cli.ts";
 import { recordVerdict } from "./ready.ts";
 import { existsSync, readFileSync } from "node:fs";
@@ -105,6 +105,7 @@ test("the daemon advances a ticket whose agent's terminal exited", () => {
   const p = { dir, db: join(dir, "factory.db"), status: join(dir, "status.json") };
   let gets = 0;
   const hc: Run = (argv) => argv[1] === "get" ? (gets++, { code: 0, out: '{"exit_code":0}' }) : argv[0] === "hc" && argv[1] === "read" ? { code: 0, out: "" } : argv[1] === "run" ? { code: 0, out: '{"address":"t9"}' } : argv[0] === "gh" ? (argv[2] === "list" ? { code: 0, out: "[]" } : argv[1] === "api" ? { code: 0, out: argv[2]?.startsWith("user/teams") ? "[]" : "you" } : { code: 0, out: "{\"state\":\"OPEN\",\"body\":\"\",\"assignees\":[]}" }) : sh(argv);
+  writeFileSync(join(dir, "tickets/7/INTENT.md"), "intent\n");
   watchSessions(db, p, hc, (s) => logs.push(s));
   expect(gets).toBe(1);
   expect(logs[0]).toBe("factory: #7's agent in t1 finished; advanced");
@@ -142,4 +143,14 @@ test("the evidence check runs the quality floor itself, and its own earlier fail
     { check_name: "bun test", result: "FAIL" }, { check_name: "evidence", result: "FAIL" },
     { check_name: "bun test", result: "PASS" }, { check_name: "evidence", result: "PASS" },
   ]);
+});
+
+test("an agent stage that ends without its output file is a failed stage, a written one is not", () => {
+  const { dir, repo, db, ticket } = setup();
+  const reason = () => missingOutput(db, { dir, repo, id: 7 });
+  expect(ticket().stage).toBe("spec");
+  rmSync(join(dir, "tickets", "7", "INTENT.md"), { force: true });
+  expect(reason()).toBe("spec ended without INTENT.md. Check the agent's tools (it needs Write and Bash), then send it back");
+  writeFileSync(join(dir, "tickets", "7", "INTENT.md"), "findings\n");
+  expect(reason()).toBeNull();
 });

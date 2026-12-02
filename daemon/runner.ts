@@ -406,6 +406,15 @@ function rememberStage(db: Database, o: { dir: string; t: Record<string, any>; a
     ...(o.failed ? { outcome: "failed", outcome_source: "stage-done" } : {}) });
 }
 
+// An agent stage whose output file is missing or empty when the agent says it's done, or exits:
+// the reason to park, else null. (An agent without Write couldn't save it.)
+export function missingOutput(db: Database, o: { dir: string; repo: string; id: number }) {
+  const t = db.query("SELECT stage, blueprint FROM ticket_lead WHERE id = ? AND state = 'running'").get(o.id) as { stage: string; blueprint: string } | null;
+  const s = t ? loadBlueprint(o.repo, t.blueprint).stages[t.stage] : null;
+  const f = s?.agent && s.output ? join(o.dir, "tickets", String(o.id), s.output) : null;
+  return f && !(existsSync(f) && readFileSync(f, "utf8").trim()) ? `${t!.stage} ended without ${s!.output}. Check the agent's tools (it needs Write and Bash), then send it back` : null;
+}
+
 export function advance(db: Database, o: { dir: string; repo: string; id: number; run?: Run; now?: string; failed?: string; opened?: boolean }) {
   const run = o.run ?? sh;
   const now = o.now ?? new Date().toISOString();
@@ -429,7 +438,7 @@ export function advance(db: Database, o: { dir: string; repo: string; id: number
   // A ticket at its budget stops here, at the stage boundary, not mid-edit.
   const use = budgetUse(t as any, budgetCap(db, o.repo));
   const round = gate ? null : roundUse(db, o.repo, t as any);
-  const stop = hit ? `Hard stop hit: ${hit}` : round && round.frac >= 1 ? `Review round ${round.round} used its token cap (${round.text}; review.round_budget). Raise it, or take over`
+  const stop = hit ? `Hard stop hit: ${hit}` :  round && round.frac >= 1 ? `Review round ${round.round} used its token cap (${round.text}; review.round_budget). Raise it, or take over`
     : use.frac >= 1 ? `Budget used up (${use.text}). Raise the budget or drop the ticket`
     : gate && "park" in gate ? gate.park : unchecked ? `Can't check what it touched against away.never (${unchecked})` : touched.length ? `Touched ${touched.slice(0, 3).join(", ")}${touched.length > 3 ? "…" : ""}, which never runs while you're away` : null;
   if (stop) {
