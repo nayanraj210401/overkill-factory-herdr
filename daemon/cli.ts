@@ -2,12 +2,13 @@
 // `factory`: the CLI agents and people use to change factory state, and
 // `factory run`, the daemon. Every change is checked against the status.json
 // contract inside its transaction, so a bad write never lands.
+import { daemonLog } from "./log.ts";
 import { leadTick } from "./lead.ts";
 import { claudeChoice } from "./claude-bin.ts";
 import { homedir } from "node:os";
 import { readWorktreeFile, worktreeFiles, writeIfChanged } from "./files.ts";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { recordVerdict, RULE_MARK } from "./ready.ts";
+import { recordVerdict, RULE_MARK, ruleLine } from "./ready.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Database } from "bun:sqlite";
 import { open, setMeta } from "./db.ts";
@@ -24,7 +25,7 @@ import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, install
 import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
 import { editorCommands, launch, openArgv, pickEditor, setEditor } from "./editors.ts";
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
-import { login, newTicket, pollQueue } from "./intake.ts";
+import { login, newTicket, pollQueue, spawnDenied } from "./intake.ts";
 import { approvePr, pollReviews, writeReviews } from "./reviews.ts";
 import { syncPrs } from "./prsync.ts";
 import { autoStartReviews, startReview } from "./review-run.ts";
@@ -54,7 +55,7 @@ import { buildMetrics, findReverts, setPlan } from "./metrics.ts";
 import { writeRuns } from "./runs.ts";
 import { validateMetrics } from "../lib/metrics.js";
 import { learningMetrics, type LearningMetrics } from "./experiments.ts";
-import { renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { writeBlueprints } from "./blueprints.ts";
 import { draftSource, dryRun as replayDraft, dryRunMarkdown, loadDraft } from "./dryrun.ts";
 import { liveOverwatch, overwatch } from "./overwatch.ts";
@@ -82,7 +83,7 @@ import { checkUpdate, runUpdate } from "./update.ts";
 const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else this folder's name)
   init [--repo owner/name] [--path dir]  create the factory's database for its lead repo (path: the checkout, default .; repo: its GitHub origin)
   repo [add owner/name --path dir]   the factory's repos; add records a checkout of one factory.yaml's repos: lists
-  new <issue link | #n | goal…> [--blueprint b] [--start] [--parent id] [--note text]  add a ticket (goals get ids from 10000); --parent: it re-requests; --note: your words, which outweigh the factory's prompts in every brief
+  new <issue link | #n | goal…> [--blueprint b] [--start] [--parent id] [--from id --reason why] [--note text]  add a ticket (goals get ids from 10000); --parent: it re-requests; --from: an agent's follow-up found at that ticket's current stage (the blueprint's spawn: deny can forbid it; max_spawned, default 5, per ticket); --note: your words, which outweigh the factory's prompts in every brief
                                      ticket <id>, and its digest starts from that one's
   ask <agent> <text…> [--why evidence] [--ticket id] [--from agent]  ask another agent: maintainer (a request: typed into its terminal, which starts if it isn't running; takes --repo), overwatch (a note in Needs you and its terminal), learner or babysitter (a note for its next run), or a repo agent as <owner/name>:<agent> (a bare <agent> is the asker's own repo's; a note typed into its live session there, else its next brief). A repo agent asks the factory agents and its own repo's; another repo's goes through overwatch
   asks [agent] [--json] | asks done <id>  the open notes (to one agent) / mark one handled
@@ -305,6 +306,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   const daysFlag = flag(args, "days");
   const searchFlag = flag(args, "search");
   const parentFlag = flag(args, "parent");
+  const reasonFlag = flag(args, "reason");
   const noteFlag = flag(args, "note");
   const setFlag = flag(args, "set");
   const p = paths(name);
@@ -442,6 +444,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     return;
   }
   if (cmd === "run") {
+    log = daemonLog(log, { file: join(factoryHome(), "logs", "daemon.log") });
     // The service is the daemon; a second one, by hand, doubles every tick. --force for debugging.
     const pid = servicePid({ factoryHome: factoryHome() });
     if (pid && pid !== process.pid && !args.includes("--force"))
@@ -708,7 +711,12 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       // A held start still adds the ticket; it waits in the queue.
       const held = start ? startHold(db, lead.path, new Date()) : null;
       change(db, () => {
-        r = newTicket(db, { text, repo: lead.slug, blueprint, run: sh, now: now(), groom: !start, parent: parentFlag == null ? undefined : Number(parentFlag), note: noteFlag ?? undefined });
+        const from = fromFlag == null ? undefined : { ticket: Number(fromFlag), reason: reasonFlag ?? "", cap: readFactory(lead.path).max_spawned ?? 5, denied: (stage: string) => {
+          const t = db.query("SELECT blueprint FROM tickets WHERE id = ?").get(Number(fromFlag)) as { blueprint: string } | null;
+          return t ? spawnDenied(loadBlueprint(lead.path, t.blueprint), stage) : null;
+        } };
+        r = newTicket(db, { text, repo: lead.slug, blueprint, run: sh, now: now(), groom: !start, parent: parentFlag == null ? undefined : Number(parentFlag), note: noteFlag ?? undefined, from });
+        if (from) { mkdirSync(join(p.dir, "tickets", String(r.id)), { recursive: true }); writeFileSync(join(p.dir, "tickets", String(r.id), "ORIGIN.md"), `# Spawned from #${from.ticket}\n\nStage: ${(db.query("SELECT origin_stage FROM tickets WHERE id = ?").get(r.id) as any).origin_stage}\n\nReason: ${from.reason.trim()}\n`); }
         if (start && !held) terminal = startTicket(db, { dir: p.dir, repo: lead.path, id: r.id });
       });
       log(`#${r.id} ${r.title}${start && !held ? ` started${terminal ? `: agent in ${terminal}` : ""}` : held ? ` queued; not started: ${held}` : " added; the triage agent grooms it, and it starts once nothing is left to ask"}`);
@@ -743,9 +751,9 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       const open = db.query("SELECT id, terminal FROM sessions WHERE ticket = ? AND ended_at IS NULL AND terminal IS NOT NULL").all(Number(sub)) as { id: number; terminal: string }[];
       change(db, () => {
         if (failReason == null) notePublishGap(db, { repo: repoDir, id: Number(sub), now: now() });
-        r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined });
+        r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined, again: true });
       });
-      log(`#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}`);
+      log(`#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}${r.why ? `: ${r.why}` : ""}`);
       // The agent that said it's done is closed a few seconds later (it's usually the one
       // running this command, so it sees the result first). Its transcript stays in Runs.
       const ended = open.filter((s) => (db.query("SELECT ended_at FROM sessions WHERE id = ?").get(s.id) as { ended_at: string | null }).ended_at);
@@ -903,7 +911,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     } else if (cmd === "ready") {
       const repoDir = needLead(db).path;
       const rules = checkReady(db, { dir: p.dir, repo: repoDir, id: Number(sub), run: sh });
-      for (const r of rules) log(`${RULE_MARK[r.result]} ${r.rule}: ${r.detail}`);
+      for (const r of rules) log(`${RULE_MARK[r.result]} ${ruleLine(r)}`);
       return;
     } else if (cmd === "sessions") {
       const rows = db.query("SELECT s.*, (SELECT SUM(usd) FROM usage u WHERE u.session = s.id) AS usd FROM sessions s WHERE ticket = ? ORDER BY id").all(Number(sub)) as any[];

@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, readFileSync, mkdirSync, statSync, truncate
 import { basename, dirname, join } from "node:path";
 import { validateFile } from "./validate.ts";
 import { enterStage } from "./ticket.ts";
-import { closesIssue, openPr, prBody, prText, readyRules, rulesPass, VERDICT_OF_ROLE, type VerdictKind } from "./ready.ts";
+import { closesIssue, openPr, prBody, prText, readyRules, ruleLine, rulesPass, VERDICT_OF_ROLE, type VerdictKind } from "./ready.ts";
 import { closeSpace, openAgent, openTab, toolPath, withFactory, worktreePath } from "./herdr.ts";
 import { answerQuestions, finishGrooming } from "./groom.ts";
 import { commentGate } from "./comments.ts";
@@ -66,8 +66,8 @@ const spawn: Run = (argv, cwd) => {
   return { code: r.exitCode, out: (r.stdout.toString() + r.stderr.toString()).trim() };
 };
 
-type Stage = { step?: string; agent?: string; check?: string; next?: string[]; output?: string; prompt?: string; per?: "ticket" | "slice" };
-type Blueprint = { name: string; orchestrator?: string; start: string; stages: Record<string, Stage> };
+type Stage = { spawn?: "allow" | "deny"; step?: string; agent?: string; check?: string; next?: string[]; output?: string; prompt?: string; per?: "ticket" | "slice" };
+type Blueprint = { name: string; spawn?: "allow" | "deny"; orchestrator?: string; start: string; stages: Record<string, Stage> };
 
 function readYaml(repo: string, path: string) {
   const file = join(repo, ".factory", path);
@@ -269,7 +269,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   return terminal;
 }
 
-export type Factory = { attention?: { review_minutes_per_day?: number }; tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string }; levels?: Partial<Record<"low" | "medium" | "high", { output?: "pending" | "submit" }>>; format?: string }; merge_method?: "squash" | "merge" | "rebase"; pr?: { draft?: boolean }; quality_floor?: string[]; ready?: string[]; max_running?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; V2_UI?: boolean; ticket_lead?: { enabled?: unknown; idle_minutes?: number; escalate?: string[]; lead_cap?: unknown } };
+export type Factory = { attention?: { review_minutes_per_day?: number }; tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string }; levels?: Partial<Record<"low" | "medium" | "high", { output?: "pending" | "submit" }>>; format?: string }; merge_method?: "squash" | "merge" | "rebase"; pr?: { draft?: boolean }; quality_floor?: string[]; ready?: string[]; max_running?: number; max_spawned?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; V2_UI?: boolean; ticket_lead?: { enabled?: unknown; idle_minutes?: number; escalate?: string[]; lead_cap?: unknown } };
 const DEFAULT_READY = ["evidence", "holdout", "quality_floor", "review", "template", "budget"];
 export const readFactory = (repo: string): Factory => {
   const text = readYaml(repo, "factory.yaml");
@@ -406,7 +406,7 @@ function rememberStage(db: Database, o: { dir: string; t: Record<string, any>; a
     ...(o.failed ? { outcome: "failed", outcome_source: "stage-done" } : {}) });
 }
 
-export function advance(db: Database, o: { dir: string; repo: string; id: number; run?: Run; now?: string; failed?: string; opened?: boolean }) {
+export function advance(db: Database, o: { dir: string; repo: string; id: number; run?: Run; now?: string; failed?: string; opened?: boolean; again?: boolean }) {
   const run = o.run ?? sh;
   const now = o.now ?? new Date().toISOString();
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
@@ -414,6 +414,13 @@ export function advance(db: Database, o: { dir: string; repo: string; id: number
   if (!t || t.state !== "running") throw new Error(`#${o.id} isn't running`);
   const b = loadBlueprint(o.repo, t.blueprint);
   const at = t.stage as string;
+  // A stage that already ended (stage-done said so) stays as it is: a second call reports the state.
+  const last = db.query("SELECT id, started_at, ended_at FROM sessions WHERE ticket = ? ORDER BY id DESC LIMIT 1").get(o.id) as { id: number; started_at: string; ended_at: string | null } | null;
+  if (o.again && !o.opened && last?.ended_at && b.stages[at]?.agent && (db.query("SELECT stage FROM sessions WHERE id = ?").get(last.id) as { stage: string }).stage === at
+    && db.query("SELECT 1 FROM ticket_events WHERE ticket = ? AND kind = 'stage-end' AND at >= ?").get(o.id, last.started_at)) {
+    const why = t.detail ? String(t.detail).replace(/^\d+ of \d+ ready rules · /, "") : undefined;
+    return { waiting: true, stage: at, why };
+  }
   endSessions(db, { ticket: o.id, at: now, why: o.failed ? `failed: ${o.failed}` : o.opened ? "PR opened" : "stage done" });
   journal(db, { ticket: o.id, kind: "stage-end", text: `${at} ${o.failed ? `failed: ${o.failed}` : "done"}`, at: now });
   rememberStage(db, { dir: o.dir, t, at, s: b.stages[at], failed: o.failed, now });
@@ -458,6 +465,7 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
   const { run, now, b, t } = o;
   let at = o.at;
   let failed = o.failed;
+  let why: string | undefined;   // why the ticket comes back to a stage, for `factory stage-done`
   for (let hops = 0; hops < 50; hops++) {
     const stage = b.stages[at] as BlueprintStage;
     let to: string | undefined;
@@ -475,6 +483,8 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
       }
       db.query("UPDATE tickets SET retries = ? WHERE id = ?").run(retries, o.id);
       to = stage.on_fail;
+      const ev = db.query("SELECT detail FROM evidence WHERE ticket = ? AND result = 'FAIL' ORDER BY id DESC LIMIT 1").get(o.id) as { detail: string | null } | null;
+      why = `${failed}${stage.check && ev?.detail ? `: ${ev.detail}` : ""}: fix it, then run stage-done`;
       journal(db, { ticket: o.id, kind: "retry", text: `${at} failed (${failed}); back to ${to}, try ${retries}`, at: now });
     } else if (stage.requires === "ready" && stage.agent && at === o.at && !o.opened) {
       // The pr stage's agent wrote PR.md: the ready rules decide whether the PR opens now
@@ -520,10 +530,10 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
     if (!next.agent) {
       enterStage(db, o.id, title(to), null, plannedPath(b, to).map(title), now);
       if (next.requires === "ready") return tryPr(db, { dir: o.dir, repo: o.repo, id: o.id, run, now });
-      return { waiting: true, stage: to };
+      return { waiting: true, stage: to, why };
     }
     const terminal = startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run, now, blueprint: b, stage: to });
-    return { terminal, stage: to };
+    return { terminal, stage: to, why };
   }
   throw new Error("blueprint loops without an agent or a gate");
 }
@@ -563,7 +573,7 @@ export function tryPr(db: Database, o: { dir: string; repo: string; id: number; 
     const detail = `${rules.length - failing.length} of ${rules.length} ready rules · ${failing[0].rule}: ${failing[0].detail}`;
     db.query("UPDATE stages SET detail = ? WHERE ticket = ? AND ended_at IS NULL").run(detail, o.id);
     db.query("UPDATE tickets SET detail = ? WHERE id = ?").run(detail, o.id);
-    return { waiting: true, stage: t.stage, failing: failing.length };
+    return { waiting: true, stage: t.stage, failing: failing.length, why: ruleLine(failing[0]) };
   }
   // One PR per repo. A cross-repo change's bodies then name each other's PRs.
   const repos = ticketRepos(db, o.id);
@@ -574,7 +584,7 @@ export function tryPr(db: Database, o: { dir: string; repo: string; id: number; 
     if (t.detail !== detail) db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'daemon', 'no PR: the branch changes .factory/', ?, ?)").run(o.id, detail, now);
     db.query("UPDATE stages SET detail = ? WHERE ticket = ? AND ended_at IS NULL").run(detail, o.id);
     db.query("UPDATE tickets SET detail = ? WHERE id = ?").run(detail, o.id);
-    return { waiting: true, stage: t.stage, failing: 1 };
+    return { waiting: true, stage: t.stage, failing: 1, why: detail };
   }
   const prs = repos.map((r) => {
     const number = openPr(db, { id: o.id, dir: o.dir, worktree: r.worktree!, branch: r.branch!, rules, run, existing: r.pr_number,

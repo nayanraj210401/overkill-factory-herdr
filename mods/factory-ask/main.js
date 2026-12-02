@@ -7,7 +7,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, props, closeOverlay, theme, notify, run } from "herdr";
-import { cliCommand, terminalOf } from "./lib/actions.js";
+import { askArgs, cliCommand, terminalOf } from "./lib/actions.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 
 export default class FactoryAsk extends View {
@@ -42,24 +42,7 @@ export default class FactoryAsk extends View {
     this.busy = true;
     cx.notify();
     cx.spawn(async () => {
-      let args = p.args;
-      if (this.inputs.length) {
-        args = [];
-        for (let i = 0; i < p.args.length; i++) {
-          const a = p.args[i];
-          const key = typeof a === "string" && a.startsWith("@") ? a.slice(1) : null;
-          if (key) {
-            const v = (this.texts[key] ?? "").trim();
-            // An empty optional value drops it, and the flag before it: the note only lands when you wrote one.
-            if (v) args.push(v);
-            else if (i > 0 && String(p.args[i - 1]).startsWith("--")) args.pop();
-            continue;
-          }
-          args.push(a);
-        }
-      } else if (this.legacy) {
-        args = [...p.args, this.texts.input.trim()];
-      }
+      const args = askArgs(p.args, this.inputs, this.texts, this.legacy);
       const { command, args: runArgs } = cliCommand(CLI, p.root, args);
       const r = await exec(command, runArgs, { timeout: p.timeout ?? 60000 }).catch((e) => ({ code: 1, stderr: String(e) }));
       closeOverlay(p.overlay);
