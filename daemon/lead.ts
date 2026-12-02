@@ -3,7 +3,7 @@
 // them to the ticket's journal (ticket_events) and keeps a LEAD.md skeleton per ticket.
 // Off (the default): nothing is read, written or journaled.
 import type { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getMeta, listRepos, setMeta, ticketRepos } from "./db.ts";
 import { journal } from "./journal.ts";
@@ -39,6 +39,41 @@ export function leadErrors(doc: any): string[] {
     errors.push(`ticket_lead.escalate: a list of ${RISKS.join(", ")}`);
   if (c.lead_cap !== undefined && !(parseFloat(String(c.lead_cap)) > 0 && parseFloat(String(c.lead_cap)) <= 100)) errors.push("ticket_lead.lead_cap: a share of budget.per_ticket, like 10%");
   return errors;
+}
+
+// factory.yaml's text with ticket_lead.enabled set, edited in place (other lines and comments stay).
+// Handles a block (`ticket_lead:` then indented keys), a flow map (`ticket_lead: { ... }`) and no
+// ticket_lead at all.
+export function withLeadEnabled(yaml: string, on: boolean) {
+  const v = on ? "on" : "off";
+  const lines = yaml.split("\n");
+  const i = lines.findIndex((l) => /^ticket_lead:/.test(l));
+  if (i < 0) return `${yaml}${yaml && !yaml.endsWith("\n") ? "\n" : ""}ticket_lead:\n  enabled: ${v}\n`;
+  const flow = lines[i].match(/^ticket_lead:\s*\{(.*)\}\s*(#.*)?$/);
+  if (flow) {
+    const body = /\benabled:/.test(flow[1]) ? flow[1].replace(/\benabled:\s*[^,}]*?(\s*)(?=,|$)/, `enabled: ${v}$1`) : ` enabled: ${v},${flow[1]}`;
+    lines[i] = `ticket_lead: {${body}}${flow[2] ? ` ${flow[2]}` : ""}`;
+    return lines.join("\n");
+  }
+  let end = i + 1;
+  while (end < lines.length && (lines[end] === "" || /^\s/.test(lines[end]))) end++;
+  const at = lines.slice(i + 1, end).findIndex((l) => /^\s+enabled:/.test(l));
+  if (at >= 0) lines[i + 1 + at] = lines[i + 1 + at].replace(/^(\s+enabled:)\s*[^#\n]*?(\s*#.*)?$/, (_m, k, note = "") => `${k} ${v}${note}`);
+  else lines.splice(i + 1, 0, `  enabled: ${v}`);
+  return lines.join("\n");
+}
+
+// `factory config set ticket_lead.enabled on|off`: writes the lead repo's factory.yaml; refuses a result that doesn't validate.
+export function setLeadEnabled(repo: string, raw: string) {
+  if (!["on", "off", "true", "false"].includes(raw)) throw new Error(`factory config set ticket_lead.enabled: expected on or off, got ${JSON.stringify(raw ?? "")}`);
+  const file = join(repo, ".factory", "factory.yaml");
+  const before = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const on = raw === "on" || raw === "true";
+  const after = withLeadEnabled(before, on);
+  const errors = leadErrors(Bun.YAML.parse(after));
+  if (errors.length) throw new Error(`${file}: ${errors[0]}; fix it first (factory validate)`);
+  if (after !== before) writeFileSync(file, after);
+  return { file, value: on, changed: after !== before };
 }
 
 // Tokens the ticket's lead sessions spent (they are in the ticket's own total too) against the
