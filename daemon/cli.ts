@@ -57,6 +57,7 @@ import { writeRuns } from "./runs.ts";
 import { validateMetrics } from "../lib/metrics.js";
 import { learningMetrics, type LearningMetrics } from "./experiments.ts";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { recoverTick } from "./stall.ts";
 import { writeBlueprints } from "./blueprints.ts";
 import { draftSource, dryRun as replayDraft, dryRunMarkdown, loadDraft } from "./dryrun.ts";
 import { liveOverwatch, overwatch } from "./overwatch.ts";
@@ -1227,6 +1228,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         part("usage", () => recordUsage(db, log));
         part("sessions", () => watchSessions(db, p));
         part("ticket lead", () => leadTick(db, { dir: p.dir, now: now(), run: sh }));
+        part("stall recovery", () => { const lr = leadRepo(db); if (lr) change(db, () => recoverTick(db, { dir: p.dir, repo: lr.path, now: now(), run: sh, log, start: (id, stage) => startStage(db, { dir: p.dir, repo: lr.path, id, run: sh, now: now(), blueprint: loadBlueprint(lr.path, (db.query("SELECT blueprint FROM tickets WHERE id = ?").get(id) as any).blueprint), stage }) })); });
         part("recovery", () => { const l = leadRepo(db); if (l && recoveryConfig(l.path).enabled) change(db, () => { for (const r of recover(db, { dir: p.dir, repo: l.path, slug: l.slug, run: sh, now: now() })) log(`factory: recovery: ${r}`); }); });
         part("files", () => writeAll(db, p));
         part("live roster", () => writeLive(liveRoster({ run: sh, now: now(), db: (n) => (n === name ? db : undefined) })));
