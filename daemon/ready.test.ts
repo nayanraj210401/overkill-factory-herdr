@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setMeta, setRepo } from "./db.ts";
-import { advance, answer, fixStage, loadBlueprint, mergeTicket, pause, restartStage, ticketDiff, resume, sendBack, sh, startTicket, tryPr, type Run } from "./runner.ts";
+import { acceptGate, advance, answer, fixStage, loadBlueprint, mergeTicket, pause, restartStage, ticketDiff, resume, sendBack, sh, startTicket, tryPr, type Run } from "./runner.ts";
 import { openPr, prTitle, readyRules, recordVerdict, templateProblems } from "./ready.ts";
 
 const GOOD_PR = "Rate-limits login per user; nothing else changes.\n\n**What changed:** middleware.\n**Why:** brute force.\n**How it was verified:** 14 tests.\n**Risk:** low.\n";
@@ -80,7 +80,7 @@ test("evidence older than the last commit doesn't count, and an overrun budget b
   const { db, dir, run, ticket } = setup();
   db.query("INSERT INTO evidence (ticket, check_name, result, at) VALUES (7, 'C1', 'PASS', '2000-01-01T00:00:00Z')").run();
   const rules = (o = {}) => readyRules(db, { id: 7, dir, worktrees: [ticket().worktree], rules: ["evidence", "budget"], run, ...o });
-  expect(rules()[0]).toMatchObject({ result: "fail", detail: "older than the last commit: C1" });
+  expect(rules()[0]).toMatchObject({ result: "fail", detail: "older than the last commit" });
   db.query("UPDATE tickets SET tokens_in = 9000000 WHERE id = 7").run();
   expect(rules()[1]).toMatchObject({ rule: "budget", result: "fail" });
 });
@@ -257,4 +257,23 @@ test("PR title: PR.md's title comment, else the ticket title cut at 256", () => 
   const long = prTitle("Body.", "a".repeat(300)).title;
   expect(long).toBe("a".repeat(255) + "…");
   expect(prTitle("Body.", "a".repeat(256)).title).toHaveLength(256);
+});
+
+test("a research ticket at its human gate: accept finishes it, send-back reruns research with the note", () => {
+  const { db, dir, repo, run, ticket } = setup();
+  writeFileSync(join(repo, ".factory/blueprints/research.yaml"), "name: research\norchestrator: foreman\nstart: research\nstages:\n  research: { agent: researcher, output: RESEARCH.md, next: [review] }\n  review: { gate: human, on_fail: research, next: [end] }\n");
+  db.query("INSERT INTO tickets (id, title, blueprint, updated_at) VALUES (8, 'Which queue?', 'research', '2026-11-21T10:00:00Z')").run();
+  startTicket(db, { dir, repo, id: 8, run });
+  expect(() => acceptGate(db, { repo, id: 8, run })).toThrow("accept is for a ticket waiting");
+  expect(advance(db, { dir, repo, id: 8, run })).toMatchObject({ ready: true, stage: "review" });
+  const t8 = () => db.query("SELECT * FROM ticket_lead WHERE id = 8").get() as any;
+  expect(t8()).toMatchObject({ state: "ready", stage: "review", pr_number: null });
+  expect(sendBack(db, { dir, repo, id: 8, note: "Compare SQS too.", run })).toEqual({ stage: "research", terminal: "t1" });
+  expect(t8()).toMatchObject({ state: "running", stage: "research" });
+  expect(readFileSync(join(dir, "tickets/8/REVIEW.md"), "utf8")).toContain("Compare SQS too.");
+  advance(db, { dir, repo, id: 8, run });
+  expect(acceptGate(db, { repo, id: 8, run })).toEqual({ stage: "review" });
+  expect(t8().state).toBe("merged");
+  expect(() => sendBack(db, { dir, repo, id: 7, note: "x", run })).toThrow("only a ready PR goes back");
+  expect(ticket().state).toBe("running");
 });

@@ -386,6 +386,11 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      at TEXT NOT NULL, tool TEXT NOT NULL, input TEXT NOT NULL, input_bytes INTEGER NOT NULL,
      output_bytes INTEGER NOT NULL, error INTEGER NOT NULL DEFAULT 0);
    CREATE INDEX tool_calls_ticket ON tool_calls(ticket, at);`,
+  // A ticket spawned mid-stage (factory new --from): the parent, the stage it was at and why.
+  // Apart from `parent`, which means a re-request or a split part.
+  addColumn("tickets", "origin_ticket", "INTEGER"),
+  addColumn("tickets", "origin_stage", "TEXT"),
+  addColumn("tickets", "origin_reason", "TEXT"),
 ];
 
 export function open(path: string): Database {
