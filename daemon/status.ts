@@ -8,6 +8,7 @@ import { existsSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateStatus } from "../lib/status.js";
 import { leadConfig } from "./lead.ts";
+import { recoveryLog } from "./recover.ts";
 import { getMeta, leadRepo, listRepos, mergeOrder, MIGRATIONS } from "./db.ts";
 import { appCheckout } from "./globals.ts";
 import { reviewQueueCount } from "./reviews.ts";
@@ -166,6 +167,7 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
     ...(events.has(r.id) && !(["merged", "closed"].includes(r.state) && r.updated_at < settledBefore)
       ? { events: events.get(r.id)!.map((e) => ({ kind: e.kind, text: e.text, at: e.at })) } : {}),
     ...(progressOf(r) ? { progress: progressOf(r) } : {}),
+    ...(() => { const l = recoveryLog(db, r.id); return l.length ? { recovery: l } : {}; })(),
   }));
   const setup = lead ? setupField(db, lead.path) : null;
   const hold = lead ? startHold(db, lead.path, now) : null;
