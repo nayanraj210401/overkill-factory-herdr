@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { newAsk, pauseAsk, mergeAsk, budgetAsk, sendBackAsk, answerAsk, talkable, terminalOf, cloudAllAsk, cliCommand } from "../lib/actions.js";
+import { newAsk, pauseAsk, mergeAsk, budgetAsk, sendBackAsk, forceAsk, answerAsk, talkable, terminalOf, cloudAllAsk, cliCommand } from "../lib/actions.js";
 
 const ticket = (o) => ({ id: 409, title: "Bump dependencies", state: "ready", pr: { number: 511, watched: true },
   tokens: { input: 1_200_000, output: 64_000 }, budget: { input: 3_000_000, output: 200_000 }, ...o });
@@ -106,4 +106,11 @@ test("g grooms a ticket again until it starts, never while its triager runs", as
   assert.match(regroomAsk(ticket({ state: "grooming", terminal: "t4" })).error, /being groomed now/);
   assert.match(regroomAsk(ticket({ state: "running", terminal: "t4" })).error, /has started/);
   assert.deepEqual(regroomAsk(null), { error: "No ticket selected" });
+});
+
+test("f forces a started ticket into a named stage, and refuses an unstarted one", () => {
+  const a = forceAsk(ticket({ state: "running", stage: "implement" }));
+  assert.deepEqual(a.args, ["force", "409"]);
+  assert.match(a.detail, /any stage/);
+  assert.match(forceAsk(ticket({ state: "queued" })).error, /only a started ticket/);
 });
