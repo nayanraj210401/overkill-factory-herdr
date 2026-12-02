@@ -13,7 +13,7 @@ test("m asks before merging a ready ticket's PR, and runs factory merge", () => 
 
 test("m refuses a ticket with nothing to merge, without a dialog", () => {
   assert.deepEqual(mergeAsk(ticket({ state: "running", pr: null })), { error: "#409 has no PR ready to merge" });
-  assert.deepEqual(mergeAsk(ticket({ pr: null })), { error: "#409 has no PR ready to merge" });
+  assert.deepEqual(mergeAsk(ticket({ pr: null })).args, ["accept", "409"]); // ready with no PR: a research gate
   assert.deepEqual(mergeAsk(undefined), { error: "No ticket selected" });
 });
 

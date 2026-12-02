@@ -824,18 +824,39 @@ function restart(db: Database, o: { dir: string; repo: string; id: number; run: 
   return { stage: o.stage, terminal: startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, blueprint: o.b, stage: o.stage, opening: o.opening }) };
 }
 
+const gateOf = (b: Blueprint, t: { stage: string }) => {
+  const s = Object.entries(b.stages).find(([k]) => k.toLowerCase() === t.stage)?.[1] as BlueprintStage | undefined;
+  return s && !s.agent && s.gate === "human" ? s : null;
+};
+
+// `factory accept`: a ready ticket at a last human gate with no PR (research's review) is done.
+export function acceptGate(db: Database, o: { repo: string; id: number; run?: Run; now?: string }) {
+  const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
+  if (!t) throw new Error(`no ticket ${o.id}`);
+  const gate = t.state === "ready" && t.pr_number == null ? gateOf(loadBlueprint(o.repo, t.blueprint), t) : null;
+  if (!gate || !isLastGate(gate)) throw new Error(`#${o.id} is ${t.state}${t.pr_number == null ? "" : " with a PR"}; accept is for a ticket waiting at its last human gate with no PR`);
+  finishPr(db, { repo: o.repo, id: o.id, run: o.run ?? sh, now: o.now ?? new Date().toISOString(), state: "merged", why: `accepted at ${t.stage}` });
+  return { stage: t.stage };
+}
+
 // `x`: a ready PR goes back with a note. The open PR stays; the pr stage updates it.
 export function sendBack(db: Database, o: { dir: string; repo: string; id: number; note: string; run?: Run; now?: string; pr?: number }) {
   const run = o.run ?? sh;
   const now = o.now ?? new Date().toISOString();
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
   if (!t) throw new Error(`no ticket ${o.id}`);
-  if (t.state !== "ready" || t.pr_number == null) throw new Error(`#${o.id} is ${t.state}${t.pr_number == null ? " with no PR" : ""}; only a ready PR goes back`);
+  const b = t.state === "ready" ? loadBlueprint(o.repo, t.blueprint) : null;
+  // A ready ticket at a human gate with no PR (research's review): back to the gate's on_fail.
+  const gate = b && t.pr_number == null ? gateOf(b, t) : null;
+  if (t.state !== "ready" || (t.pr_number == null && !gate?.on_fail)) throw new Error(`#${o.id} is ${t.state}${t.pr_number == null ? " with no PR" : ""}; only a ready PR goes back`);
   if (!o.note.trim()) throw new Error("say what to change: factory send-back <id> <note…>");
-  const b = loadBlueprint(o.repo, t.blueprint);
+  if (gate) {
+    const undo = note(o.dir, o.id, "REVIEW.md", `Sent back by you · ${now.slice(0, 16).replace("T", " ")} · ${t.stage}`, o.note);
+    return withNote(undo, () => restart(db, { ...o, run, now, b: b!, stage: restartStage(b!, gate.on_fail!), who: `sent ${t.stage} back`, why: o.note.trim(), kind: "send-back" }));
+  }
   const number = o.pr == null ? t.pr_number : prRepo(ticketRepos(db, o.id), o.id, o.pr).pr_number;
   const undo = note(o.dir, o.id, "REVIEW.md", `Sent back by you · ${now.slice(0, 16).replace("T", " ")} · PR #${number}`, o.note);
-  return withNote(undo, () => restart(db, { ...o, run, now, b, stage: fixStage(b), who: `sent PR #${number} back`, why: o.note.trim(), kind: "send-back" }));
+  return withNote(undo, () => restart(db, { ...o, run, now, b: b!, stage: fixStage(b!), who: `sent PR #${number} back`, why: o.note.trim(), kind: "send-back" }));
 }
 
 // The PR watcher: reviewers' comments on a ready PR send it back like `x` does, by the daemon.

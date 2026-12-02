@@ -67,7 +67,7 @@ import { activeOverrides, addLesson, exportPatch, listLessons, parseValue, resto
 import { ask, chooseRepos, pick, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
 import { hardStopLog, hasHardStop } from "./guard.ts";
 import { describePlan, hcAgent, holdSuite, planSuite, runSuite, scheduledSuites, writeBenchmarks } from "./bench.ts";
-import { lockHook, advance, answer, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
+import { lockHook, advance, answer, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, acceptGate, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
 import { publishFailed, recordArtifact } from "./artifacts.ts";
 import { migrateFlowStack } from "./migrate.ts";
 import { claudeConfig, MIGRATION_META, MIGRATION_REQUEST, migrationRequest, realProbe, skipStep, setupSteps, skippedSteps, showSteps, trust, writeSetup } from "./setup.ts";
@@ -108,7 +108,9 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   stage-done <id> [--fail reason]    the stage's work is over: follow the blueprint
   budget <id> <in>[/<out>]           set a ticket's token budget: 3M, or 3M/200k
   rename <id> <title…>               change a ticket's title (STATUS.md and every list follow)
-  send-back <id> [--pr n] <note…>    a ready PR goes back to its fix stage with your note (REVIEW.md)
+  send-back <id> [--pr n] <note…>    a ready PR goes back to its fix stage with your note (REVIEW.md);
+                                     with no PR, a human gate goes back to its on_fail stage
+  accept <id>                        accept a ticket waiting at its last human gate with no PR (research)
   answer <id> <text…>                answer a parked ticket, or a grooming question ("A2: …" picks one), for scripts
   talk <id> [--json]                 a parked ticket's stage (or a grooming one's triage) starts fresh and asks you in its terminal first
   open <id> [--in <ide>] [--file <path> [--line <n>]]  open the ticket's worktree (or a file at a line) in an IDE; --in, else editors.default in config.yaml
@@ -789,6 +791,11 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       });
       log(r.children ? `#${sub}: split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.rejected ? `#${sub}: kept as one ticket` : r.answered ? `#${sub}: answered ${r.answered.map((n: number) => `Q${n}`).join(", ")}; ${r.left ? `${r.left} open` : r.started ? "groomed and started" : "groomed, queued"}`
         : `#${sub}: back to ${r.stage}${r.terminal ? `, agent in ${r.terminal}` : ""}`);
+    } else if (cmd === "accept") {
+      const repoDir = needLead(db).path;
+      let r: any = null;
+      change(db, () => { r = acceptGate(db, { repo: repoDir, id: Number(sub) }); });
+      log(`#${sub}: accepted at ${r.stage}`);
     } else if (cmd === "talk") {
       // `u` on a ticket waiting on a question with no live session: a fresh session asks you in its terminal.
       const repoDir = needLead(db).path;
