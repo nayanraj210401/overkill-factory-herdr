@@ -11,7 +11,19 @@ import { journal } from "./journal.ts";
 
 // "broken": a check the rule counts can't run (broken.ts). It doesn't block the PR, which
 // says so; gate: auto won't merge it.
-export type Rule = { rule: string; result: "pass" | "fail" | "skipped" | "broken"; detail: string };
+export type Rule = { rule: string; result: "pass" | "fail" | "skipped" | "broken"; detail: string; fix?: string };
+
+// What to do about a red rule, in a few words. Shown by `factory ready` and `factory stage-done`.
+const FIX: Record<string, (d: string) => string> = {
+  evidence: (d) => d.startsWith("failing") ? "fix the failing checks, then run them again" : "run the checks again",
+  quality_floor: () => "fix the failing check, then run the checks again",
+  budget: () => "raise the budget or drop the ticket",
+  template: () => "fix PR.md",
+  holdout: (d) => d.startsWith("hidden checks fail") ? "fix what the hidden checks found" : "ask the verify agent for a fresh verdict",
+  review: (d) => d.includes("block") ? "fix the blockers the reviewers named" : "ask the review agent for a fresh verdict",
+  cross_check: () => "run the checks again",
+};
+export const ruleLine = (r: Rule) => `${r.rule}: ${r.detail}${r.fix ? `: ${r.fix}` : ""}`;
 
 // PRD 6.3: one plain sentence first, then the fields a reviewer needs.
 const PR_FIELDS = ["What changed", "Why", "How it was verified", "Risk"];
@@ -79,7 +91,7 @@ export function readyRules(db: Database, o: { id: number; dir: string; worktrees
       const broken = brokenOf(latest);
       out.push(!latest.length ? { rule, result: "fail", detail: "no checks recorded" }
         : failing.length ? { rule, result: "fail", detail: `failing: ${failing.join(", ")}` }
-        : stale.length ? { rule, result: "fail", detail: `older than the last commit: ${stale.join(", ")}` }
+        : stale.length ? { rule, result: "fail", detail: "older than the last commit" }
         : broken.length ? { rule, result: "broken", detail: `${latest.length - broken.length} checks pass after the last commit; check broken: ${broken.join(", ")}` }
         : { rule, result: "pass", detail: `${latest.length} checks pass after the last commit` });
     } else if (rule === "quality_floor") {
@@ -111,6 +123,7 @@ export function readyRules(db: Database, o: { id: number; dir: string; worktrees
       out.push({ rule, result: "skipped", detail: "not a rule the factory knows" });
     }
   }
+  for (const r of out) if (r.result === "fail") r.fix = FIX[r.rule]?.(r.detail);
   return out;
 }
 

@@ -80,7 +80,7 @@ test("evidence older than the last commit doesn't count, and an overrun budget b
   const { db, dir, run, ticket } = setup();
   db.query("INSERT INTO evidence (ticket, check_name, result, at) VALUES (7, 'C1', 'PASS', '2000-01-01T00:00:00Z')").run();
   const rules = (o = {}) => readyRules(db, { id: 7, dir, worktrees: [ticket().worktree], rules: ["evidence", "budget"], run, ...o });
-  expect(rules()[0]).toMatchObject({ result: "fail", detail: "older than the last commit: C1" });
+  expect(rules()[0]).toMatchObject({ result: "fail", detail: "older than the last commit" });
   db.query("UPDATE tickets SET tokens_in = 9000000 WHERE id = 7").run();
   expect(rules()[1]).toMatchObject({ rule: "budget", result: "fail" });
 });
