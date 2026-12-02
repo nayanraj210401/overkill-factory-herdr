@@ -6,6 +6,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ticketOf } from "./status.ts";
 import { journal } from "./journal.ts";
+import { recoveryLog } from "./recover.ts";
 
 type Stage = { name: string; detail: string | null; started_at: string; ended_at: string | null };
 type Check = { check_name: string; result: "PASS" | "FAIL" | "BROKEN"; detail: string | null; at: string };
@@ -53,7 +54,7 @@ export function groupStages(stages: Stage[], now: string): Step[] {
   });
 }
 
-export function statusMd(t: ReturnType<typeof ticketOf>, stages: Stage[], planned: string[], now: string) {
+export function statusMd(t: ReturnType<typeof ticketOf>, stages: Stage[], planned: string[], now: string, recovery: string[] = []) {
   const steps = groupStages(stages, now);
   const names = new Set(steps.map((s) => s.name.toLowerCase()));
   return [
@@ -62,6 +63,7 @@ export function statusMd(t: ReturnType<typeof ticketOf>, stages: Stage[], planne
     ...steps.map((s) => `- ${s.open ? "now" : "done"} ${s.name} · ${Math.round(s.ms / 60000)}m${s.rounds ? ` · ${s.rounds}` : ""}${s.detail ? ` · ${s.detail}` : ""}`),
     ...planned.filter((n) => !names.has(n.toLowerCase())).map((name) => `- next ${name}`),
     "",
+    ...(recovery.length ? ["## Recovery", "", ...recovery.map((r) => `- ${r}`), ""] : []),
   ].join("\n");
 }
 
@@ -101,7 +103,7 @@ export function writeTicketFiles(db: Database, dir: string, id: number, now = ne
   const checks = db.query("SELECT check_name, result, detail, at FROM evidence WHERE ticket = ? ORDER BY id").all(id) as Check[];
   const folder = join(dir, "tickets", String(id));
   mkdirSync(folder, { recursive: true });
-  write(join(folder, "STATUS.md"), statusMd(ticketOf(row), stages, planned, now));
+  write(join(folder, "STATUS.md"), statusMd(ticketOf(row), stages, planned, now, recoveryLog(db, id).map((e) => `${e.at.slice(0, 16).replace("T", " ")} ${e.text}`)));
   const verdicts = db.query("SELECT kind, voter, result, detail, at FROM verdicts WHERE ticket = ? ORDER BY id").all(id) as Verdict[];
   write(join(folder, "EVIDENCE.md"), evidenceMd(checks, verdicts));
 }

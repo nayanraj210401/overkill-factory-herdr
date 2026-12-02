@@ -4,6 +4,7 @@
 // contract inside its transaction, so a bad write never lands.
 import { daemonLog } from "./log.ts";
 import { leadTick } from "./lead.ts";
+import { recover, recoveryConfig } from "./recover.ts";
 import { claudeChoice } from "./claude-bin.ts";
 import { homedir } from "node:os";
 import { readWorktreeFile, worktreeFiles, writeIfChanged } from "./files.ts";
@@ -105,6 +106,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   repos <id> owner/name…             the repos a ticket that hasn't started works in (the lead is always one)
   question <id> product|engineering <text…>  a grooming question (product ones go to the PO on the issue); a running ticket's agent asks in its terminal instead
   start <id>                         worktree + first stage + its agent in a herdr-core terminal
+  recover [id]                       run the recovery pass now (idle agent with output, dead terminal); the daemon runs it when factory.yaml recovery.enabled
   stage-done <id> [--fail reason]    the stage's work is over: follow the blueprint
   budget <id> <in>[/<out>]           set a ticket's token budget: 3M, or 3M/200k
   rename <id> <title…>               change a ticket's title (STATUS.md and every list follow)
@@ -745,6 +747,11 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       let terminal: string | null = null;
       change(db, () => { terminal = startTicket(db, { dir: p.dir, repo: repoDir, id: Number(sub) }); });
       log(terminal ? `#${sub} started: agent in ${terminal}` : `#${sub} started`);
+    } else if (cmd === "recover") {
+      const lead = needLead(db);
+      let acts: string[] = [];
+      change(db, () => { acts = recover(db, { dir: p.dir, repo: lead.path, slug: lead.slug, run: sh, now: now(), ...(sub ? { id: Number(sub) } : {}) }); });
+      log(acts.length ? acts.join("\n") : "nothing to recover");
     } else if (cmd === "stage-done") {
       const repoDir = needLead(db).path;
       let r: any = null;
@@ -1220,6 +1227,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         part("usage", () => recordUsage(db, log));
         part("sessions", () => watchSessions(db, p));
         part("ticket lead", () => leadTick(db, { dir: p.dir, now: now(), run: sh }));
+        part("recovery", () => { const l = leadRepo(db); if (l && recoveryConfig(l.path).enabled) change(db, () => { for (const r of recover(db, { dir: p.dir, repo: l.path, slug: l.slug, run: sh, now: now() })) log(`factory: recovery: ${r}`); }); });
         part("files", () => writeAll(db, p));
         part("live roster", () => writeLive(liveRoster({ run: sh, now: now(), db: (n) => (n === name ? db : undefined) })));
       };
