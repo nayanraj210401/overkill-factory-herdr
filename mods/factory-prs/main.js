@@ -129,7 +129,7 @@ export default class FactoryPrs extends View {
       .child(h_flex().gap(6).flex_wrap().children(CHIPS.map((c) => pill(`chip-${c}`, c, this.chips.has(c), () => this.toggle(c)))))
       .when(!!error, (el) => el.child(div().p(12).text_color(t.dim).child(error)))
       .when(!doc && !error, (el) => el.child(div().p(12).text_color(t.dim).child("No pull requests yet: the factory's PR sync hasn't written any.")))
-      .when(!!doc, (el) => el.child(h_flex().flex_1().min_h_0().gap(12)
+      .when(!!doc, (el) => el.child(h_flex().flex_1().min_h_0().items_stretch().gap(12)
         .child(list.when(!!sel, (l) => l.w(380).flex_none()).when(!sel, (l) => l.flex_1()))
         .when(!!sel, (el2) => el2.child(detail(sel)))));
   }

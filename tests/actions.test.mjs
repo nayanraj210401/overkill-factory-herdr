@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { newAsk, pauseAsk, mergeAsk, budgetAsk, sendBackAsk, forceAsk, answerAsk, talkable, terminalOf, cloudAllAsk, cliCommand } from "../lib/actions.js";
+import { newAsk, pauseAsk, mergeAsk, budgetAsk, sendBackAsk, forceAsk, answerAsk, talkable, terminalOf, cloudAllAsk, cliCommand, answerResumeAsk } from "../lib/actions.js";
 
 const ticket = (o) => ({ id: 409, title: "Bump dependencies", state: "ready", pr: { number: 511, watched: true },
   tokens: { input: 1_200_000, output: 64_000 }, budget: { input: 3_000_000, output: 200_000 }, ...o });
@@ -13,7 +13,7 @@ test("m asks before merging a ready ticket's PR, and runs factory merge", () => 
 
 test("m refuses a ticket with nothing to merge, without a dialog", () => {
   assert.deepEqual(mergeAsk(ticket({ state: "running", pr: null })), { error: "#409 has no PR ready to merge" });
-  assert.deepEqual(mergeAsk(ticket({ pr: null })), { error: "#409 has no PR ready to merge" });
+  assert.deepEqual(mergeAsk(ticket({ pr: null })).args, ["accept", "409"]); // ready with no PR: a research gate
   assert.deepEqual(mergeAsk(undefined), { error: "No ticket selected" });
 });
 
@@ -113,4 +113,13 @@ test("f forces a started ticket into a named stage, and refuses an unstarted one
   assert.deepEqual(a.args, ["force", "409"]);
   assert.match(a.detail, /any stage/);
   assert.match(forceAsk(ticket({ state: "queued" })).error, /only a started ticket/);
+});
+import { askArgs } from "../lib/actions.js";
+test("the single-box dialog (answer) sends its typed text as the last arg", () => {
+  const a = answerResumeAsk(ticket({ state: "parked" }), "use the cache");
+  assert.deepEqual(askArgs(a.args, [{ key: "input" }], { input: "  ship it " }, true), ["answer", "409", "ship it"]);
+});
+test("@key boxes fill in; an empty optional one drops itself and its flag", () => {
+  assert.deepEqual(askArgs(["new", "@goal", "--note", "@note"], [{}, {}], { goal: "g", note: "" }, false), ["new", "g"]);
+  assert.deepEqual(askArgs(["new", "@goal", "--note", "@note"], [{}, {}], { goal: "g", note: "n" }, false), ["new", "g", "--note", "n"]);
 });
