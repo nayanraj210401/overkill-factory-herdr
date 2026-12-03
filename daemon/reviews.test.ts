@@ -241,10 +241,11 @@ test("the poll reads evidence from the PR body and new-to-area from the author's
 test("teams: read once a day, a request for your team queues, teammates means your teams' members", () => {
   const s = setup('name: t\nreview: { queue: [teammates] }\n');
   const g = ghOf([
-    pr({ number: 1, author: "sam", team: "backend" }), // asks your team
+    pr({ number: 1, author: "stranger", team: "acme/backend" }), // not a member, but asks your team (org/team, as gh writes it)
     pr({ number: 2, author: "priya" }), // a member of your team
     pr({ number: 3, author: "stranger" }), // not on your teams: out
-    pr({ number: 4, author: "stranger", team: "design" }), // asks a team that isn't yours: out
+    pr({ number: 4, author: "stranger", team: "acme/design" }), // asks a team that isn't yours: out
+    pr({ number: 5, author: "stranger", team: "other/backend" }), // another org's team of the same name: out
   ], [], { teams: { backend: ["sam", "priya", ME] } });
   expect(polled(s, g.run)).toBe(2);
   expect(rows(s.db).map((r) => r.number)).toEqual([1, 2]);
