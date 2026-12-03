@@ -279,6 +279,7 @@ export function buildReviews(db: Database, now = new Date(), dir?: string) {
       checks: JSON.parse(r.checks ?? "[]"),
       budget: prBudget(db, { slug: r.repo, number: r.number, lines: r.additions + r.deletions, path: paths.get(r.repo), now }),
       ...(dir ? outcomeOf(dir, r.repo, r.number) : {}),
+      ticket: (r.ticket ?? null) as number | null,
       ...ticketFacts(db, r.ticket),
     })),
   };

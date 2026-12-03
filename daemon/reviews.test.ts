@@ -146,6 +146,12 @@ test("the built doc holds the contract: validateReviews passes, the gate comes f
   expect(doc).toMatchObject({ version: 1, source: "daemon", low_risk: { gate: "auto" } });
   expect(doc.prs.map((p) => `${p.repo}#${p.number}`).sort()).toEqual(["acme/api#88", "acme/api#90"]);
   expect(doc.prs.every((p) => p.summary === null && p.evidence === "none" && p.findings.length === 0)).toBe(true);
+  expect(doc.prs.every((p) => p.ticket === null)).toBe(true); // not started
+  s.db.query("INSERT INTO tickets (id, title, blueprint, updated_at) VALUES (10080, 'r', 'peer-review', ?)").run(T0);
+  s.db.query("UPDATE review_queue SET ticket = 10080 WHERE number = 88").run();
+  const started = buildReviews(s.db);
+  expect(validateReviews(started)).toEqual([]);
+  expect(started.prs.find((p) => p.number === 88)!.ticket).toBe(10080);
   // approved: stamped, then out of the doc and the count
   s.db.query("UPDATE review_queue SET approved_at = ? WHERE number = 90").run(T1);
   expect(buildReviews(s.db).prs.map((p) => p.number)).toEqual([88]);
