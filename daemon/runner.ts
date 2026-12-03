@@ -965,8 +965,10 @@ export function override(db: Database, o: { dir: string; repo: string; id: numbe
   if (!t.worktree || !["running", "parked", "paused", "ready"].includes(t.state)) throw new Error(`#${o.id} is ${t.state}${t.worktree ? "" : " with no worktree"}; only a started, unfinished ticket takes an override`);
   const b = loadBlueprint(o.repo, t.blueprint);
   const names = Object.keys(b.stages);
-  const to = o.stage ? names.find((n) => n.toLowerCase() === o.stage!.toLowerCase())
+  const named = o.stage ? names.find((n) => n.toLowerCase() === o.stage!.toLowerCase())
     : plannedPath(b, t.stage).find((n) => names.includes(n));
+  // A branch runs only inside its group: forcing one starts the whole group.
+  const to = names.find((n) => named && b.stages[n].parallel?.includes(named)) ?? named;
   if (!to) throw new Error(o.stage ? `${t.blueprint} has no stage "${o.stage}": ${names.join(", ")}` : `${t.stage} is the last stage; nothing to skip to`);
   const open_ = db.query("SELECT terminal FROM sessions WHERE ticket = ? AND ended_at IS NULL AND terminal IS NOT NULL").all(o.id) as { terminal: string }[];
   endSessions(db, { ticket: o.id, at: now, why: `you moved it to ${to}` });

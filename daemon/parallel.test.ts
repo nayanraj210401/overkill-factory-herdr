@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setRepo } from "./db.ts";
-import { advance, pause, resume, sh, startTicket, type Run } from "./runner.ts";
+import { advance, override, pause, resume, sh, startTicket, type Run } from "./runner.ts";
 import { recordVerdict } from "./ready.ts";
 import { gateWarnings, validateFile } from "./validate.ts";
 
@@ -135,4 +135,11 @@ test("two builders in one group get a warning", () => {
   writeFileSync(join(repo, ".factory/blueprints/two.yaml"), "name: two\nstart: g\nstages:\n  g: { parallel: [a, b], next: [end] }\n  a: { step: build }\n  b: { agent: builder }\n");
   expect(gateWarnings("blueprints/two.yaml", join(repo, ".factory/blueprints/two.yaml"))).toEqual([
     "stages.g: a and b build in parallel in the same worktree and can overwrite each other's edits; keep one builder per group"]);
+});
+
+test("forcing a ticket to a branch starts its whole group", () => {
+  const { db, dir, repo, run, ticket, openSessions } = setup();
+  expect(override(db, { dir, repo, id: 7, stage: "review", run })).toMatchObject({ stage: "checks" });
+  expect(ticket().stage).toBe("checks");
+  expect(openSessions()).toEqual(["holdout", "review"]);
 });
