@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path";
 import { whyNotTunable } from "./learn.ts";
 import { PLACEHOLDERS, templateErrors } from "./prompts.ts";
 import { featureErrors } from "./features.ts";
-import { exampleFile, FACTORY_AGENTS, isFactoryAgent } from "./agents.ts";
+import { exampleFile, FACTORY_AGENTS, isFactoryAgent, loadAgent } from "./agents.ts";
 import { skillErrors, skillFileErrors } from "./skills.ts";
 import { applySteps } from "./steps.ts";
 import { formatErrors } from "./review-format.ts";
@@ -42,7 +42,9 @@ const WORK = {
   max_retries: num, per: { enum: ["ticket", "slice"] }, requires: str, template: str, gate,
 } satisfies Record<string, Rule>;
 const SPAWN: Rule = { enum: ["allow", "deny"] }; // may an agent at this stage run factory new --from
-const STAGE: Rule = { object: { step: str, ...WORK, spawn: SPAWN, next: strs, on_fail: str, stages: "any" } };
+// `parallel`: a group stage. Its branches (stages of their own) run at once; the group's next
+// and on_fail apply once every branch is over (runner.ts startGroup).
+const STAGE: Rule = { object: { step: str, ...WORK, spawn: SPAWN, next: strs, on_fail: str, parallel: strs, stages: "any" } };
 
 export const KINDS: Record<string, Rule> = {
   factory: {
@@ -182,6 +184,31 @@ function blueprintRefs(b: any, errors: string[]) {
   for (const [id, s] of Object.entries<any>(b?.stages ?? {})) {
     for (const n of s?.next ?? []) if (n !== "end" && !ids.has(n)) errors.push(`stages.${id}.next: no stage "${n}"`);
     if (s?.on_fail && !ids.has(s.on_fail)) errors.push(`stages.${id}.on_fail: no stage "${s.on_fail}"`);
+  }
+  parallelRefs(b?.stages ?? {}, ids, errors);
+}
+
+// A group runs its branches and does no work itself; a branch is one stage of work whose way
+// on is the group's: the runner never follows a branch's own next or on_fail.
+function parallelRefs(stages: Record<string, any>, ids: Set<string>, errors: string[]) {
+  const owner = new Map<string, string>();
+  for (const [id, s] of Object.entries<any>(stages)) {
+    if (!Array.isArray(s?.parallel)) continue;
+    const at = `stages.${id}.parallel`;
+    if (s.parallel.length < 2) errors.push(`${at}: a group runs two or more branches`);
+    const work = Object.keys(WORK).filter((k) => s[k] != null);
+    if (s.step || work.length) errors.push(`stages.${id}: a group runs its branches and does no work itself (remove ${[...(s.step ? ["step"] : []), ...work].join(", ")})`);
+    if (!s.next?.length) errors.push(`stages.${id}.next: a group says where the ticket goes once every branch passes`);
+    for (const n of s.parallel) {
+      if (n === "end" || n === id || !ids.has(n)) { errors.push(`${at}: no stage "${n}"`); continue; }
+      if (owner.has(n)) errors.push(`${at}: ${n} is a branch of ${owner.get(n)} already`);
+      owner.set(n, id);
+      const br = stages[n];
+      if (Array.isArray(br?.parallel)) errors.push(`${at}: ${n} is a group; a branch is one stage`);
+      else if (!br?.agent && !br?.check && !br?.step) errors.push(`stages.${n}: a branch runs an agent or a check (agent, check or step)`);
+      for (const k of ["next", "on_fail", "gate", "requires"]) if (br?.[k] != null) errors.push(`stages.${n}.${k}: ${n} is a branch of ${id}; ${k === "next" || k === "on_fail" ? `the group's ${k} applies` : `a branch can't have a ${k}`}`);
+      if (br?.per === "slice") errors.push(`stages.${n}.per: a branch runs once; slices run one at a time`);
+    }
   }
 }
 
@@ -371,9 +398,20 @@ export function gateWarnings(path: string, file: string): string[] {
   try { doc = Bun.YAML.parse(readFileSync(file, "utf8")); } catch { return []; }
   if (kind === "factory") return doc?.maintainer?.gate != null ? ["maintainer.gate is ignored: the maintainer edits the factory's files in place, with backups, and has no PR to gate. Remove it"] : [];
   // A gate set by a shared step counts too; the repo is the folder above .factory/ (steps.ts).
-  const stages = applySteps(doc?.stages && typeof doc.stages === "object" ? doc.stages : {}, dirname(file.endsWith(path) ? file.slice(0, -path.length - 1) : dirname(file)), () => {});
-  return Object.entries<any>(stages).filter(([, s]) => s?.gate === "auto")
-    .map(([id]) => `stages.${id}.gate is auto: this stage passes without you${(stages[id].next ?? []).every((n: string) => n === "end") ? ", and ready PRs of this blueprint merge themselves" : ""}. Check this blueprint's revert rate on Home`);
+  const repo = dirname(file.endsWith(path) ? file.slice(0, -path.length - 1) : dirname(file));
+  const stages = applySteps(doc?.stages && typeof doc.stages === "object" ? doc.stages : {}, repo, () => {});
+  return [...Object.entries<any>(stages).filter(([, s]) => s?.gate === "auto")
+    .map(([id]) => `stages.${id}.gate is auto: this stage passes without you${(stages[id].next ?? []).every((n: string) => n === "end") ? ", and ready PRs of this blueprint merge themselves" : ""}. Check this blueprint's revert rate on Home`),
+    ...parallelWarnings(stages, repo)];
+}
+
+// Branches share the ticket's one worktree: two that build can edit the same files at once.
+function parallelWarnings(stages: Record<string, any>, repo: string) {
+  const role = (agent?: string) => { try { return agent ? loadAgent([repo], agent)?.role : undefined; } catch { return undefined; } };
+  return Object.entries<any>(stages).flatMap(([id, s]) => {
+    const builders = (Array.isArray(s?.parallel) ? s.parallel : []).filter((n: string) => role(stages[n]?.agent) === "build");
+    return builders.length > 1 ? [`stages.${id}: ${builders.join(" and ")} build in parallel in the same worktree and can overwrite each other's edits; keep one builder per group`] : [];
+  });
 }
 
 // Files that pass but do nothing: a repo's copy of a factory agent, of a global agent's template, or of the retired maintainer blueprint.

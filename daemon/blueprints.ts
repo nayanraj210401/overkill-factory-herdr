@@ -22,7 +22,7 @@ function shape(repo: string, name: string, counted: Record<string, number> = {})
     start: b.start as string, orchestrator: (b.orchestrator ?? null) as string | null, description: (b.description ?? null) as string | null,
     stages: Object.entries(b.stages as Record<string, any>).map(([id, s]) => ({
       id, step: s.step ?? null, agent: s.agent ?? null, role: s.agent ? loadAgent(repo, s.agent)?.role ?? null : null, check: s.check ?? null,
-      next: s.next ?? [], on_fail: s.on_fail ?? null, gate: s.gate ?? "auto", requires: s.requires ?? null, output: s.output ?? null, runs: counted[id] ?? 0,
+      next: s.next ?? [], parallel: s.parallel ?? null, on_fail: s.on_fail ?? null, gate: s.gate ?? "auto", requires: s.requires ?? null, output: s.output ?? null, runs: counted[id] ?? 0,
     })),
   };
 }

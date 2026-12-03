@@ -67,7 +67,7 @@ const spawn: Run = (argv, cwd) => {
   return { code: r.exitCode, out: (r.stdout.toString() + r.stderr.toString()).trim() };
 };
 
-type Stage = { spawn?: "allow" | "deny"; step?: string; agent?: string; check?: string; next?: string[]; output?: string; prompt?: string; per?: "ticket" | "slice" };
+type Stage = { spawn?: "allow" | "deny"; step?: string; agent?: string; check?: string; next?: string[]; output?: string; prompt?: string; per?: "ticket" | "slice"; parallel?: string[] };
 type Blueprint = { name: string; spawn?: "allow" | "deny"; orchestrator?: string; start: string; stages: Record<string, Stage> };
 
 function readYaml(repo: string, path: string) {
@@ -208,17 +208,26 @@ export function notePublishGap(db: Database, o: { repo: string; id: number; now:
 }
 
 // `opening`: what the session does before anything else, last in its brief (talk(): ask the person).
-export function startStage(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; blueprint: Blueprint; stage: string; opening?: string }) {
+// `branch`: the stage is one branch of the parallel group the ticket is in (startGroup); the
+// ticket stays in the group, and the session knows its branch (FACTORY_STAGE) for stage-done.
+export function startStage(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; blueprint: Blueprint; stage: string; opening?: string; branch?: boolean }): string | null {
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any>;
   const found = o.blueprint.stages[o.stage];
   if (!found) throw new Error(`blueprint ${o.blueprint.name} has no stage "${o.stage}"`);
+  if (found.parallel) {
+    const g = startGroup(db, { ...o, b: o.blueprint, group: o.stage });
+    if (g.open) return g.terminal;
+    // Every branch was a check and is over already: the group ends now, and the ticket goes on.
+    const r = follow(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, b: o.blueprint, t, at: o.stage, failed: g.failed });
+    return "terminal" in r ? (r.terminal as string | null) : null;
+  }
   const s = withReviewAgent(db, o.id, o.repo, found); // a review ticket runs review.agent
   const review = isReview(db, o.id);
   // per: slice: this session builds the first slice not done yet (slices.ts).
   const all = s.per === "slice" ? readSlices(o.dir, o.id) : [];
   const slice = s.per === "slice" ? sliceInHand(db, { dir: o.dir, id: o.id, stage: o.stage }) : null;
   const of = slice ? ` · slice ${all.findIndex((x) => x.key === slice.key) + 1} of ${all.length}` : "";
-  enterStage(db, o.id, title(o.stage), s.agent ? `${s.agent} agent${of}` : s.check ? `check: ${s.check}` : null, plannedPath(o.blueprint, o.stage).map(title), o.now);
+  if (!o.branch) enterStage(db, o.id, title(o.stage), s.agent ? `${s.agent} agent${of}` : s.check ? `check: ${s.check}` : null, plannedPath(o.blueprint, o.stage).map(title), o.now);
   if (!s.agent) return null; // check and gate stages are the daemon's own (D4b)
   const from = agentRepos(db, o.id, o.repo);
   const agent = loadAgent(from, s.agent);
@@ -244,7 +253,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   // A known Claude session id, so the session's row names its transcript (journal.ts).
   const cs = claudeSession(withHandoffHook(giveAccess(argvFor(use, defaults, text), agent, join(folder, ".skills", s.agent), from), o.dir, o.id, guard, readFactory(o.repo).quality_floor ?? [], [folder, ...repos.flatMap((r) => r.worktree ?? [])], share.allow), t.worktree);
   const argv = cs.argv;
-  const cmd = withFactory(argv, o.dir, { agent: s.agent, ticket: o.id, repo: workRepo }); // sessions keep the agent's own argv
+  const cmd = withFactory(argv, o.dir, { agent: s.agent, ticket: o.id, repo: workRepo, ...(o.branch ? { stage: o.stage } : {}) }); // sessions keep the agent's own argv
   const name = `f${o.id}-${o.stage}`.slice(0, 32);
   const labels = [`factory.ticket=${o.id}`, `factory.stage=${o.stage}`];
   // The ticket's first worktree stage: the other repos' shell tabs join its space with it.
@@ -407,7 +416,61 @@ function rememberStage(db: Database, o: { dir: string; t: Record<string, any>; a
     ...(o.failed ? { outcome: "failed", outcome_source: "stage-done" } : {}) });
 }
 
-export function advance(db: Database, o: { dir: string; repo: string; id: number; run?: Run; now?: string; failed?: string; opened?: boolean; again?: boolean }) {
+// A parallel group (`parallel: [a, b]`): every branch starts now, side by side in the ticket's
+// worktree, while the ticket stays in the group. Agent branches get a session each; check
+// branches run here, once the agents are going. `open`: branches still running.
+function startGroup(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; b: Blueprint; group: string }) {
+  const branches = o.b.stages[o.group].parallel!;
+  enterStage(db, o.id, title(o.group), `${branches.length} in parallel: ${branches.join(", ")}`, plannedPath(o.b, o.group).map(title), o.now);
+  db.query("DELETE FROM branches WHERE ticket = ?").run(o.id);
+  for (const id of branches) db.query("INSERT INTO branches (ticket, grp, stage) VALUES (?, ?, ?)").run(o.id, o.group, id);
+  const terminals = branches.filter((id) => !o.b.stages[id].check)
+    .map((id) => startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, blueprint: o.b, stage: id, branch: true }));
+  const terminal = terminals[0] ?? null;
+  const worktree = (db.query("SELECT worktree FROM ticket_lead WHERE id = ?").get(o.id) as { worktree: string }).worktree;
+  for (const id of branches.filter((id) => o.b.stages[id].check)) {
+    const check = o.b.stages[id].check!;
+    const ok = runCheck(db, { id: o.id, repo: o.repo, worktree, check, run: o.run, now: o.now, dir: o.dir });
+    endBranch(db, { id: o.id, group: o.group, branch: id, failed: ok ? null : `${check} check failed`, now: o.now });
+  }
+  const open = (db.query("SELECT COUNT(*) AS n FROM branches WHERE ticket = ? AND done_at IS NULL").get(o.id) as { n: number }).n;
+  return { terminal, open, failed: open ? null : joinGroup(db, o.id) };
+}
+
+function endBranch(db: Database, o: { id: number; group: string; branch: string; failed: string | null; now: string }) {
+  db.query("UPDATE branches SET failed = ?, done_at = ? WHERE ticket = ? AND stage = ?").run(o.failed, o.now, o.id, o.branch);
+  journal(db, { ticket: o.id, kind: "stage-end", text: `${o.branch} ${o.failed ? `failed: ${o.failed}` : "done"} (in ${o.group})`, at: o.now });
+}
+
+// Every branch is over: the group passes when none failed, else fails once with every failure.
+function joinGroup(db: Database, id: number) {
+  const rows = db.query("SELECT stage, failed FROM branches WHERE ticket = ? ORDER BY rowid").all(id) as { stage: string; failed: string | null }[];
+  db.query("DELETE FROM branches WHERE ticket = ?").run(id);
+  const fails = rows.filter((r) => r.failed);
+  return fails.length ? fails.map((r) => `${r.stage}: ${r.failed}`).join("; ") : null;
+}
+
+// One agent branch of the group the ticket is in is over: `branch` names it (the session's
+// FACTORY_STAGE, or the watcher's session), or the one branch still running. Its session ends
+// and its verdict is kept; the last branch to end joins the group.
+function finishBranch(db: Database, o: { dir: string; repo: string; id: number; b: Blueprint; t: Record<string, any>; group: string; branch?: string; failed?: string; now: string }) {
+  const open = (db.query("SELECT stage FROM branches WHERE ticket = ? AND done_at IS NULL ORDER BY rowid").all(o.id) as { stage: string }[]).map((r) => r.stage);
+  if (o.branch && !open.includes(o.branch)) throw new Error(`#${o.id}: ${o.branch} isn't running in ${o.group}${open.length ? ` (still running: ${open.join(", ")})` : ""}`);
+  const branch = o.branch ?? (open.length === 1 ? open[0] : null);
+  if (!branch) throw new Error(`#${o.id} is in ${o.group}, which runs ${open.join(", ")} in parallel: say which is done (factory stage-done ${o.id} --stage <name>)`);
+  const s = o.b.stages[branch];
+  for (const x of db.query("SELECT id FROM sessions WHERE ticket = ? AND stage = ? AND ended_at IS NULL").all(o.id, branch) as { id: number }[])
+    endSessions(db, { ticket: o.id, id: x.id, at: o.now, why: o.failed ? `failed: ${o.failed}` : "branch done" });
+  rememberStage(db, { dir: o.dir, t: o.t, at: branch, s, failed: o.failed, now: o.now });
+  const verdict = o.failed ? null : stageVerdict(db, { dir: o.dir, repo: o.repo, id: o.id, stage: branch, s, now: o.now });
+  endBranch(db, { id: o.id, group: o.group, branch, failed: o.failed ?? verdict?.failed ?? null, now: o.now });
+  const undo = verdict?.undo ?? (() => {});
+  const left = open.length - 1;
+  return left ? { joined: false as const, branch, left, undo } : { joined: true as const, branch, failed: joinGroup(db, o.id), undo };
+}
+
+// `branch`: in a parallel group, the branch whose session is over (finishBranch).
+export function advance(db: Database, o: { dir: string; repo: string; id: number; run?: Run; now?: string; failed?: string; opened?: boolean; again?: boolean; branch?: string }) {
   const run = o.run ?? sh;
   const now = o.now ?? new Date().toISOString();
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
@@ -422,6 +485,20 @@ export function advance(db: Database, o: { dir: string; repo: string; id: number
     const why = t.detail ? String(t.detail).replace(/^\d+ of \d+ ready rules · /, "") : undefined;
     return { waiting: true, stage: at, why };
   }
+  // In a parallel group, a branch ending only moves the ticket on once it is the last one.
+  let undoBranch = () => {};
+  if (b.stages[at]?.parallel) {
+    const j = finishBranch(db, { dir: o.dir, repo: o.repo, id: o.id, b, t, group: at, branch: o.branch, failed: o.failed, now });
+    if (!j.joined) return { waiting: true, stage: at, branch: j.branch, left: j.left };
+    undoBranch = j.undo;
+    o = { ...o, failed: j.failed ?? undefined };
+  }
+  return withNote(undoBranch, () => leave(db, { ...o, run, now, t, b, at }));
+}
+
+// The stage the ticket is in is over (a whole group, once its branches are): follow the blueprint.
+function leave(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; failed?: string; opened?: boolean; t: Record<string, any>; b: Blueprint; at: string }) {
+  const { run, now, t, b, at } = o;
   endSessions(db, { ticket: o.id, at: now, why: o.failed ? `failed: ${o.failed}` : o.opened ? "PR opened" : "stage done" });
   journal(db, { ticket: o.id, kind: "stage-end", text: `${at} ${o.failed ? `failed: ${o.failed}` : "done"}`, at: now });
   rememberStage(db, { dir: o.dir, t, at, s: b.stages[at], failed: o.failed, now });
@@ -505,6 +582,13 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
       return { ready: true, stage: at };
     }
     const next = b.stages[to] as BlueprintStage;
+    if (next.parallel) {
+      const g = startGroup(db, { dir: o.dir, repo: o.repo, id: o.id, run, now, b, group: to });
+      if (g.open) return { terminal: g.terminal, stage: to };
+      at = to; // every branch was a check: the group is over already
+      failed = g.failed;
+      continue;
+    }
     if (next.check) {
       enterStage(db, o.id, title(to), `check: ${next.check}`, plannedPath(b, to).map(title), now);
       at = to;
@@ -833,7 +917,7 @@ export function finishPr(db: Database, o: { repo: string; id: number; run: Run; 
 // note, so a check hands over to its on_fail stage, and anything else to the start.
 export function restartStage(b: Blueprint, at: string | null) {
   const s = at ? (b.stages[at] as BlueprintStage | undefined) : undefined;
-  if (s?.agent) return at!;
+  if (s?.agent || s?.parallel) return at!; // a group starts all its branches again
   if (s?.check && s.on_fail && b.stages[s.on_fail]?.agent) return s.on_fail;
   return b.start;
 }

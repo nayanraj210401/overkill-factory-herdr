@@ -393,6 +393,11 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
   addColumn("tickets", "origin_reason", "TEXT"),
   // The pr stage's red tries in a row; the third sends the ticket back to verify.
   `ALTER TABLE tickets ADD COLUMN pr_tries INTEGER NOT NULL DEFAULT 0;`,
+  // Parallel groups (runner.ts startGroup): the branches of the group a ticket is in, each
+  // with how it ended. A group passes once every row is done with no failure.
+  `CREATE TABLE branches (
+     ticket INTEGER NOT NULL REFERENCES tickets(id), grp TEXT NOT NULL, stage TEXT NOT NULL,
+     failed TEXT, done_at TEXT, PRIMARY KEY (ticket, stage));`,
 ];
 
 export function open(path: string): Database {
