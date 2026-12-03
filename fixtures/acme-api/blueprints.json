@@ -73,6 +73,7 @@
           "next": [
             "verify"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,
@@ -128,6 +129,7 @@
           "next": [
             "end"
           ],
+          "parallel": null,
           "on_fail": "fix",
           "gate": "auto",
           "requires": null,
@@ -241,6 +243,7 @@
           "next": [
             "verify"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,
@@ -301,6 +304,7 @@
           "next": [
             "review"
           ],
+          "parallel": null,
           "on_fail": "implement",
           "gate": "auto",
           "requires": null,
@@ -361,6 +365,7 @@
           "next": [
             "pr"
           ],
+          "parallel": null,
           "on_fail": "implement",
           "gate": "auto",
           "requires": null,
@@ -421,6 +426,7 @@
           "next": [
             "merge"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": "ready",
@@ -481,6 +487,7 @@
           "next": [
             "end"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "human",
           "requires": null,
@@ -604,6 +611,7 @@
           "next": [
             "verify"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,
@@ -664,6 +672,7 @@
           "next": [
             "pr"
           ],
+          "parallel": null,
           "on_fail": "implement",
           "gate": "auto",
           "requires": null,
@@ -724,6 +733,7 @@
           "next": [
             "merge"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": "ready",
@@ -783,6 +793,7 @@
           "next": [
             "end"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "human",
           "requires": null,
@@ -905,6 +916,7 @@
             "plan",
             "implement"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,
@@ -965,6 +977,7 @@
           "next": [
             "implement"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,
@@ -1025,6 +1038,7 @@
           "next": [
             "verify"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,
@@ -1085,6 +1099,7 @@
           "next": [
             "holdout"
           ],
+          "parallel": null,
           "on_fail": "implement",
           "gate": "auto",
           "requires": null,
@@ -1145,6 +1160,7 @@
           "next": [
             "review"
           ],
+          "parallel": null,
           "on_fail": "implement",
           "gate": "auto",
           "requires": null,
@@ -1205,6 +1221,7 @@
           "next": [
             "pr"
           ],
+          "parallel": null,
           "on_fail": "implement",
           "gate": "auto",
           "requires": null,
@@ -1265,6 +1282,7 @@
           "next": [
             "merge"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": "ready",
@@ -1325,6 +1343,7 @@
           "next": [
             "end"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "human",
           "requires": null,
@@ -1448,6 +1467,7 @@
           "next": [
             "verify"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,
@@ -1506,6 +1526,7 @@
           "next": [
             "review"
           ],
+          "parallel": null,
           "on_fail": "maintain",
           "gate": "auto",
           "requires": null,
@@ -1564,6 +1585,7 @@
           "next": [
             "pr"
           ],
+          "parallel": null,
           "on_fail": "maintain",
           "gate": "auto",
           "requires": null,
@@ -1621,6 +1643,7 @@
           "next": [
             "merge"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": "ready",
@@ -1677,6 +1700,7 @@
           "next": [
             "end"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "human",
           "requires": null,
@@ -1792,6 +1816,7 @@
           "next": [
             "story"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,
@@ -1812,6 +1837,7 @@
           "next": [
             "review"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,
@@ -1832,6 +1858,7 @@
           "next": [
             "verify"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,
@@ -1852,6 +1879,7 @@
           "next": [
             "post"
           ],
+          "parallel": null,
           "on_fail": "review",
           "gate": "auto",
           "requires": null,
@@ -1872,6 +1900,7 @@
           "next": [
             "end"
           ],
+          "parallel": null,
           "on_fail": null,
           "gate": "auto",
           "requires": null,

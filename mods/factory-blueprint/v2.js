@@ -193,7 +193,8 @@ export class BlueprintV2 {
       const on = i === this.at;
       const tone = r.you ? t.ansi5 : r.check ? t.muted : r.grooming ? t.dim : t.accent;
       const runs = r.runs ? `${r.runs} run${r.runs === 1 ? "" : "s"}${r.pct != null ? ` · ${r.pct}%` : ""} · ${took(r.median_s)}` : "no runs this week";
-      return h_flex().id(`st-${r.id}`).h(ROW).flex_none().px(10).gap(10).items_center().rounded(8).cursor_pointer().border(1)
+      // A parallel group's branches sit indented under it, side by side in time.
+      return h_flex().id(`st-${r.id}`).h(ROW).flex_none().px(10).when(Boolean(r.branchOf), (el) => el.ml(28)).gap(10).items_center().rounded(8).cursor_pointer().border(1)
         .border_color(on ? t.accent : t.background).bg(on ? t.selected : t.background).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { this.at = i; this.handle.focus(); cx.notify(); })
         .child(h_flex().size(24).flex_none().rounded_full().border(r.check ? 1 : 2).when(Boolean(r.check), (el) => el.border_dashed()).border_color(tone)
@@ -305,7 +306,7 @@ export class BlueprintV2 {
         .children(usedByEl ? [usedByEl] : []).child(actions);
     }
     if (!sel) return box.child(div().text_color(t.dim).child(b?.draftOnly ? "A pending request drafts this blueprint; it has no stages yet." : "Pick a stage."));
-    const runsBy = sel.grooming ? "the triage agent" : sel.you ? "you" : sel.requires === "ready" ? `the ready rules${sel.agent ? `, then the ${sel.agent} agent` : ""}` : sel.check ? `a ${sel.check} check, no agent` : sel.agent ? `the ${sel.agent} agent` : "the daemon";
+    const runsBy = sel.grooming ? "the triage agent" : sel.parallel ? `${sel.parallel.join(", ")}, at once in the ticket's worktree` : sel.you ? "you" : sel.requires === "ready" ? `the ready rules${sel.agent ? `, then the ${sel.agent} agent` : ""}` : sel.check ? `a ${sel.check} check, no agent` : sel.agent ? `the ${sel.agent} agent` : "the daemon";
     const pct = passPct(sel);
     const recent = (sel.recent ?? []).map((r) => h_flex().gap(8).text_size(12)
       .child(div().w(44).flex_none().text_color(t.dim).child(`#${r.ticket}`))

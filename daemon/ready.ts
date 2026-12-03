@@ -42,9 +42,13 @@ export const VERDICT_OF_ROLE: Record<string, VerdictKind> = { verify: "holdout",
 
 // `factory verdict`: a checker or reviewer agent reports. The vote is the open
 // session's agent's unless --by names another voter.
-export function recordVerdict(db: Database, o: { id: number; kind: VerdictKind; result: "PASS" | "FAIL"; detail: string | null; by?: string | null; now: string }) {
+// `stage`: the session's own stage (FACTORY_STAGE), so a verdict from one branch of a parallel
+// group goes on that branch's session, not on whichever sibling started last.
+export function recordVerdict(db: Database, o: { id: number; kind: VerdictKind; result: "PASS" | "FAIL"; detail: string | null; by?: string | null; now: string; stage?: string }) {
   if (!db.query("SELECT 1 FROM ticket_lead WHERE id = ?").get(o.id)) throw new Error(`no ticket ${o.id}`);
-  const s = db.query("SELECT id, agent FROM sessions WHERE ticket = ? AND ended_at IS NULL ORDER BY id DESC LIMIT 1").get(o.id) as { id: number; agent: string | null } | null;
+  const latest = (stage: string | null) => db.query(`SELECT id, agent FROM sessions WHERE ticket = ? AND ended_at IS NULL${stage ? " AND stage = ?" : ""} ORDER BY id DESC LIMIT 1`)
+    .get(...(stage ? [o.id, stage] : [o.id])) as { id: number; agent: string | null } | null;
+  const s = (o.stage ? latest(o.stage) : null) ?? latest(null);
   const voter = o.by ?? s?.agent ?? "you";
   db.query("INSERT INTO verdicts (ticket, session, kind, voter, result, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(o.id, s?.id ?? null, o.kind, voter, o.result, o.detail, o.now);

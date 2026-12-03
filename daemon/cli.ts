@@ -108,7 +108,9 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   question <id> product|engineering <text…>  a grooming question (product ones go to the PO on the issue); a running ticket's agent asks in its terminal instead
   start <id>                         worktree + first stage + its agent in a herdr-core terminal
   recover [id]                       run the recovery pass now (idle agent with output, dead terminal); the daemon runs it when factory.yaml recovery.enabled
-  stage-done <id> [--fail reason]    the stage's work is over: follow the blueprint
+  stage-done <id> [--fail reason] [--stage branch]
+                                     the stage's work is over: follow the blueprint (in a
+                                     parallel group, --stage names the branch; a session knows its own)
   skip <id>                          you skip the current stage; the next one starts (logged)
   force <id> <Stage> [why…]          you move a started ticket to any stage of its blueprint (logged)
   budget <id> <in>[/<out>]           set a ticket's token budget: 3M, or 3M/200k
@@ -296,6 +298,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   const next = flag(args, "next");
   const repoPath = flag(args, "path");
   const failReason = flag(args, "fail");
+  const stageFlag = flag(args, "stage") ?? undefined;
   const budgetFlag = flag(args, "budget");
   const budgetDayFlag = flag(args, "budget-day");
   const mergeFlag = flag(args, "merge");
@@ -632,7 +635,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       if (!Number.isInteger(Number(sub)) || (kind !== "holdout" && kind !== "review") || (r !== "PASS" && r !== "FAIL"))
         throw new Error("usage: factory verdict <id> holdout|review pass|fail [detail…] [--by voter]");
       let voter = "";
-      change(db, () => { voter = recordVerdict(db, { id: Number(sub), kind, result: r, detail: detail.join(" ") || null, by, now: now() }); });
+      change(db, () => { voter = recordVerdict(db, { id: Number(sub), kind, result: r, detail: detail.join(" ") || null, by, now: now(), stage: process.env.FACTORY_TICKET === sub ? process.env.FACTORY_STAGE : undefined }); });
       log(`#${sub}: ${kind} ${r} from ${voter}`);
     } else if (cmd === "artifact") {
       // Best-effort sharing (artifacts.ts): the agent says where it published, or that it couldn't.
@@ -767,9 +770,11 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       const open = db.query("SELECT id, terminal FROM sessions WHERE ticket = ? AND ended_at IS NULL AND terminal IS NOT NULL").all(Number(sub)) as { id: number; terminal: string }[];
       change(db, () => {
         if (failReason == null) notePublishGap(db, { repo: repoDir, id: Number(sub), now: now() });
-        r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined, again: true });
+        // In a parallel group, the branch this session runs (startStage sets FACTORY_STAGE).
+        const branch = stageFlag ?? (process.env.FACTORY_TICKET === sub ? process.env.FACTORY_STAGE : undefined);
+        r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined, again: true, branch });
       });
-      log(`#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}${r.why ? `: ${r.why}` : ""}`);
+      log(`#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.left ? `${r.branch} done; ${r.stage} waits on ${r.left} more` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}${r.why ? `: ${r.why}` : ""}`);
       // The agent that said it's done is closed a few seconds later (it's usually the one
       // running this command, so it sees the result first). Its transcript stays in Runs.
       const ended = open.filter((s) => (db.query("SELECT ended_at FROM sessions WHERE id = ?").get(s.id) as { ended_at: string | null }).ended_at);
@@ -1554,7 +1559,7 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     } catch (e) { log(`factory: #${s.ticket}: ${(e as Error).message}`); }
     if (!gone) continue;
     try {
-      change(db, () => advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run }));
+      change(db, () => advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run, branch: s.stage }));
       log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; advanced`);
     } catch (e) {
       log(`factory: #${s.ticket}: ${(e as Error).message}`);
