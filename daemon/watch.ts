@@ -11,6 +11,7 @@ import { reviewRoundsLeft } from "./away.ts";
 import { closeRound, openRound, writeBrief } from "./round.ts";
 import { prejudge } from "./prejudge.ts";
 import { journal } from "./journal.ts";
+import { prConflict } from "./recover.ts";
 import { setWork, ticketRepos, type TicketRepo } from "./db.ts";
 import { ciOf } from "../lib/prs.js";
 
@@ -63,6 +64,8 @@ export function prComments(run: Run, slug: string, pr: number) {
 // with a note to rebase. Three tries per ticket, then it parks: a conflict the builder can't
 // settle is a person's call.
 const CONFLICT_TRIES = 3;
+// The ref a PR's branch is merged into: origin's default branch, develop when git can't say.
+const baseRef = (run: Run, worktree: string) => run(["git", "-C", worktree, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).out.trim() || "origin/develop";
 export const conflictNote = (name: string, base: string | null) =>
   `${name} has merge conflicts with ${base ?? "its base branch"}. Rebase this branch on ${base ?? "the base branch"} (git fetch, then git rebase), resolve every conflict keeping both sides' intent, run the affected tests, and push with --force-with-lease. Change nothing else.`;
 
@@ -107,8 +110,12 @@ export function watchPrs(db: Database, o: { dir: string; repo: string; me: strin
         const tried = conflicts.length ? (db.query("SELECT COUNT(*) AS n FROM ticket_events WHERE ticket = ? AND kind = 'conflict'").get(id) as { n: number }).n : 0;
         if (!count && conflicts.length) {
           const on = conflicts.map((p) => name(p.r)).join(", ");
-          const note = conflicts.map((p) => conflictNote(name(p.r), null)).join("\n\n");
-          const park = tried >= CONFLICT_TRIES ? `${on} still conflicts after ${CONFLICT_TRIES} rebase tries` : reviewRoundsLeft(db, o.repo, id) <= 0 ? `merge conflicts on ${on}; away.review_rounds is used up while you're away` : undefined;
+          // Recovery on: it names the clashing files, tells the builder to merge the base in, and has its own cap.
+          const rec = prConflict(db, { repo: o.repo, slug: repos.find((r) => r.lead === 1)?.repo ?? repos[0].repo, id, run: o.run, now: o.now, on,
+            worktrees: conflicts.filter((p) => p.r.worktree).map((p) => ({ worktree: p.r.worktree!, base: baseRef(o.run, p.r.worktree!) })) });
+          if (rec && "parked" in rec) return void out.push({ id, event: "merge conflicts, parked" });
+          const note = rec?.note ?? conflicts.map((p) => conflictNote(name(p.r), null)).join("\n\n");
+          const park = rec ? undefined : tried >= CONFLICT_TRIES ? `${on} still conflicts after ${CONFLICT_TRIES} rebase tries` : reviewRoundsLeft(db, o.repo, id) <= 0 ? `merge conflicts on ${on}; away.review_rounds is used up while you're away` : undefined;
           journal(db, { ticket: id, kind: "conflict", text: `${on}: merge conflicts${park ? `; parked: ${park}` : ", sent back to rebase"}`, at: o.now });
           reviewBack(db, { dir: o.dir, repo: o.repo, id, run: o.run, now: o.now, park, text: note, heading: `merge conflicts on ${on} · ${o.now.slice(0, 16).replace("T", " ")}` });
           return void out.push({ id, event: `merge conflicts${park ? ", parked" : ""}` });

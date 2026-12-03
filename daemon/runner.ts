@@ -1,6 +1,7 @@
 // The graph runner's first half: a ticket gets its own worktree (a Herdr worktree
 // space when the app runs), enters its blueprint's first stage, and that stage's
 // agent starts in a tab there, or in a free-floating herdr-core terminal.
+import { staleEvidence } from "./recover.ts";
 import type { Database } from "bun:sqlite";
 import { giveAccess, withSkillsLine } from "./skills.ts";
 import { appendFileSync, existsSync, readFileSync, mkdirSync, statSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
@@ -579,6 +580,11 @@ export function tryPr(db: Database, o: { dir: string; repo: string; id: number; 
     // Red again and again is stale evidence, as a rule: the third try runs verify afresh.
     const tries = (t.pr_tries as number) + 1;
     if (tries >= PR_TRIES) {
+      // Evidence older than the last commit: with recovery on, each trip back through verify is counted and capped.
+      if (failing.some((r) => r.rule === "evidence" && /older than/.test(r.detail))) {
+        const slug = ticketRepos(db, o.id).find((r) => r.lead === 1)?.repo ?? "";
+        if (staleEvidence(db, { repo: o.repo, slug, id: o.id, run, now, why: detail }) === "parked") return { waiting: true, stage: t.stage, failing: failing.length, why: ruleLine(failing[0]) };
+      }
       const back = backToVerify(db, { ...o, run, now, t, why: detail });
       if (back) return back;
     }
