@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateReviews, parseOutcome, parseReviews, shapeReviews, splitFindings, reviewCount, riskLevel, findingsTally, age, approveAsk, label, key, fitText } from "../lib/reviews.js";
+import { validateReviews, parseOutcome, parseReviews, shapeReviews, splitFindings, reviewCount, riskLevel, findingsTally, age, approveAsk, startAsk, label, key, fitText } from "../lib/reviews.js";
 import { keyAction } from "../lib/keys.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/acme-api/reviews.json", import.meta.url), "utf8"));
@@ -135,4 +135,17 @@ test("a budget is checked, and a PR that doesn't fit reads '⚠ may not fit' wit
   assert.equal(fitText({ ...p, budget: undefined }), null);
   p.budget.fits = "no";
   assert.match(validateReviews(doc)[0], /budget/);
+});
+
+test("start review: runs when it fits; may-not-fit offers anyway, story only and wait", () => {
+  const p = { ...structuredClone(fixture.prs[0]), ticket: null, budget: undefined };
+  assert.deepEqual(startAsk(p).args, ["review", "run", "acme/api#88"]);
+  assert.match(startAsk(p, "wait").error, /fits/);
+  const tight = { ...p, budget: { used: 9, limit: 10, estimate: 5, fits: false, short_by: 4, over: "the 5h window" } };
+  assert.deepEqual(startAsk(tight).args, ["review", "run", "acme/api#88", "--anyway"]);
+  assert.deepEqual(startAsk(tight, "story").args, ["review", "run", "acme/api#88", "--story-only", "--anyway"]);
+  assert.equal(startAsk(tight, "wait").wait, true);
+  assert.equal(startAsk(tight, "wait").args, undefined);
+  assert.match(startAsk({ ...p, ticket: 10080 }).error, /already started/);
+  assert.match(startAsk(undefined).error, /No PR/);
 });
