@@ -196,7 +196,7 @@ export function recover(db: Database, o: { dir: string; repo: string; slug: stri
       advance(db, { dir: o.dir, repo: o.repo, id: t.id, run: o.run, now: o.now });
       o.run(["hc", "kill", s.terminal]);
     } else {
-      endSessions(db, { ticket: t.id, at: o.now, why: "terminal gone", id: s.id });
+      endSessions(db, { ticket: t.id, at: o.now, why: "terminal gone", id: s.id, outcome: "gone" });
       restart(db, { dir: o.dir, repo: o.repo, id: t.id, run: o.run, now: o.now, b, stage: key, who: "restarted the stage: its terminal died", why: text, by: "recovery", kind: "recovery-restart",
         opening: "Your terminal died and this is a restart. Read HANDOFF.md, SLICES.md and `git log` in the worktree to see what is done, and carry on from there; do not redo finished work." });
     }

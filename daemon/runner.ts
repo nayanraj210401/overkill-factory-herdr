@@ -424,6 +424,12 @@ function rememberStage(db: Database, o: { dir: string; t: Record<string, any>; a
     ...(o.failed ? { outcome: "failed", outcome_source: "stage-done" } : {}) });
 }
 
+// The stage's output file in the ticket's folder, when the blueprint names one and it is there: a run's `output`.
+function producedFile(dir: string, id: number, output?: string | null) {
+  const f = output ? join(dir, "tickets", String(id), output) : null;
+  return f && existsSync(f) ? f : null;
+}
+
 // An agent stage whose output file is missing or empty when the agent says it's done, exits or goes
 // idle (#10075). Never parks. The first time, the stage restarts in a fresh session with Write and
 // Bash granted ("retried"); the second, a DEGRADED placeholder takes the file's place and the ticket
@@ -493,7 +499,7 @@ function finishBranch(db: Database, o: { dir: string; repo: string; id: number; 
   if (!branch) throw new Error(`#${o.id} is in ${o.group}, which runs ${open.join(", ")} in parallel: say which is done (factory stage-done ${o.id} --stage <name>)`);
   const s = o.b.stages[branch];
   for (const x of db.query("SELECT id FROM sessions WHERE ticket = ? AND stage = ? AND ended_at IS NULL").all(o.id, branch) as { id: number }[])
-    endSessions(db, { ticket: o.id, id: x.id, at: o.now, why: o.failed ? `failed: ${o.failed}` : "branch done" });
+    endSessions(db, { ticket: o.id, id: x.id, at: o.now, why: o.failed ? `failed: ${o.failed}` : "branch done", outcome: o.failed ? "failed" : "done", output: producedFile(o.dir, o.id, s.output) });
   rememberStage(db, { dir: o.dir, t: o.t, at: branch, s, failed: o.failed, now: o.now });
   const verdict = o.failed ? null : stageVerdict(db, { dir: o.dir, repo: o.repo, id: o.id, stage: branch, s, now: o.now });
   endBranch(db, { id: o.id, group: o.group, branch, failed: o.failed ?? verdict?.failed ?? null, now: o.now });
@@ -534,7 +540,7 @@ export function advance(db: Database, o: { dir: string; repo: string; id: number
 // The stage the ticket is in is over (a whole group, once its branches are): follow the blueprint.
 function leave(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; failed?: string; opened?: boolean; t: Record<string, any>; b: Blueprint; at: string }) {
   const { run, now, t, b, at } = o;
-  endSessions(db, { ticket: o.id, at: now, why: o.failed ? `failed: ${o.failed}` : o.opened ? "PR opened" : "stage done" });
+  endSessions(db, { ticket: o.id, at: now, why: o.failed ? `failed: ${o.failed}` : o.opened ? "PR opened" : "stage done", outcome: o.failed ? "failed" : "done", output: producedFile(o.dir, o.id, b.stages[at]?.output) });
   journal(db, { ticket: o.id, kind: "stage-end", text: `${at} ${o.failed ? `failed: ${o.failed}` : "done"}`, at: now });
   rememberStage(db, { dir: o.dir, t, at, s: b.stages[at], failed: o.failed, now });
   // Review comments the stage handled: each needs a verdict; an escalation stops for you.
