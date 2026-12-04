@@ -80,6 +80,7 @@ import { EXCLUDE_LINE, MEMORY_FILE, keepLocal, trackedFactory, trackedWarning } 
 import { listMemories, memoryLine, pruneMemories, recall, remember, setOutcome, settleMemories, type Memory } from "./memory.ts";
 import { eventLine, journal, ticketEvents } from "./journal.ts";
 import { emitOnce, listEvents, routeEvents, type FactoryEvent } from "./events.ts";
+import { warnBudgets, warnPlan } from "./warn.ts";
 import { CHUNK_DAYS, hitLine, indexTranscripts, pruneChunks, recallHits } from "./recall.ts";
 import { digestOf, runDigest, runDueDigest, setDigest } from "./digest.ts";
 import { checkUpdate, runUpdate } from "./update.ts";
@@ -1783,6 +1784,11 @@ function runAll(interval: number, log: (s: string) => void) {
         // Notes for Overwatch and the maintainer that their terminals haven't had yet (busy, or not running).
         for (const agent of SESSIONS) deliverToGlobal(db, agent, { run: sh, now: new Date().toISOString(), terminal: () => live(agent), name });
         wakeMaintainer(db, name, log);
+        // Budget and plan-window warnings (warn.ts): one event each, before the limit.
+        try {
+          const wl = leadRepo(db);
+          if (wl) { const at = new Date().toISOString(); change(db, () => { warnBudgets(db, { repo: wl.path, now: at }); warnPlan(db, { repo: wl.path, now: at }); }); }
+        } catch (e) { log(`factory ${name}: budget warnings: ${(e as Error).message}`); }
         // Observer events (events.ts): each to its ticket's lead, or to Overwatch, which then wakes if it isn't running.
         try { routeEvents(db, { run: sh, now: new Date().toISOString() }); }
         catch (e) { log(`factory ${name}: routing events: ${(e as Error).message}`); }
