@@ -9,6 +9,7 @@ import { getMeta, listRepos, setMeta, ticketRepos } from "./db.ts";
 import { agentRepos, loadAgent } from "./agents.ts";
 import { deliverToRepoAgents } from "./ask.ts";
 import { digestBlock } from "./digest.ts";
+import { emit } from "./events.ts";
 import { withFactory } from "./herdr.ts";
 import { claudeSession, endSessions, journal, journalSessionStart } from "./journal.ts";
 import { liveTerminals } from "./live.ts";
@@ -158,6 +159,7 @@ export function leadTick(db: Database, o: { dir: string; now: string; run: Run }
     if (!isIdle({ status: live.get(s.terminal)!.status, lastTokenAt: last, now: o.now, idleMinutes: cfg.idle_minutes })) continue;
     if (db.query("SELECT 1 FROM ticket_events WHERE kind = 'lead-idle' AND session = ? AND at >= ?").get(s.id, last)) continue;
     journal(db, { ticket: s.ticket, session: s.id, kind: "lead-idle", text: `${s.stage} agent silent for ${cfg.idle_minutes}+ minutes (last tokens ${last})`, ref: `session:${s.id}`, at: o.now });
+    emit(db, { ticket: s.ticket, session: s.id, kind: "run-idle", text: `${s.stage} agent silent for ${cfg.idle_minutes}+ minutes`, ref: `session:${s.id}`, at: o.now });
     const tr = ticketRepos(db, s.ticket)[0];
     if (tr) routeToLead(db, { id: s.ticket, repo: tr.repo, run: o.run, now: o.now, text: `The ${s.stage} agent of #${s.ticket} has been silent for ${cfg.idle_minutes}+ minutes. Look at its terminal and unstick it.` });
   }
