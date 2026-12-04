@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { repoPrecedence, globalPrecedence, fileBadge, globalFiles, repoChoices, leadOf, maintainerAsk, newUIRow } from "../lib/configfiles.js";
+import { repoPrecedence, globalPrecedence, fileBadge, globalFiles, repoChoices, leadOf, maintainerAsk, newUIRow, fileTag, repoGroups, schemaLine } from "../lib/configfiles.js";
 
 const o = { home: "/h/.factory", checkout: "/src", lead: null };
 const other = { ...o, lead: "/p/api" };
@@ -95,4 +95,52 @@ test("the New UI row shows config.yaml's value, and says so when the factory's o
   assert.deepEqual(newUIRow({ account: false, factory: true, repo: "nayan/irctc-mcp" }), { on: false, note: "irctc-mcp's factory.yaml sets it on; that wins here" });
   assert.deepEqual(newUIRow({ account: true, factory: false, repo: null }), { on: true, note: "this factory's factory.yaml sets it off; that wins here" });
   assert.deepEqual(newUIRow(null), { on: false, note: null });
+});
+
+// ---- the repo Files list: tags and groups
+
+test("a file's tag is quiet unless it differs: global, edited, overrides, not used; own files carry none", () => {
+  const lead = repoPrecedence("agents/builder.md", o);
+  const same = fileBadge(lead, { ...lead.others[0], text: "x" }, "x");
+  const edited = fileBadge(lead, { ...lead.others[0], text: "x" }, "y");
+  const prompt = repoPrecedence("prompts/stage.md", o);
+  const over = fileBadge(prompt, { ...prompt.others[0], text: "a" }, "a");
+  const unused = fileBadge(repoPrecedence("agents/maintainer.md", o), null, null);
+  assert.deepEqual(fileTag(same), { kind: "global", label: "global" });
+  assert.deepEqual(fileTag(edited), { kind: "edited", label: "edited" });
+  assert.deepEqual(fileTag(over), { kind: "overrides", label: "overrides" });
+  assert.deepEqual(fileTag(unused), { kind: "unused", label: "not used" });
+  assert.deepEqual(fileTag(undefined), { kind: "own", label: null });
+});
+
+test("repoGroups: SETTINGS, BLUEPRINTS, STEPS, AGENTS, PROMPTS in order, sorted, the rest under OTHER", () => {
+  const f = (path) => ({ path, language: "yaml" });
+  const files = ["prompts/stage.md", "agents/b.md", "agents/a.md", "factory.yaml", "steps/build.yaml", "blueprints/quick.yaml", "triggers/t.yaml"].map(f);
+  const g = repoGroups(files, {});
+  assert.deepEqual(g.map((x) => x.name), ["SETTINGS", "BLUEPRINTS", "STEPS", "AGENTS", "PROMPTS", "OTHER"]);
+  assert.deepEqual(g.find((x) => x.name === "AGENTS").files.map((x) => x.path), ["agents/a.md", "agents/b.md"]);
+  assert.equal(g[0].files[0].path, "factory.yaml");
+});
+
+test("repoGroups with only-differ keeps edited, overrides and not-used, and drops empty groups", () => {
+  const f = (path) => ({ path, language: "yaml" });
+  const badge = (b, note = null) => ({ badge: b, tone: "dim", note });
+  const badges = {
+    "steps/build.yaml": badge("from global example"),
+    "agents/a.md": badge("from global example", "differs from global example"),
+    "prompts/stage.md": badge("overrides built-in"),
+    "agents/maintainer.md": badge("not used"),
+  };
+  const files = ["factory.yaml", "steps/build.yaml", "agents/a.md", "agents/maintainer.md", "prompts/stage.md"].map(f);
+  const g = repoGroups(files, badges, true);
+  assert.deepEqual(g.map((x) => [x.name, x.files.map((y) => y.tag.label)]), [["AGENTS", ["edited", "not used"]], ["PROMPTS", ["overrides"]]]);
+  assert.equal(repoGroups(files, badges, false).flatMap((x) => x.files).length, 5);
+  assert.deepEqual(repoGroups([], {}, true), []);
+});
+
+test("schemaLine: running, passes, or the problem count", () => {
+  assert.equal(schemaLine({}).tone, "dim");
+  assert.deepEqual(schemaLine({ "factory.yaml": [], "a.md": [] }), { text: "✓ Schema passes", tone: "done" });
+  assert.deepEqual(schemaLine({ "factory.yaml": ["x", "y"], "a.md": [] }), { text: "✗ 2 problems", tone: "blocked" });
+  assert.equal(schemaLine({}, false), null);
 });
