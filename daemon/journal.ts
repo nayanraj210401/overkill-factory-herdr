@@ -24,11 +24,11 @@ const cap = (s: string, n: number) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 
-// One event. Nothing about no ticket (an ask about none) is journaled.
-export function journal(db: Database, e: NewEvent) {
-  if (e.ticket == null || !e.text.trim()) return;
-  db.query("INSERT INTO ticket_events (ticket, session, kind, text, ref, at) VALUES (?, ?, ?, ?, ?, ?)")
-    .run(e.ticket, e.session ?? null, e.kind, cap(e.text, MAX_EVENT), e.ref ?? null, e.at);
+// One event; returns its id. Nothing about no ticket (an ask about none) is journaled.
+export function journal(db: Database, e: NewEvent): number | null {
+  if (e.ticket == null || !e.text.trim()) return null;
+  return Number(db.query("INSERT INTO ticket_events (ticket, session, kind, text, ref, at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(e.ticket, e.session ?? null, e.kind, cap(e.text, MAX_EVENT), e.ref ?? null, e.at).lastInsertRowid);
 }
 
 // Ends a ticket's open sessions (or one), each with a session-end event saying why, and indexes

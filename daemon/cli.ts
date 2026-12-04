@@ -78,6 +78,7 @@ import { getMeta, leadRepo, listRepos, needLead, setRepo, setWork, ticketRepos }
 import { EXCLUDE_LINE, MEMORY_FILE, keepLocal, trackedFactory, trackedWarning } from "./local.ts";
 import { listMemories, memoryLine, pruneMemories, recall, remember, setOutcome, settleMemories, type Memory } from "./memory.ts";
 import { eventLine, journal, ticketEvents } from "./journal.ts";
+import { emitOnce, routeEvents } from "./events.ts";
 import { CHUNK_DAYS, hitLine, indexTranscripts, pruneChunks, recallHits } from "./recall.ts";
 import { digestOf, runDigest, runDueDigest, setDigest } from "./digest.ts";
 import { checkUpdate, runUpdate } from "./update.ts";
@@ -258,6 +259,19 @@ function wakeMaintainer(db: Database, name: string, log: (s: string) => void) {
     m = startMaintainer({ db, run: sh, now: new Date().toISOString(), name }); // starts a terminal: no write lock held
     log(`factory ${name}: the maintainer started in ${m.terminal} for the requests waiting`);
   } catch (e) { log(`factory ${name}: starting the maintainer: ${(e as Error).message}`); }
+}
+
+// Every tick: notes waiting for Overwatch (observer events, say) while no Overwatch runs start
+// one, at most every 10 minutes, like the maintainer's.
+function wakeOverwatch(db: Database, name: string, log: (s: string) => void) {
+  if (!openAsks(db, "overwatch").some((a) => !a.delivered_at) || liveOverwatch(sh)) return;
+  const last = getMeta(db, "overwatch_woken_at");
+  if (last && Date.now() - Date.parse(last) < 600_000) return;
+  setMeta(db, "overwatch_woken_at", new Date().toISOString());
+  try {
+    const r = overwatch({ run: sh, now: new Date().toISOString() }); // starts a terminal: no write lock held
+    log(`factory ${name}: overwatch started in ${r.terminal} for the notes waiting`);
+  } catch (e) { log(`factory ${name}: starting overwatch: ${(e as Error).message}`); }
 }
 
 export function paths(name: string, home = factoryHome()) {
@@ -1566,6 +1580,7 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     } catch (e) { log(`factory: #${s.ticket}: ${(e as Error).message}`); }
     if (!gone) continue;
     try {
+      change(db, () => { emitOnce(db, { ticket: s.ticket, session: s.id, kind: "run-ended", text: `${s.stage} session ${s.id} ended: ${stopped ? "hard stop" : state === "exited" ? "terminal exited" : "shell returned"}`, ref: `session:${s.id}`, at: nowIso }); });
       let out = "ok";
       change(db, () => { out = settleOutput(db, { dir: p.dir, repo: repoDir, id: s.ticket, run }); if (out !== "retried") advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run, branch: s.stage }); });
       log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; ${out === "retried" ? "no output file, retrying once" : "advanced"}`);
@@ -1688,6 +1703,10 @@ function runAll(interval: number, log: (s: string) => void) {
         // Notes for Overwatch and the maintainer that their terminals haven't had yet (busy, or not running).
         for (const agent of SESSIONS) deliverToGlobal(db, agent, { run: sh, now: new Date().toISOString(), terminal: () => live(agent), name });
         wakeMaintainer(db, name, log);
+        // Observer events (events.ts): each to its ticket's lead, or to Overwatch, which then wakes if it isn't running.
+        try { routeEvents(db, { run: sh, now: new Date().toISOString() }); }
+        catch (e) { log(`factory ${name}: routing events: ${(e as Error).message}`); }
+        wakeOverwatch(db, name, log);
         // Notes for repo agents whose session wasn't live (or busy) when they were asked.
         deliverToRepoAgents(db, { run: sh, now: new Date().toISOString(), name });
         const lead = leadRepo(db);

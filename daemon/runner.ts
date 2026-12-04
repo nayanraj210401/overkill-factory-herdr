@@ -38,6 +38,7 @@ import { agentRepos, factoryMap, loadAgent, type AgentRepos } from "./agents.ts"
 import { briefNotes, deliveredInBrief, notesForBrief } from "./ask.ts";
 import { classify, EVIDENCE_OF, fileRepair, repairs, type CheckResult } from "./broken.ts";
 import { factoryChanges, LOCAL_REASON } from "./local.ts";
+import { emit } from "./events.ts";
 import { claudeSession, endSessions, journal, journalSessionStart } from "./journal.ts";
 import { digestBlock, writeMemoryFile } from "./digest.ts";
 import { closeChat } from "./chat.ts";
@@ -543,7 +544,10 @@ function leave(db: Database, o: { dir: string; repo: string; id: number; run: Ru
   try { touched = t.worktree ? forbiddenTouched(db, { repo: o.repo, worktree: t.worktree, run }) : []; } catch (e) { unchecked = (e as Error).message; }
   // A worker the guard stopped (daemon/guard.ts) parks the ticket, whatever else it did.
   const hit = takeHardStop(hardStopLog(o.dir, o.id));
-  if (hit) db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'guard', 'hard stop hit', ?, ?)").run(o.id, hit, now);
+  if (hit) {
+    db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'guard', 'hard stop hit', ?, ?)").run(o.id, hit, now);
+    emit(db, { ticket: o.id, kind: "hard-stop", text: `hard stop in ${at}: ${hit}`, at: now });
+  }
   // A ticket at its budget stops here, at the stage boundary, not mid-edit.
   const use = budgetUse(t as any, budgetCap(db, o.repo));
   const round = gate ? null : roundUse(db, o.repo, t as any);
