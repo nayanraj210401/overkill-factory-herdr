@@ -13,7 +13,7 @@ import { enterStage } from "./ticket.ts";
 import { getMeta, listRepos, needLead, repoOf, type Repo } from "./db.ts";
 import { LOCAL_IDS } from "./intake.ts";
 import { capsOf, readTriggers, runningByTrigger, withinCaps } from "./triggers.ts";
-import { argvFor, loadBlueprint, readFactory, startTicket, type Run } from "./runner.ts";
+import { argvFor, JUDGMENT_ANSWER, loadBlueprint, readFactory, startTicket, type Run } from "./runner.ts";
 import { agentRepos, factoryMap, loadAgent } from "./agents.ts";
 import { briefNotes, deliveredInBrief, notesForBrief } from "./ask.ts";
 import { mayStart } from "./away.ts";
@@ -132,7 +132,7 @@ export function startGrooming(db: Database, o: { dir: string; repo: string; id: 
 // `factory pick <id> <blueprint>`: grooming's choice, yours to change until it starts.
 export function pick(db: Database, o: { repo: string; id: number; blueprint: string; now: string }) {
   const t = ticket(db, o.id);
-  if (t.worktree || !["queued", "grooming"].includes(t.state)) throw new Error(`#${o.id} has started; its blueprint is set`);
+  if (["merged", "closed"].includes(t.state)) throw new Error(`#${o.id} is ${t.state}; its blueprint is set`);
   const g = grooming(o.repo);
   if (!g.blueprints.includes(o.blueprint)) throw new Error(`"${o.blueprint}" isn't a blueprint grooming may pick: ${g.blueprints.join(", ")}`);
   loadBlueprint(o.repo, o.blueprint); // it must parse
@@ -250,7 +250,8 @@ export function answerQuestions(db: Database, o: { dir: string; repo: string; id
   const open = openQuestions(db, o.id);
   const done: Question[] = [];
   const given = new Map<number, string>();
-  for (const a of parseAnswers(o.text)) {
+  const judged = o.text === JUDGMENT_ANSWER; // "judgment": every open question is the agent's call
+  for (const a of judged ? open.map((q) => ({ n: q.n, text: o.text })) : parseAnswers(o.text)) {
     const q = a.n == null ? open.find((x) => !done.includes(x)) : open.find((x) => x.n === a.n);
     if (!q || done.includes(q)) continue;
     db.query("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ? WHERE ticket = ? AND n = ?").run(a.text, o.by, o.now, o.id, q.n);
@@ -306,6 +307,23 @@ function each(db: Database, ids: number[], start: (id: number) => unknown, log?:
   return ok;
 }
 
+// A ticket whose blueprint the repo lacks never starts. The repo's only groomable blueprint
+// stands in for it; with several, the ticket parks and says which exist, instead of failing every tick.
+function haveBlueprint(db: Database, o: { dir: string; repo: string; now: string }, w: { id: number; blueprint: string }): string | null {
+  if (existsSync(join(o.repo, ".factory", "blueprints", `${w.blueprint}.yaml`)) || w.blueprint === "default") return w.blueprint;
+  const have = grooming(o.repo).blueprints;
+  if (have.length === 1) {
+    db.query("UPDATE tickets SET blueprint = ?, updated_at = ? WHERE id = ?").run(have[0], o.now, w.id);
+    db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'daemon', ?, ?)").run(w.id, `blueprint "${w.blueprint}" isn't in this repo; runs ${have[0]}, its only one`, o.now);
+    return have[0];
+  }
+  const why = `This repo has no "${w.blueprint}" blueprint. It has: ${have.join(", ") || "none"}. Pick one: factory pick ${w.id} <blueprint>`;
+  db.query("UPDATE tickets SET state = 'parked', needs_kind = 'parked', needs_text = ?, updated_at = ? WHERE id = ?").run(why, o.now, w.id);
+  db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'daemon', ?, ?)").run(w.id, `parked: no "${w.blueprint}" blueprint in this repo`, o.now);
+  journal(db, { ticket: w.id, kind: "parked", text: why, at: o.now });
+  return null;
+}
+
 // Groomed tickets start oldest first while fewer than max_running tickets run.
 export function startGroomed(db: Database, o: { dir: string; repo: string; run: Run; now: string; log?: (s: string) => void }) {
   const max = readFactory(o.repo).max_running ?? 3;
@@ -315,7 +333,9 @@ export function startGroomed(db: Database, o: { dir: string; repo: string; run: 
   // A trigger's concurrency caps its own tickets: one at its cap waits, and the next ticket starts.
   const waiting = withinCaps(
     (db.query("SELECT id, blueprint, trigger_name AS trigger FROM tickets WHERE state = 'queued' AND groomed_at IS NOT NULL ORDER BY groomed_at, id").all() as { id: number; blueprint: string; trigger: string | null }[])
-      .filter((w) => mayStart(db, o.repo, w.blueprint)), runningByTrigger(db), capsOf(readTriggers(o.repo).triggers),
+      .map((w) => ({ ...w, blueprint: haveBlueprint(db, o, w) }))
+      .filter((w) => w.blueprint !== null)
+      .filter((w) => mayStart(db, o.repo, w.blueprint as string)), runningByTrigger(db), capsOf(readTriggers(o.repo).triggers),
   ).slice(0, Math.max(0, max - running));
   return each(db, waiting.map((w) => w.id), (id) => startTicket(db, { dir: o.dir, repo: o.repo, id, run: o.run, now: o.now }), o.log);
 }

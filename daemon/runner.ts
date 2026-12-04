@@ -1,13 +1,14 @@
 // The graph runner's first half: a ticket gets its own worktree (a Herdr worktree
 // space when the app runs), enters its blueprint's first stage, and that stage's
 // agent starts in a tab there, or in a free-floating herdr-core terminal.
+import { staleEvidence } from "./recover.ts";
 import type { Database } from "bun:sqlite";
 import { giveAccess, withSkillsLine } from "./skills.ts";
 import { appendFileSync, existsSync, readFileSync, mkdirSync, statSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { validateFile } from "./validate.ts";
 import { enterStage } from "./ticket.ts";
-import { closesIssue, openPr, prBody, prText, readyRules, rulesPass, VERDICT_OF_ROLE, type VerdictKind } from "./ready.ts";
+import { closesIssue, openPr, prBody, prText, readyRules, ruleLine, rulesPass, VERDICT_OF_ROLE, type VerdictKind } from "./ready.ts";
 import { closeSpace, openAgent, openTab, toolPath, withFactory, worktreePath } from "./herdr.ts";
 import { answerQuestions, finishGrooming } from "./groom.ts";
 import { commentGate } from "./comments.ts";
@@ -66,8 +67,8 @@ const spawn: Run = (argv, cwd) => {
   return { code: r.exitCode, out: (r.stdout.toString() + r.stderr.toString()).trim() };
 };
 
-type Stage = { step?: string; agent?: string; check?: string; next?: string[]; output?: string; prompt?: string; per?: "ticket" | "slice" };
-type Blueprint = { name: string; orchestrator?: string; start: string; stages: Record<string, Stage> };
+type Stage = { spawn?: "allow" | "deny"; step?: string; agent?: string; check?: string; next?: string[]; output?: string; prompt?: string; per?: "ticket" | "slice"; parallel?: string[] };
+type Blueprint = { name: string; spawn?: "allow" | "deny"; orchestrator?: string; start: string; stages: Record<string, Stage> };
 
 function readYaml(repo: string, path: string) {
   const file = join(repo, ".factory", path);
@@ -207,17 +208,26 @@ export function notePublishGap(db: Database, o: { repo: string; id: number; now:
 }
 
 // `opening`: what the session does before anything else, last in its brief (talk(): ask the person).
-export function startStage(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; blueprint: Blueprint; stage: string; opening?: string }) {
+// `branch`: the stage is one branch of the parallel group the ticket is in (startGroup); the
+// ticket stays in the group, and the session knows its branch (FACTORY_STAGE) for stage-done.
+export function startStage(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; blueprint: Blueprint; stage: string; opening?: string; branch?: boolean }): string | null {
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any>;
   const found = o.blueprint.stages[o.stage];
   if (!found) throw new Error(`blueprint ${o.blueprint.name} has no stage "${o.stage}"`);
+  if (found.parallel) {
+    const g = startGroup(db, { ...o, b: o.blueprint, group: o.stage });
+    if (g.open) return g.terminal;
+    // Every branch was a check and is over already: the group ends now, and the ticket goes on.
+    const r = follow(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, b: o.blueprint, t, at: o.stage, failed: g.failed });
+    return "terminal" in r ? (r.terminal as string | null) : null;
+  }
   const s = withReviewAgent(db, o.id, o.repo, found); // a review ticket runs review.agent
   const review = isReview(db, o.id);
   // per: slice: this session builds the first slice not done yet (slices.ts).
   const all = s.per === "slice" ? readSlices(o.dir, o.id) : [];
   const slice = s.per === "slice" ? sliceInHand(db, { dir: o.dir, id: o.id, stage: o.stage }) : null;
   const of = slice ? ` · slice ${all.findIndex((x) => x.key === slice.key) + 1} of ${all.length}` : "";
-  enterStage(db, o.id, title(o.stage), s.agent ? `${s.agent} agent${of}` : s.check ? `check: ${s.check}` : null, plannedPath(o.blueprint, o.stage).map(title), o.now);
+  if (!o.branch) enterStage(db, o.id, title(o.stage), s.agent ? `${s.agent} agent${of}` : s.check ? `check: ${s.check}` : null, plannedPath(o.blueprint, o.stage).map(title), o.now);
   if (!s.agent) return null; // check and gate stages are the daemon's own (D4b)
   const from = agentRepos(db, o.id, o.repo);
   const agent = loadAgent(from, s.agent);
@@ -243,7 +253,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   // A known Claude session id, so the session's row names its transcript (journal.ts).
   const cs = claudeSession(withHandoffHook(giveAccess(argvFor(use, defaults, text), agent, join(folder, ".skills", s.agent), from), o.dir, o.id, guard, readFactory(o.repo).quality_floor ?? [], [folder, ...repos.flatMap((r) => r.worktree ?? [])], share.allow), t.worktree);
   const argv = cs.argv;
-  const cmd = withFactory(argv, o.dir, { agent: s.agent, ticket: o.id, repo: workRepo }); // sessions keep the agent's own argv
+  const cmd = withFactory(argv, o.dir, { agent: s.agent, ticket: o.id, repo: workRepo, at: o.stage, ...(o.branch ? { stage: o.stage } : {}) }); // sessions keep the agent's own argv
   const name = `f${o.id}-${o.stage}`.slice(0, 32);
   const labels = [`factory.ticket=${o.id}`, `factory.stage=${o.stage}`];
   // The ticket's first worktree stage: the other repos' shell tabs join its space with it.
@@ -269,7 +279,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   return terminal;
 }
 
-export type Factory = { attention?: { review_minutes_per_day?: number }; tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string }; levels?: Partial<Record<"low" | "medium" | "high", { output?: "pending" | "submit" }>>; format?: string }; merge_method?: "squash" | "merge" | "rebase"; pr?: { draft?: boolean }; quality_floor?: string[]; ready?: string[]; max_running?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; V2_UI?: boolean; ticket_lead?: { enabled?: unknown; idle_minutes?: number; escalate?: string[]; lead_cap?: unknown } };
+export type Factory = { attention?: { review_minutes_per_day?: number }; tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string }; levels?: Partial<Record<"low" | "medium" | "high", { output?: "pending" | "submit" }>>; format?: string }; merge_method?: "squash" | "merge" | "rebase"; pr?: { draft?: boolean }; quality_floor?: string[]; ready?: string[]; max_running?: number; max_spawned?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; V2_UI?: boolean; recovery?: { enabled?: unknown; idle_minutes?: number; max_attempts?: number; actions?: string[]; budget?: { done_percent?: number; factor?: number; ceiling?: string } }; ticket_lead?: { enabled?: unknown; idle_minutes?: number; escalate?: string[]; lead_cap?: unknown } };
 const DEFAULT_READY = ["evidence", "holdout", "quality_floor", "review", "template", "budget"];
 export const readFactory = (repo: string): Factory => {
   const text = readYaml(repo, "factory.yaml");
@@ -406,7 +416,61 @@ function rememberStage(db: Database, o: { dir: string; t: Record<string, any>; a
     ...(o.failed ? { outcome: "failed", outcome_source: "stage-done" } : {}) });
 }
 
-export function advance(db: Database, o: { dir: string; repo: string; id: number; run?: Run; now?: string; failed?: string; opened?: boolean }) {
+// A parallel group (`parallel: [a, b]`): every branch starts now, side by side in the ticket's
+// worktree, while the ticket stays in the group. Agent branches get a session each; check
+// branches run here, once the agents are going. `open`: branches still running.
+function startGroup(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; b: Blueprint; group: string }) {
+  const branches = o.b.stages[o.group].parallel!;
+  enterStage(db, o.id, title(o.group), `${branches.length} in parallel: ${branches.join(", ")}`, plannedPath(o.b, o.group).map(title), o.now);
+  db.query("DELETE FROM branches WHERE ticket = ?").run(o.id);
+  for (const id of branches) db.query("INSERT INTO branches (ticket, grp, stage) VALUES (?, ?, ?)").run(o.id, o.group, id);
+  const terminals = branches.filter((id) => !o.b.stages[id].check)
+    .map((id) => startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, blueprint: o.b, stage: id, branch: true }));
+  const terminal = terminals[0] ?? null;
+  const worktree = (db.query("SELECT worktree FROM ticket_lead WHERE id = ?").get(o.id) as { worktree: string }).worktree;
+  for (const id of branches.filter((id) => o.b.stages[id].check)) {
+    const check = o.b.stages[id].check!;
+    const ok = runCheck(db, { id: o.id, repo: o.repo, worktree, check, run: o.run, now: o.now, dir: o.dir });
+    endBranch(db, { id: o.id, group: o.group, branch: id, failed: ok ? null : `${check} check failed`, now: o.now });
+  }
+  const open = (db.query("SELECT COUNT(*) AS n FROM branches WHERE ticket = ? AND done_at IS NULL").get(o.id) as { n: number }).n;
+  return { terminal, open, failed: open ? null : joinGroup(db, o.id) };
+}
+
+function endBranch(db: Database, o: { id: number; group: string; branch: string; failed: string | null; now: string }) {
+  db.query("UPDATE branches SET failed = ?, done_at = ? WHERE ticket = ? AND stage = ?").run(o.failed, o.now, o.id, o.branch);
+  journal(db, { ticket: o.id, kind: "stage-end", text: `${o.branch} ${o.failed ? `failed: ${o.failed}` : "done"} (in ${o.group})`, at: o.now });
+}
+
+// Every branch is over: the group passes when none failed, else fails once with every failure.
+function joinGroup(db: Database, id: number) {
+  const rows = db.query("SELECT stage, failed FROM branches WHERE ticket = ? ORDER BY rowid").all(id) as { stage: string; failed: string | null }[];
+  db.query("DELETE FROM branches WHERE ticket = ?").run(id);
+  const fails = rows.filter((r) => r.failed);
+  return fails.length ? fails.map((r) => `${r.stage}: ${r.failed}`).join("; ") : null;
+}
+
+// One agent branch of the group the ticket is in is over: `branch` names it (the session's
+// FACTORY_STAGE, or the watcher's session), or the one branch still running. Its session ends
+// and its verdict is kept; the last branch to end joins the group.
+function finishBranch(db: Database, o: { dir: string; repo: string; id: number; b: Blueprint; t: Record<string, any>; group: string; branch?: string; failed?: string; now: string }) {
+  const open = (db.query("SELECT stage FROM branches WHERE ticket = ? AND done_at IS NULL ORDER BY rowid").all(o.id) as { stage: string }[]).map((r) => r.stage);
+  if (o.branch && !open.includes(o.branch)) throw new Error(`#${o.id}: ${o.branch} isn't running in ${o.group}${open.length ? ` (still running: ${open.join(", ")})` : ""}`);
+  const branch = o.branch ?? (open.length === 1 ? open[0] : null);
+  if (!branch) throw new Error(`#${o.id} is in ${o.group}, which runs ${open.join(", ")} in parallel: say which is done (factory stage-done ${o.id} --stage <name>)`);
+  const s = o.b.stages[branch];
+  for (const x of db.query("SELECT id FROM sessions WHERE ticket = ? AND stage = ? AND ended_at IS NULL").all(o.id, branch) as { id: number }[])
+    endSessions(db, { ticket: o.id, id: x.id, at: o.now, why: o.failed ? `failed: ${o.failed}` : "branch done" });
+  rememberStage(db, { dir: o.dir, t: o.t, at: branch, s, failed: o.failed, now: o.now });
+  const verdict = o.failed ? null : stageVerdict(db, { dir: o.dir, repo: o.repo, id: o.id, stage: branch, s, now: o.now });
+  endBranch(db, { id: o.id, group: o.group, branch, failed: o.failed ?? verdict?.failed ?? null, now: o.now });
+  const undo = verdict?.undo ?? (() => {});
+  const left = open.length - 1;
+  return left ? { joined: false as const, branch, left, undo } : { joined: true as const, branch, failed: joinGroup(db, o.id), undo };
+}
+
+// `branch`: in a parallel group, the branch whose session is over (finishBranch).
+export function advance(db: Database, o: { dir: string; repo: string; id: number; run?: Run; now?: string; failed?: string; opened?: boolean; again?: boolean; branch?: string; from?: string }) {
   const run = o.run ?? sh;
   const now = o.now ?? new Date().toISOString();
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
@@ -414,6 +478,29 @@ export function advance(db: Database, o: { dir: string; repo: string; id: number
   if (!t || t.state !== "running") throw new Error(`#${o.id} isn't running`);
   const b = loadBlueprint(o.repo, t.blueprint);
   const at = t.stage as string;
+  // A stage that already ended (stage-done said so) stays as it is: a second call reports the state.
+  const last = db.query("SELECT id, started_at, ended_at FROM sessions WHERE ticket = ? ORDER BY id DESC LIMIT 1").get(o.id) as { id: number; started_at: string; ended_at: string | null } | null;
+  if (o.again && !o.opened && last?.ended_at && b.stages[at]?.agent && (db.query("SELECT stage FROM sessions WHERE id = ?").get(last.id) as { stage: string }).stage === at
+    && db.query("SELECT 1 FROM ticket_events WHERE ticket = ? AND kind = 'stage-end' AND at >= ?").get(o.id, last.started_at)) {
+    const why = t.detail ? String(t.detail).replace(/^\d+ of \d+ ready rules · /, "") : undefined;
+    return { waiting: true, stage: at, why };
+  }
+  // A repeat from an agent whose stage is over (the ticket moved on): absorbed, the new stage is not its to end.
+  if (o.from && o.from !== at && !b.stages[at]?.parallel?.includes(o.from)) return { waiting: true, stage: at, why: `${o.from} is already done; the ticket is at ${at}` };
+  // In a parallel group, a branch ending only moves the ticket on once it is the last one.
+  let undoBranch = () => {};
+  if (b.stages[at]?.parallel) {
+    const j = finishBranch(db, { dir: o.dir, repo: o.repo, id: o.id, b, t, group: at, branch: o.branch, failed: o.failed, now });
+    if (!j.joined) return { waiting: true, stage: at, branch: j.branch, left: j.left };
+    undoBranch = j.undo;
+    o = { ...o, failed: j.failed ?? undefined };
+  }
+  return withNote(undoBranch, () => leave(db, { ...o, run, now, t, b, at }));
+}
+
+// The stage the ticket is in is over (a whole group, once its branches are): follow the blueprint.
+function leave(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; failed?: string; opened?: boolean; t: Record<string, any>; b: Blueprint; at: string }) {
+  const { run, now, t, b, at } = o;
   endSessions(db, { ticket: o.id, at: now, why: o.failed ? `failed: ${o.failed}` : o.opened ? "PR opened" : "stage done" });
   journal(db, { ticket: o.id, kind: "stage-end", text: `${at} ${o.failed ? `failed: ${o.failed}` : "done"}`, at: now });
   rememberStage(db, { dir: o.dir, t, at, s: b.stages[at], failed: o.failed, now });
@@ -458,6 +545,7 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
   const { run, now, b, t } = o;
   let at = o.at;
   let failed = o.failed;
+  let why: string | undefined;   // why the ticket comes back to a stage, for `factory stage-done`
   for (let hops = 0; hops < 50; hops++) {
     const stage = b.stages[at] as BlueprintStage;
     let to: string | undefined;
@@ -475,6 +563,8 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
       }
       db.query("UPDATE tickets SET retries = ? WHERE id = ?").run(retries, o.id);
       to = stage.on_fail;
+      const ev = db.query("SELECT detail FROM evidence WHERE ticket = ? AND result = 'FAIL' ORDER BY id DESC LIMIT 1").get(o.id) as { detail: string | null } | null;
+      why = `${failed}${stage.check && ev?.detail ? `: ${ev.detail}` : ""}: fix it, then run stage-done`;
       journal(db, { ticket: o.id, kind: "retry", text: `${at} failed (${failed}); back to ${to}, try ${retries}`, at: now });
     } else if (stage.requires === "ready" && stage.agent && at === o.at && !o.opened) {
       // The pr stage's agent wrote PR.md: the ready rules decide whether the PR opens now
@@ -494,6 +584,13 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
       return { ready: true, stage: at };
     }
     const next = b.stages[to] as BlueprintStage;
+    if (next.parallel) {
+      const g = startGroup(db, { dir: o.dir, repo: o.repo, id: o.id, run, now, b, group: to });
+      if (g.open) return { terminal: g.terminal, stage: to };
+      at = to; // every branch was a check: the group is over already
+      failed = g.failed;
+      continue;
+    }
     if (next.check) {
       enterStage(db, o.id, title(to), `check: ${next.check}`, plannedPath(b, to).map(title), now);
       at = to;
@@ -520,10 +617,15 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
     if (!next.agent) {
       enterStage(db, o.id, title(to), null, plannedPath(b, to).map(title), now);
       if (next.requires === "ready") return tryPr(db, { dir: o.dir, repo: o.repo, id: o.id, run, now });
-      return { waiting: true, stage: to };
+      return { waiting: true, stage: to, why };
+    }
+    // A PR.md written since the last commit still matches HEAD: the writer has nothing to redo.
+    if (next.requires === "ready" && prTextCurrent(db, o, run)) {
+      enterStage(db, o.id, title(to), null, plannedPath(b, to).map(title), now);
+      return tryPr(db, { dir: o.dir, repo: o.repo, id: o.id, run, now });
     }
     const terminal = startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run, now, blueprint: b, stage: to });
-    return { terminal, stage: to };
+    return { terminal, stage: to, why };
   }
   throw new Error("blueprint loops without an agent or a gate");
 }
@@ -561,10 +663,23 @@ export function tryPr(db: Database, o: { dir: string; repo: string; id: number; 
   if (!rulesPass(rules)) {
     const failing = rules.filter((r) => r.result === "fail");
     const detail = `${rules.length - failing.length} of ${rules.length} ready rules · ${failing[0].rule}: ${failing[0].detail}`;
-    db.query("UPDATE stages SET detail = ? WHERE ticket = ? AND ended_at IS NULL").run(detail, o.id);
-    db.query("UPDATE tickets SET detail = ? WHERE id = ?").run(detail, o.id);
-    return { waiting: true, stage: t.stage, failing: failing.length };
+    // Red again and again is stale evidence, as a rule: the third try runs verify afresh.
+    const tries = (t.pr_tries as number) + 1;
+    if (tries >= PR_TRIES) {
+      // Evidence older than the last commit: with recovery on, each trip back through verify is counted and capped.
+      if (failing.some((r) => r.rule === "evidence" && /older than/.test(r.detail))) {
+        const slug = ticketRepos(db, o.id).find((r) => r.lead === 1)?.repo ?? "";
+        if (staleEvidence(db, { repo: o.repo, slug, id: o.id, run, now, why: detail }) === "parked") return { waiting: true, stage: t.stage, failing: failing.length, why: ruleLine(failing[0]) };
+      }
+      const back = backToVerify(db, { ...o, run, now, t, why: detail });
+      if (back) return back;
+    }
+    const shown = `${detail}; try ${Math.min(tries, PR_TRIES)} of ${PR_TRIES}, then back to verify`;
+    db.query("UPDATE stages SET detail = ? WHERE ticket = ? AND ended_at IS NULL").run(shown, o.id);
+    db.query("UPDATE tickets SET detail = ?, pr_tries = ? WHERE id = ?").run(shown, tries, o.id);
+    return { waiting: true, stage: t.stage, failing: failing.length, why: ruleLine(failing[0]) };
   }
+  db.query("UPDATE tickets SET pr_tries = 0 WHERE id = ?").run(o.id);
   // One PR per repo. A cross-repo change's bodies then name each other's PRs.
   const repos = ticketRepos(db, o.id);
   // .factory/ stays local (local.ts): a branch that commits to it never reaches a PR.
@@ -574,24 +689,51 @@ export function tryPr(db: Database, o: { dir: string; repo: string; id: number; 
     if (t.detail !== detail) db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'daemon', 'no PR: the branch changes .factory/', ?, ?)").run(o.id, detail, now);
     db.query("UPDATE stages SET detail = ? WHERE ticket = ? AND ended_at IS NULL").run(detail, o.id);
     db.query("UPDATE tickets SET detail = ? WHERE id = ?").run(detail, o.id);
-    return { waiting: true, stage: t.stage, failing: 1 };
+    return { waiting: true, stage: t.stage, failing: 1, why: detail };
   }
   const prs = repos.map((r) => {
-    const number = openPr(db, { id: o.id, dir: o.dir, worktree: r.worktree!, branch: r.branch!, rules, run, existing: r.pr_number,
+    const { number, adopted } = openPr(db, { id: o.id, dir: o.dir, worktree: r.worktree!, branch: r.branch!, rules, run, existing: r.pr_number,
       others: repos.filter((x) => x !== r).map((x) => ({ repo: x.repo, pr: x.pr_number })), closes: closesIssue(db, o.id, r, repos.length > 1), draft: readFactory(o.repo).pr?.draft !== false });
     setWork(db, o.id, { pr_number: number, pr_watched: 1, pr_checked_at: now, pr_state: "open" }, r.repo);
-    return { ...r, pr_number: number };
+    return { ...r, pr_number: number, adopted };
   });
   if (prs.length > 1 && prs.some((p, i) => repos[i].pr_number == null)) linkPrs(db, o, prs, rules, run);
   // A review round's fixes are pushed: its replies and summary go on the PRs.
   closeRound(db, { ticket: o.id, run, now });
   const others = prs.slice(1).map((p) => `${p.repo}#${p.pr_number}`).join(", ");
   db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'daemon', ?, ?, ?)")
-    .run(o.id, `${t.pr_number == null ? "opened" : "updated"} PR #${prs[0].pr_number}`, `${rules.map((r) => `${r.rule} ${r.result}`).join(", ")}${others ? `; with ${others}` : ""}`, now);
+    .run(o.id, `${prs[0].adopted ? "adopted" : t.pr_number == null ? "opened" : "updated"} PR #${prs[0].pr_number}`, `${prs[0].adopted ? "already open on the branch; " : ""}${rules.map((r) => `${r.rule} ${r.result}`).join(", ")}${others ? `; with ${others}` : ""}`, now);
   const head = repos[0].worktree ? run(["git", "-C", repos[0].worktree, "rev-parse", "HEAD"]) : null;
-  journal(db, { ticket: o.id, kind: "pr", text: `${t.pr_number == null ? "opened" : "updated"} PR #${prs[0].pr_number}${others ? ` with ${others}` : ""}; ${rules.map((r) => `${r.rule} ${r.result}`).join(", ")}`,
+  journal(db, { ticket: o.id, kind: "pr", text: `${prs[0].adopted ? "adopted" : t.pr_number == null ? "opened" : "updated"} PR #${prs[0].pr_number}${others ? ` with ${others}` : ""}; ${rules.map((r) => `${r.rule} ${r.result}`).join(", ")}`,
     ref: head?.code === 0 && /^[0-9a-f]{40}$/.test(head.out.trim()) ? `commit:${head.out.trim()}` : `pr:${prs[0].pr_number}`, at: now });
   return { ...advance(db, { dir: o.dir, repo: o.repo, id: o.id, run, now, opened: true }), pr: prs[0].pr_number };
+}
+
+const PR_TRIES = 3;
+
+function prTextCurrent(db: Database, o: { dir: string; id: number }, run: Run) {
+  const file = join(o.dir, "tickets", String(o.id), "PR.md");
+  if (!existsSync(file)) return false;
+  const last = ticketRepos(db, o.id).map((r) => (r.worktree ? Date.parse(run(["git", "-C", r.worktree, "log", "-1", "--format=%cI"]).out.trim()) : NaN)).filter((x) => !Number.isNaN(x));
+  return last.length > 0 && statSync(file).mtimeMs >= Math.max(...last);
+}
+
+// The pr stage stayed red: run the stage before it again (verify, by name), so the evidence
+// is fresh, and come back to the pr stage. An agent stage gets a session instead.
+function backToVerify(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; t: Record<string, any>; why: string }) {
+  const b = loadBlueprint(o.repo, o.t.blueprint);
+  const path = [b.start, ...plannedPath(b, b.start)];
+  const i = path.indexOf(o.t.stage);
+  const to = path.includes("verify") && path.indexOf("verify") < i ? "verify" : path[i - 1];
+  const s = to ? (b.stages[to] as BlueprintStage) : undefined;
+  if (!s || (!s.check && !s.agent)) return null;
+  db.query("UPDATE tickets SET pr_tries = 0 WHERE id = ?").run(o.id);
+  db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'daemon', ?, ?, ?)").run(o.id, `pr stage red ${PR_TRIES} times: back to ${to}`, o.why, o.now);
+  journal(db, { ticket: o.id, kind: "retry", text: `pr stage red ${PR_TRIES} times (${o.why}); back to ${to}`, at: o.now });
+  if (s.agent) return { stage: to, terminal: startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, blueprint: b, stage: to }) };
+  enterStage(db, o.id, title(to), `check: ${s.check}`, plannedPath(b, to).map(title), o.now);
+  const ok = runCheck(db, { id: o.id, repo: o.repo, worktree: o.t.worktree, check: s.check!, run: o.run, now: o.now, dir: o.dir });
+  return follow(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, b, t: o.t, at: to, failed: ok ? null : `${s.check} check failed` });
 }
 
 // New PRs of a cross-repo change didn't know each other's numbers: every body gets them.
@@ -777,7 +919,7 @@ export function finishPr(db: Database, o: { repo: string; id: number; run: Run; 
 // note, so a check hands over to its on_fail stage, and anything else to the start.
 export function restartStage(b: Blueprint, at: string | null) {
   const s = at ? (b.stages[at] as BlueprintStage | undefined) : undefined;
-  if (s?.agent) return at!;
+  if (s?.agent || s?.parallel) return at!; // a group starts all its branches again
   if (s?.check && s.on_fail && b.stages[s.on_fail]?.agent) return s.on_fail;
   return b.start;
 }
@@ -807,11 +949,55 @@ function withNote<T>(undo: () => void, fn: () => T): T {
 }
 
 // `kind`: the journal's name for why it restarted (send-back, review, answer, talk).
-function restart(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; stage: string; b: Blueprint; who: string; why: string; by?: string; opening?: string; kind: string }) {
+export function restart(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; stage: string; b: Blueprint; who: string; why: string; by?: string; opening?: string; kind: string }) {
   db.query("UPDATE tickets SET state = 'running', needs_kind = NULL, needs_text = NULL, retries = 0, updated_at = ? WHERE id = ?").run(o.now, o.id);
   const decision = db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, ?, ?, ?, ?)").run(o.id, o.by ?? "you", o.who, o.why, o.now).lastInsertRowid;
   journal(db, { ticket: o.id, kind: o.kind, text: `${o.by ?? "you"}: ${o.who}, back to ${o.stage}: ${o.why}`, ref: `decision:${decision}`, at: o.now });
   return { stage: o.stage, terminal: startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, blueprint: o.b, stage: o.stage, opening: o.opening }) };
+}
+
+// `factory skip <id>` / `factory force <id> <Stage>`: the person overrides the blueprint. Whatever the
+// ticket is doing ends (open terminals are closed); it enters the next planned stage (skip) or the named
+// one (force), any stage, check or gate included. Logged in decisions, and in GATES.md so the PR says so.
+export function override(db: Database, o: { dir: string; repo: string; id: number; stage?: string; why?: string; run?: Run; now?: string }) {
+  const run = o.run ?? sh;
+  const now = o.now ?? new Date().toISOString();
+  const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
+  if (!t) throw new Error(`no ticket ${o.id}`);
+  if (!t.worktree || !["running", "parked", "paused", "ready"].includes(t.state)) throw new Error(`#${o.id} is ${t.state}${t.worktree ? "" : " with no worktree"}; only a started, unfinished ticket takes an override`);
+  const b = loadBlueprint(o.repo, t.blueprint);
+  const names = Object.keys(b.stages);
+  const named = o.stage ? names.find((n) => n.toLowerCase() === o.stage!.toLowerCase())
+    : plannedPath(b, t.stage).find((n) => names.includes(n));
+  // A branch runs only inside its group: forcing one starts the whole group.
+  const to = names.find((n) => named && b.stages[n].parallel?.includes(named)) ?? named;
+  if (!to) throw new Error(o.stage ? `${t.blueprint} has no stage "${o.stage}": ${names.join(", ")}` : `${t.stage} is the last stage; nothing to skip to`);
+  const open_ = db.query("SELECT terminal FROM sessions WHERE ticket = ? AND ended_at IS NULL AND terminal IS NOT NULL").all(o.id) as { terminal: string }[];
+  endSessions(db, { ticket: o.id, at: now, why: `you moved it to ${to}` });
+  const what = o.stage ? `forced into ${to}` : `skipped ${t.stage ?? "its stage"} to ${to}`;
+  const undo = note(o.dir, o.id, "GATES.md", `Override by you · ${now.slice(0, 16).replace("T", " ")}`, `You ${what} (it was at ${t.stage ?? "start"}).${o.why ? ` ${o.why}` : ""} Mention it in PR.md.`);
+  const r = withNote(undo, () => restart(db, { ...o, run, now, b, stage: to, who: what, why: o.why ?? "", kind: "override" }));
+  for (const s of open_) run(["hc", "kill", s.terminal]);
+  return r;
+}
+
+// `factory answer <id> judgment`: the agent decides each open question itself.
+export const JUDGMENT = /^\s*(judg(e)?ment|use your judg(e)?ment)\s*\.?\s*$/i;
+export const JUDGMENT_ANSWER = "Use your judgment: take your recommended (first) option, and record the guess in HANDOFF.md under open decisions.";
+
+const gateOf = (b: Blueprint, t: { stage: string }) => {
+  const s = Object.entries(b.stages).find(([k]) => k.toLowerCase() === t.stage)?.[1] as BlueprintStage | undefined;
+  return s && !s.agent && s.gate === "human" ? s : null;
+};
+
+// `factory accept`: a ready ticket at a last human gate with no PR (research's review) is done.
+export function acceptGate(db: Database, o: { repo: string; id: number; run?: Run; now?: string }) {
+  const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
+  if (!t) throw new Error(`no ticket ${o.id}`);
+  const gate = t.state === "ready" && t.pr_number == null ? gateOf(loadBlueprint(o.repo, t.blueprint), t) : null;
+  if (!gate || !isLastGate(gate)) throw new Error(`#${o.id} is ${t.state}${t.pr_number == null ? "" : " with a PR"}; accept is for a ticket waiting at its last human gate with no PR`);
+  finishPr(db, { repo: o.repo, id: o.id, run: o.run ?? sh, now: o.now ?? new Date().toISOString(), state: "merged", why: `accepted at ${t.stage}` });
+  return { stage: t.stage };
 }
 
 // `x`: a ready PR goes back with a note. The open PR stays; the pr stage updates it.
@@ -820,12 +1006,18 @@ export function sendBack(db: Database, o: { dir: string; repo: string; id: numbe
   const now = o.now ?? new Date().toISOString();
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
   if (!t) throw new Error(`no ticket ${o.id}`);
-  if (t.state !== "ready" || t.pr_number == null) throw new Error(`#${o.id} is ${t.state}${t.pr_number == null ? " with no PR" : ""}; only a ready PR goes back`);
+  const b = t.state === "ready" ? loadBlueprint(o.repo, t.blueprint) : null;
+  // A ready ticket at a human gate with no PR (research's review): back to the gate's on_fail.
+  const gate = b && t.pr_number == null ? gateOf(b, t) : null;
+  if (t.state !== "ready" || (t.pr_number == null && !gate?.on_fail)) throw new Error(`#${o.id} is ${t.state}${t.pr_number == null ? " with no PR" : ""}; only a ready PR goes back`);
   if (!o.note.trim()) throw new Error("say what to change: factory send-back <id> <note…>");
-  const b = loadBlueprint(o.repo, t.blueprint);
+  if (gate) {
+    const undo = note(o.dir, o.id, "REVIEW.md", `Sent back by you · ${now.slice(0, 16).replace("T", " ")} · ${t.stage}`, o.note);
+    return withNote(undo, () => restart(db, { ...o, run, now, b: b!, stage: restartStage(b!, gate.on_fail!), who: `sent ${t.stage} back`, why: o.note.trim(), kind: "send-back" }));
+  }
   const number = o.pr == null ? t.pr_number : prRepo(ticketRepos(db, o.id), o.id, o.pr).pr_number;
   const undo = note(o.dir, o.id, "REVIEW.md", `Sent back by you · ${now.slice(0, 16).replace("T", " ")} · PR #${number}`, o.note);
-  return withNote(undo, () => restart(db, { ...o, run, now, b, stage: fixStage(b), who: `sent PR #${number} back`, why: o.note.trim(), kind: "send-back" }));
+  return withNote(undo, () => restart(db, { ...o, run, now, b: b!, stage: fixStage(b!), who: `sent PR #${number} back`, why: o.note.trim(), kind: "send-back" }));
 }
 
 // The PR watcher: reviewers' comments on a ready PR send it back like `x` does, by the daemon.
@@ -855,6 +1047,7 @@ export function answer(db: Database, o: { dir: string; repo: string; id: number;
     if (yes === no) throw new Error(`#${o.id} has a split proposed: answer approve (make the parts) or reject (one ticket)`);
     return { stage: t.stage, ...decideSplit(db, { dir: o.dir, repo: o.repo, id: o.id, approve: yes, run, now }) };
   }
+  if (JUDGMENT.test(o.text)) o = { ...o, text: JUDGMENT_ANSWER };
   if (t.state === "grooming" && t.needs_kind === "question")
     return { stage: "groom", ...answerQuestions(db, { dir: o.dir, repo: o.repo, id: o.id, text: o.text, by: "you", where: "herdr", run, now }) };
   if (t.state !== "parked") throw new Error(`#${o.id} is ${t.state}; only a parked ticket waits for an answer`);

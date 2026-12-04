@@ -68,7 +68,8 @@ const checksOf = (rollup: any[]) => rollup.flatMap((c) => {
 
 // A review request's reviewer: gh flattens it to { login }, but a bot or team keeps its
 // own shape, so the login is read wherever it sits.
-// A team request carries the team's slug: it counts when that team is one of yours.
+// A team request carries the team's full name, org/team ("acme/backend"): it counts when that
+// team is one of yours. The org is part of the match, so another org's "backend" never counts.
 const requestedOf = (requests: any[], me: string, teams: Set<string> = new Set()) => requests.some((r) =>
   [r?.login, r?.requestedReviewer?.login].some((l) => typeof l === "string" && l.toLowerCase() === me.toLowerCase())
   || (typeof r?.slug === "string" && (r.slug.toLowerCase() === me.toLowerCase() || teams.has(r.slug.toLowerCase()))));
@@ -85,7 +86,8 @@ const ghPages = (run: Run, argv: string[]): any[] => {
 const DAY_MS = 86_400_000;
 
 // Your teams and their members, replaced whole once a day. Any failure keeps what was
-// cached and tries again on the next poll. Returns the cache: team slugs and member logins.
+// cached and tries again on the next poll. Returns the cache: team names (org/team, as a
+// review request writes them) and member logins.
 export function refreshTeams(db: Database, o: { run: Run; now: string; log?: (s: string) => void }) {
   const at = getMeta(db, "review_teams_at");
   if (!at || Date.parse(o.now) - Date.parse(at) >= DAY_MS) {
@@ -103,7 +105,7 @@ export function refreshTeams(db: Database, o: { run: Run; now: string; log?: (s:
     } catch (e) { o.log?.(`factory: reading your teams: ${(e as Error).message}`); }
   }
   const all = db.query("SELECT team, login FROM review_team_members").all() as { team: string; login: string }[];
-  return { slugs: new Set(all.map((r) => r.team.split("/")[1])), members: new Set(all.map((r) => r.login)) };
+  return { names: new Set(all.map((r) => r.team)), members: new Set(all.map((r) => r.login)) };
 }
 
 // A file's area: its first two folders; the repo's root files share ".".
@@ -142,7 +144,7 @@ export function pollReviews(db: Database, o: { repos: { slug: string; path: stri
     // With none of your teams known, teammates means every other open PR, as before teams.
     const fromTeam = (p: any) => teammates && (!teams.members.size || teams.members.has(String(p.author?.login ?? "").toLowerCase()));
     const kept = listed.filter((p) => p.state === "OPEN" && !p.isDraft && p.author?.login?.toLowerCase() !== me.toLowerCase())
-      .filter((p) => requestedOf(p.reviewRequests ?? [], me, teams.slugs) || fromTeam(p));
+      .filter((p) => requestedOf(p.reviewRequests ?? [], me, teams.names) || fromTeam(p));
     // Who has worked where: the repo's recent merged PRs. Unreadable or empty says nothing,
     // so no PR is called "new to the area" on no history at all.
     let history: Map<string, Set<string>> | null = null;
@@ -277,6 +279,7 @@ export function buildReviews(db: Database, now = new Date(), dir?: string) {
       checks: JSON.parse(r.checks ?? "[]"),
       budget: prBudget(db, { slug: r.repo, number: r.number, lines: r.additions + r.deletions, path: paths.get(r.repo), now }),
       ...(dir ? outcomeOf(dir, r.repo, r.number) : {}),
+      ticket: (r.ticket ?? null) as number | null,
       ...ticketFacts(db, r.ticket),
     })),
   };

@@ -113,7 +113,7 @@ export default class FactoryIssues extends View {
         .child(div().flex_none().text_size(11.5).text_color(t.dim).child("Open, assigned to you")))
       .child(h_flex().gap(6).flex_wrap().children(CHIPS.map((c) => pill(`chip-${c}`, c, this.chips.has(c), () => this.toggle(c)))))
       .when(!this.rows, (el) => el.child(div().p(12).text_color(t.dim).child("No issues yet: the factory's sync hasn't written any.")))
-      .when(!!this.rows, (el) => el.child(h_flex().flex_1().min_h_0().gap(12)
+      .when(!!this.rows, (el) => el.child(h_flex().flex_1().min_h_0().items_stretch().gap(12)
         .child(v_flex().id("issue-list").min_w_0().gap(2).overflow_y_scroll().when(!!sel, (l) => l.w(380).flex_none()).when(!sel, (l) => l.flex_1())
           .children(all.map(row))
           .when(!all.length, (l) => l.child(div().p(12).text_color(t.dim).child("No issues match."))))

@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path";
 import { whyNotTunable } from "./learn.ts";
 import { PLACEHOLDERS, templateErrors } from "./prompts.ts";
 import { featureErrors } from "./features.ts";
-import { exampleFile, FACTORY_AGENTS, isFactoryAgent } from "./agents.ts";
+import { exampleFile, FACTORY_AGENTS, isFactoryAgent, loadAgent } from "./agents.ts";
 import { skillErrors, skillFileErrors } from "./skills.ts";
 import { applySteps } from "./steps.ts";
 import { formatErrors } from "./review-format.ts";
@@ -41,7 +41,10 @@ const WORK = {
   agent: str, prompt: str, check: { enum: ["evidence", "tests", "lint", "factory"] }, output: str,
   max_retries: num, per: { enum: ["ticket", "slice"] }, requires: str, template: str, gate,
 } satisfies Record<string, Rule>;
-const STAGE: Rule = { object: { step: str, ...WORK, next: strs, on_fail: str, stages: "any" } };
+const SPAWN: Rule = { enum: ["allow", "deny"] }; // may an agent at this stage run factory new --from
+// `parallel`: a group stage. Its branches (stages of their own) run at once; the group's next
+// and on_fail apply once every branch is over (runner.ts startGroup).
+const STAGE: Rule = { object: { step: str, ...WORK, spawn: SPAWN, next: strs, on_fail: str, parallel: strs, stages: "any" } };
 
 export const KINDS: Record<string, Rule> = {
   factory: {
@@ -50,16 +53,16 @@ export const KINDS: Record<string, Rule> = {
       name: str, repos: strs, cross_check: str, tickets: { either: [TICKET_SOURCE, { object: { source: TICKET_SOURCE, split: gate } }] },
       queue: { object: { github_project: str, column: str, assignee: str } },
       grooming: { object: { agent: str, blueprints: strs, questions: strs, product_owner: str } },
-      max_running: num, defaults: { object: { harness: str, model: str, effort: str } },
+      max_running: num, max_spawned: num, defaults: { object: { harness: str, model: str, effort: str } },
       budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str } }, plan: { object: { pause_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
       attention: { object: { review_minutes_per_day: num } }, // the Reviews tab's line: your review minutes a day
       verify: { object: { features: str } }, memory: { object: { chunk_days: num } },
-      ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, pr: { object: { draft: "boolean" } }, ticket_lead: { object: { enabled: "any", idle_minutes: num, escalate: "any", lead_cap: "any" } }, secrets: { map: "any" }, mcp: "any",
+      ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, pr: { object: { draft: "boolean" } }, ticket_lead: { object: { enabled: "any", idle_minutes: num, escalate: "any", lead_cap: "any" } }, recovery: { object: { enabled: "any", idle_minutes: num, max_attempts: num, actions: strs, budget: { object: { done_percent: num, factor: num, ceiling: "any" } } } }, secrets: { map: "any" }, mcp: "any",
       V2_UI: "boolean", // the V2 UI gate (account.ts v2UI), over the account's
       V2_SIDEBAR: "boolean", // the v2 sidebar gate (account.ts v2Sidebar), over the account's
     },
   },
-  blueprint: { required: ["name", "start", "stages"], object: { name: str, description: str, orchestrator: str, start: str, stages: { map: STAGE } } },
+  blueprint: { required: ["name", "start", "stages"], object: { name: str, description: str, orchestrator: str, spawn: SPAWN, start: str, stages: { map: STAGE } } },
   step: { required: ["description"], object: { description: str, ...WORK } },
   agent: {
     object: {
@@ -182,6 +185,31 @@ function blueprintRefs(b: any, errors: string[]) {
     for (const n of s?.next ?? []) if (n !== "end" && !ids.has(n)) errors.push(`stages.${id}.next: no stage "${n}"`);
     if (s?.on_fail && !ids.has(s.on_fail)) errors.push(`stages.${id}.on_fail: no stage "${s.on_fail}"`);
   }
+  parallelRefs(b?.stages ?? {}, ids, errors);
+}
+
+// A group runs its branches and does no work itself; a branch is one stage of work whose way
+// on is the group's: the runner never follows a branch's own next or on_fail.
+function parallelRefs(stages: Record<string, any>, ids: Set<string>, errors: string[]) {
+  const owner = new Map<string, string>();
+  for (const [id, s] of Object.entries<any>(stages)) {
+    if (!Array.isArray(s?.parallel)) continue;
+    const at = `stages.${id}.parallel`;
+    if (s.parallel.length < 2) errors.push(`${at}: a group runs two or more branches`);
+    const work = Object.keys(WORK).filter((k) => s[k] != null);
+    if (s.step || work.length) errors.push(`stages.${id}: a group runs its branches and does no work itself (remove ${[...(s.step ? ["step"] : []), ...work].join(", ")})`);
+    if (!s.next?.length) errors.push(`stages.${id}.next: a group says where the ticket goes once every branch passes`);
+    for (const n of s.parallel) {
+      if (n === "end" || n === id || !ids.has(n)) { errors.push(`${at}: no stage "${n}"`); continue; }
+      if (owner.has(n)) errors.push(`${at}: ${n} is a branch of ${owner.get(n)} already`);
+      owner.set(n, id);
+      const br = stages[n];
+      if (Array.isArray(br?.parallel)) errors.push(`${at}: ${n} is a group; a branch is one stage`);
+      else if (!br?.agent && !br?.check && !br?.step) errors.push(`stages.${n}: a branch runs an agent or a check (agent, check or step)`);
+      for (const k of ["next", "on_fail", "gate", "requires"]) if (br?.[k] != null) errors.push(`stages.${n}.${k}: ${n} is a branch of ${id}; ${k === "next" || k === "on_fail" ? `the group's ${k} applies` : `a branch can't have a ${k}`}`);
+      if (br?.per === "slice") errors.push(`stages.${n}.per: a branch runs once; slices run one at a time`);
+    }
+  }
 }
 
 // YAML keeps the last of two equal keys and drops the first without a word.
@@ -248,7 +276,7 @@ export function validateFile(path: string, text: string): string[] {
     if (fl !== undefined && !/^\s*\d+(\.\d+)?\s*%?\s*$/.test(String(fl)))
       errors.push("budget.floor: a share of budget.per_ticket, like 50% or 0.5");
     awayRange(doc, errors);
-    errors.push(...leadErrors(doc));
+    errors.push(...leadErrors(doc), ...recoveryErrors(doc));
   }
   if (kind === "trigger") {
     const t = doc as any;
@@ -370,9 +398,20 @@ export function gateWarnings(path: string, file: string): string[] {
   try { doc = Bun.YAML.parse(readFileSync(file, "utf8")); } catch { return []; }
   if (kind === "factory") return doc?.maintainer?.gate != null ? ["maintainer.gate is ignored: the maintainer edits the factory's files in place, with backups, and has no PR to gate. Remove it"] : [];
   // A gate set by a shared step counts too; the repo is the folder above .factory/ (steps.ts).
-  const stages = applySteps(doc?.stages && typeof doc.stages === "object" ? doc.stages : {}, dirname(file.endsWith(path) ? file.slice(0, -path.length - 1) : dirname(file)), () => {});
-  return Object.entries<any>(stages).filter(([, s]) => s?.gate === "auto")
-    .map(([id]) => `stages.${id}.gate is auto: this stage passes without you${(stages[id].next ?? []).every((n: string) => n === "end") ? ", and ready PRs of this blueprint merge themselves" : ""}. Check this blueprint's revert rate on Home`);
+  const repo = dirname(file.endsWith(path) ? file.slice(0, -path.length - 1) : dirname(file));
+  const stages = applySteps(doc?.stages && typeof doc.stages === "object" ? doc.stages : {}, repo, () => {});
+  return [...Object.entries<any>(stages).filter(([, s]) => s?.gate === "auto")
+    .map(([id]) => `stages.${id}.gate is auto: this stage passes without you${(stages[id].next ?? []).every((n: string) => n === "end") ? ", and ready PRs of this blueprint merge themselves" : ""}. Check this blueprint's revert rate on Home`),
+    ...parallelWarnings(stages, repo)];
+}
+
+// Branches share the ticket's one worktree: two that build can edit the same files at once.
+function parallelWarnings(stages: Record<string, any>, repo: string) {
+  const role = (agent?: string) => { try { return agent ? loadAgent([repo], agent)?.role : undefined; } catch { return undefined; } };
+  return Object.entries<any>(stages).flatMap(([id, s]) => {
+    const builders = (Array.isArray(s?.parallel) ? s.parallel : []).filter((n: string) => role(stages[n]?.agent) === "build");
+    return builders.length > 1 ? [`stages.${id}: ${builders.join(" and ")} build in parallel in the same worktree and can overwrite each other's edits; keep one builder per group`] : [];
+  });
 }
 
 // Files that pass but do nothing: a repo's copy of a factory agent, of a global agent's template, or of the retired maintainer blueprint.
@@ -382,4 +421,16 @@ function warningOf(path: string) {
   if (global) return `ignored: ${global === "overwatch" ? "Overwatch" : "the maintainer"} is one for every repo and uses the built-in template; change ~/.factory/agents/${global}.md instead (through the maintainer)`;
   const name = path.match(/^agents\/([^/]+)\.md$/)?.[1];
   return name && isFactoryAgent(name) ? `ignored: ${name} is a factory agent, one for every repo; change ~/.factory/agents/${name}.md instead (through the maintainer)` : null;
+}
+
+// For factory validate: the recovery errors the shape rules can't say.
+export function recoveryErrors(doc: any): string[] {
+  const c = doc?.recovery;
+  if (!c || typeof c !== "object") return [];
+  const errors: string[] = [];
+  if (c.enabled !== undefined && ![true, false, "on", "off"].includes(c.enabled)) errors.push("recovery.enabled: on or off");
+  if (c.idle_minutes !== undefined && !(typeof c.idle_minutes === "number" && c.idle_minutes > 0)) errors.push("recovery.idle_minutes: minutes, more than 0");
+  if (c.max_attempts !== undefined && !(Number.isInteger(c.max_attempts) && c.max_attempts > 0)) errors.push("recovery.max_attempts: a whole number, 1 or more");
+  if (c.actions !== undefined && !(Array.isArray(c.actions) && c.actions.every((a: unknown) => typeof a === "string"))) errors.push("recovery.actions: a list of strings");
+  return errors;
 }

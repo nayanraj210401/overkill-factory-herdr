@@ -143,3 +143,26 @@ test("the evidence check runs the quality floor itself, and its own earlier fail
     { check_name: "bun test", result: "PASS" }, { check_name: "evidence", result: "PASS" },
   ]);
 });
+
+test("a failed check says why it went back; a second stage-done on an ended stage changes nothing", () => {
+  const { step, evidence, verdict, db, dir, repo, run } = setup();
+  step(); step(); // plan, implement
+  evidence("C1", "FAIL");
+  expect(step().why).toBe("evidence check failed: 1 failing: fix it, then run stage-done");
+  evidence("C1", "PASS");
+  step(); verdict("holdout", "PASS"); step(); verdict("review", "PASS"); step(); // holdout, review, pr agent
+  expect(step()).toMatchObject({ stage: "pr", waiting: true }); // no PR.md: the pr stage waits
+  const rows = () => (db.query("SELECT COUNT(*) AS n FROM ticket_events").get() as any).n;
+  const before = rows();
+  expect(advance(db, { dir, repo, id: 7, run, again: true })).toMatchObject({ stage: "pr", waiting: true, why: expect.stringContaining("evidence: older than the last commit") });
+  expect(rows()).toBe(before);
+});
+
+test("a stage-done from an agent whose stage is over leaves the ticket's new stage alone", () => {
+  const { step, db, dir, repo, run } = setup();
+  step(); // plan -> implement
+  const before = db.query("SELECT stage FROM ticket_lead WHERE id = 7").get();
+  const r = advance(db, { dir, repo, id: 7, run, again: true, from: "nonesuch" });
+  expect(r).toMatchObject({ waiting: true, why: expect.stringContaining("nonesuch is already done") });
+  expect(db.query("SELECT stage FROM ticket_lead WHERE id = 7").get()).toEqual(before);
+});

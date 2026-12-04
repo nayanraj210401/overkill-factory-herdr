@@ -146,6 +146,12 @@ test("the built doc holds the contract: validateReviews passes, the gate comes f
   expect(doc).toMatchObject({ version: 1, source: "daemon", low_risk: { gate: "auto" } });
   expect(doc.prs.map((p) => `${p.repo}#${p.number}`).sort()).toEqual(["acme/api#88", "acme/api#90"]);
   expect(doc.prs.every((p) => p.summary === null && p.evidence === "none" && p.findings.length === 0)).toBe(true);
+  expect(doc.prs.every((p) => p.ticket === null)).toBe(true); // not started
+  s.db.query("INSERT INTO tickets (id, title, blueprint, updated_at) VALUES (10080, 'r', 'peer-review', ?)").run(T0);
+  s.db.query("UPDATE review_queue SET ticket = 10080 WHERE number = 88").run();
+  const started = buildReviews(s.db);
+  expect(validateReviews(started)).toEqual([]);
+  expect(started.prs.find((p) => p.number === 88)!.ticket).toBe(10080);
   // approved: stamped, then out of the doc and the count
   s.db.query("UPDATE review_queue SET approved_at = ? WHERE number = 90").run(T1);
   expect(buildReviews(s.db).prs.map((p) => p.number)).toEqual([88]);
@@ -241,10 +247,11 @@ test("the poll reads evidence from the PR body and new-to-area from the author's
 test("teams: read once a day, a request for your team queues, teammates means your teams' members", () => {
   const s = setup('name: t\nreview: { queue: [teammates] }\n');
   const g = ghOf([
-    pr({ number: 1, author: "sam", team: "backend" }), // asks your team
+    pr({ number: 1, author: "stranger", team: "acme/backend" }), // not a member, but asks your team (org/team, as gh writes it)
     pr({ number: 2, author: "priya" }), // a member of your team
     pr({ number: 3, author: "stranger" }), // not on your teams: out
-    pr({ number: 4, author: "stranger", team: "design" }), // asks a team that isn't yours: out
+    pr({ number: 4, author: "stranger", team: "acme/design" }), // asks a team that isn't yours: out
+    pr({ number: 5, author: "stranger", team: "other/backend" }), // another org's team of the same name: out
   ], [], { teams: { backend: ["sam", "priya", ME] } });
   expect(polled(s, g.run)).toBe(2);
   expect(rows(s.db).map((r) => r.number)).toEqual([1, 2]);

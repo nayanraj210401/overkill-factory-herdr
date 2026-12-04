@@ -167,3 +167,15 @@ test("with the gate on, a pending request's draft still shows beside the bluepri
   assert.match(text, /DRAFT FROM #77: Skip verify on chores · 1 removed, 1 changed/);
   assert.match(text, /Removed: verify/);
 });
+
+test("a parallel group's branches sit under it, numbered 2.1 and 2.2, and join it on pass", () => {
+  const st = (id, more = {}) => ({ id, step: null, agent: "x", check: null, next: [], parallel: null, on_fail: null, gate: "auto", requires: null, output: null, runs: 0, ...more });
+  const b = { name: "fan", start: "implement", stages: [
+    st("implement", { next: ["checks"] }), st("checks", { agent: null, parallel: ["holdout", "review"], next: ["pr"], on_fail: "implement" }),
+    st("pr", { next: ["end"] }), st("holdout"), st("review")] };
+  const rows = flowRows({ blueprints: [b] }, b);
+  assert.deepEqual(rows.map((r) => [r.id, r.n]), [["implement", 1], ["checks", 2], ["holdout", "2.1"], ["review", "2.2"], ["pr", 3]]);
+  assert.equal(rows[1].kind, "runs holdout, review at once");
+  assert.equal(passTo(rows[2]), "joins checks, once every branch passes");
+  assert.equal(rows[2].onPath, true);
+});
