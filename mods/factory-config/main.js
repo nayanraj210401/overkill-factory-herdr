@@ -1,24 +1,29 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { theme, exec, run, updates, watchFolder, checking, notify, home, appHome } from "herdr";
+import { theme, exec, run, updates, watchFolder, checking, notify, home, appHome, shared, setShared } from "herdr";
 import { daemonView, pendingNotes } from "./lib/model.js";
-import { globalFiles, globalPrecedence, fileBadge, checkoutOf, maintainerAsk, newUIRow, GLOBAL_TOP } from "./lib/configfiles.js";
+import { globalFiles, globalPrecedence, fileBadge, checkoutOf, maintainerAsk, newUIRow, schemaLine, GLOBAL_TOP } from "./lib/configfiles.js";
 import { FileView, listFiles, badgesFor, badgedRow, viewerLabels, viewerDetail, setOpenTarget } from "./lib/fileview.js";
 import { SETTINGS, visibleSections, navItems, editorOptions, claudeOptions, noteStatus } from "./lib/settings.js";
 import { cliCommand } from "./lib/actions.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
-import { root, status, act, ask } from "./lib/store.js";
+import { root, status, act, ask, allOn } from "./lib/store.js";
+import { RepoScope } from "./lib/repoconfig.js";
+import { pickOne } from "./lib/pickone.js";
 import { keyAction, clamp } from "./lib/keys.js";
 import { NO_UPDATES, parseCheck, factoryState, herdrState, herdrNotes, summary, checkLabel, installedRows, behindCommits, UPDATE_ASK } from "./lib/updates.js";
 
-// The Config page, the factory's global settings: a header, the Daemon and Updates cards, then
-// three tabs. Settings draws lib/settings.js's schema (switches, editors, Claude Code binaries);
-// Files is the ~/.factory viewer (agents, skills, shared steps, the account's files), the selected
-// one read-only, ⌘O to edit it in your own editor; Pending notes is what agents queued for each
-// other. Each repo's own .factory/ is on Repo config.
+// The Settings page, one entry in the menu, two scopes behind a switch under its header. Global
+// (~/.factory): the Daemon and Updates cards, then three tabs. Settings draws lib/settings.js's
+// schema (switches, editors, Claude Code binaries); Files is the ~/.factory viewer (agents, skills,
+// shared steps, the account's files), the selected one read-only, ⌘O to edit it in your own editor;
+// Pending notes is what agents queued for each other. Repo (the shown repo's .factory/): lib/repoconfig.js's
+// Overview and Files. The scope is remembered per session (SCOPE_KEY); with nothing chosen it is the repo's
+// while a factory is shown, global under All factories.
 // The switches are not file edits: New UI and New sidebar (V2_UI, V2_SIDEBAR in config.yaml), Ticket leads.
 const SWITCH_ID = { V2_UI: "new-ui", V2_SIDEBAR: "new-sidebar", "ticket_lead.enabled": "ticket-lead" };
 const switchId = (key) => SWITCH_ID[key] ?? key;
+const SCOPE_KEY = "factory.settings-scope"; // "global" | "repo", set by a click on the switch
 
 export default class FactoryConfig extends View {
   // ~/.factory. `herdr-app check` has none: it shows the sample repo's folder, so the list draws rows.
@@ -28,6 +33,8 @@ export default class FactoryConfig extends View {
 
   init(_props, cx) {
     this.view = new FileView("config");
+    this.repo = new RepoScope(CLI);
+    this.repo.start(cx);
     this.error = null;
     this.badges = {};
     this.checks = {};
@@ -277,7 +284,7 @@ export default class FactoryConfig extends View {
     const v = { V2_UI: this.newUI, V2_SIDEBAR: this.newSidebar, "ticket_lead.enabled": this.lead }[key];
     const row = lead ? { on: v?.enabled === true, note: null } : newUIRow(v);
     const word = v === undefined ? "checking…" : v === null ? (lead ? "no lead repo" : "couldn't read config.yaml") : this.switchBusy[key] ? "saving…" : row.on ? "On" : "Off";
-    const detail = lead && v ? `idle_minutes ${v.idle_minutes} · escalate ${v.escalate.join(", ")} · lead_cap ${Math.round(v.lead_cap * 100)}% · edit them in Repo config (⌘O)` : null;
+    const detail = lead && v ? `idle_minutes ${v.idle_minutes} · escalate ${v.escalate.join(", ")} · lead_cap ${Math.round(v.lead_cap * 100)}% · edit them in the repo's Files tab (⌘O)` : null;
     return { on: row.on, known: v != null, word, note: row.note, detail, flip: (cx) => this.setSwitch(key, lead ? (row.on ? "off" : "on") : !row.on, cx) };
   }
 
@@ -450,11 +457,42 @@ export default class FactoryConfig extends View {
     });
   }
 
-  render() {
-    const t = theme();
+  // The scope shown: the one picked this session, else the repo's when a factory is shown.
+  scope() {
+    const picked = shared(SCOPE_KEY);
+    if (picked === "global" || picked === "repo") return picked;
+    return allOn() || !this.repo.shown() ? "global" : "repo";
+  }
+
+  // Global ~/.factory | <repo> .factory
+  scopeSwitch(t, scope) {
+    const r = this.repo.shown();
+    const seg = (id, name, dir) => h_flex().id(`scope-${id}`).px(14).py(6).gap(6).items_baseline().rounded(8).cursor_pointer()
+      .bg(scope === id ? t.selected : t.background).text_color(scope === id ? t.foreground : t.muted)
+      .on_click((_e, cx) => { setShared(SCOPE_KEY, id); cx.notify(); })
+      .child(name).child(div().text_size(11.5).text_color(scope === id ? t.accent : t.dim).child(dir));
+    const line = schemaLine(this.repo.checks, scope === "repo" && !this.repo.error);
+    return h_flex().id("scope-switch").flex_none().gap(14).items_center()
+      .child(h_flex().p(3).rounded(10).bg(t.background).border(1).border_color(t.border)
+        .child(seg("global", "Global", "~/.factory"))
+        .child(seg("repo", r ? r.slug.split("/").pop() : "This repo", ".factory")))
+      .when(Boolean(line), (el) => el.child(div().id("schema-line").text_size(12).text_color(t[line.tone]).child(line.text)));
+  }
+
+  tabBar(t, id, tabs, current, pick) {
+    return h_flex().id(id).flex_none().gap(4).border_b(1).border_color(t.border)
+      .children(tabs.map(([tab, label, count]) => h_flex().id(`tab-${tab}`).px(14).py(8).gap(7).cursor_pointer().border_b(2)
+        .border_color(current === tab ? t.accent : t.background).text_color(current === tab ? t.foreground : t.muted)
+        .on_click((_e, cx) => { pick(tab); cx.notify(); })
+        .child(label).when(count != null, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(String(count))))));
+  }
+
+  // The global scope under the switch: the cards and tabs keep their height; the tab's content takes
+  // what is left (min_h 0), so the file list and viewer never grow past the window and the other tabs
+  // scroll inside it.
+  globalBody(t) {
     const v = this.view;
     const sel = v.selected?.path;
-    setOpenTarget("config", this.tab === "files" ? v.file : null); // ⌘O opens the selected file only while Files shows
     const notes = pendingNotes(status()?.asks);
     const tabs = [["settings", "Settings", null], ["files", "Files", v.files.length], ["notes", "Pending notes", notes.length]];
     const body = {
@@ -465,21 +503,37 @@ export default class FactoryConfig extends View {
         .child(v.pane(t, viewerLabels(t, this.badges[sel], this.checks[sel]), viewerDetail(t, this.badges[sel], this.checks[sel]))),
       notes: () => this.notesTab(t, notes),
     }[this.tab];
-    // The cards and tabs keep their height; the tab's content takes what is left (min_h 0), so the
-    // file list and viewer never grow past the window and the other tabs scroll inside it.
+    return [
+      h_flex().flex_none().gap(14).items_start().child(this.daemonCard(t)).child(this.updatesCard(t)),
+      this.tabBar(t, "config-tabs", tabs, this.tab, (id) => { this.tab = id; }),
+      body(),
+    ];
+  }
+
+  repoBody(t) {
+    if (allOn()) return [pickOne("Repo settings")];
+    return [this.tabBar(t, "repo-tabs", this.repo.tabs(), this.repo.tab, (id) => { this.repo.tab = id; }), this.repo.body(t)];
+  }
+
+  render() {
+    const t = theme();
+    const scope = this.scope();
+    this.repo.moved();
+    // ⌘O (the header's) opens the selected file of whichever Files tab shows, and nothing elsewhere.
+    setOpenTarget("config", scope === "global" ? (this.tab === "files" ? this.view.file : null) : (this.repo.tab === "files" && !allOn() ? this.repo.view.file : null));
+    const r = this.repo.shown();
+    const subtitle = scope === "global"
+      ? "Global settings in ~/.factory, shared by every factory and repo. The maintainer makes every change; only the switches here are editable."
+      : `${r ? `${r.slug}'s` : "This repo's"} own settings in .factory/. Local to this machine, never pushed. The maintainer makes every change.`;
+    const request = maintainerAsk(scope === "repo" && r && !r.lead ? r.slug : null);
     return v_flex().size_full().min_h(0).gap(16).text_size(13)
       .child(h_flex().flex_none().gap(16).items_end()
         .child(v_flex().flex_1().min_w_0().gap(2)
-          .child(div().text_size(22).font_semibold().text_color(t.foreground).child("Config"))
-          .child(div().text_color(t.muted).child("Global settings in ~/.factory, shared by every factory and repo. The maintainer makes every change; only the switches here are editable.")))
+          .child(div().text_size(22).font_semibold().text_color(t.foreground).child("Settings"))
+          .child(div().text_color(t.muted).child(subtitle)))
         .child(div().id("ask-maintainer").flex_none().px(14).py(6).rounded(8).border(1).border_color(t.accent).text_color(t.accent).cursor_pointer()
-          .hover((s) => s.bg(t.hover)).on_click(() => ask(maintainerAsk())).child("Ask maintainer")))
-      .child(h_flex().flex_none().gap(14).items_start().child(this.daemonCard(t)).child(this.updatesCard(t)))
-      .child(h_flex().id("config-tabs").flex_none().gap(4).border_b(1).border_color(t.border)
-        .children(tabs.map(([id, label, count]) => h_flex().id(`tab-${id}`).px(14).py(8).gap(7).cursor_pointer().border_b(2)
-          .border_color(this.tab === id ? t.accent : t.background).text_color(this.tab === id ? t.foreground : t.muted)
-          .on_click((_e, cx) => { this.tab = id; cx.notify(); })
-          .child(label).when(count != null, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(String(count)))))))
-      .child(body());
+          .hover((s) => s.bg(t.hover)).on_click(() => ask(request)).child("Ask maintainer")))
+      .child(this.scopeSwitch(t, scope))
+      .children(scope === "global" ? this.globalBody(t) : this.repoBody(t));
   }
 }

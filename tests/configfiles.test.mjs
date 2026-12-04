@@ -77,7 +77,7 @@ test("the switcher lists the shown factory's repos, lead first, and falls back t
   assert.deepEqual(repoChoices([], null, null), []);
 });
 
-test("Ask maintainer runs factory request, with --repo on the Repo config page", () => {
+test("Ask maintainer runs factory request, with --repo on Settings' repo scope", () => {
   assert.deepEqual(maintainerAsk().args, ["request"]);
   assert.deepEqual(maintainerAsk("a/web").args, ["request", "--repo", "a/web"]);
   assert.ok(maintainerAsk().input);

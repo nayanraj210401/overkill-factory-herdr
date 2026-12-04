@@ -76,8 +76,8 @@ export const FACTORY_KEYS = { "cmd-k": "mod.open:factory-picker", "cmd-j": "fact
 for (let n = 1; n <= 9; n++) FACTORY_KEYS[`cmd-g ${n}`] = `factory-tickets.rail-${n}`;
 
 export function keys() {
-  // ⌘O opens the file the shown config page has selected. It goes to the header, which every page
-  // shows: a <mod>.<command> reaches shown copies only, and there are two config pages.
+  // ⌘O opens the file the Settings page has selected. It goes to the header, which every page
+  // shows: a <mod>.<command> reaches shown copies only, and Settings has two file views.
   const factory = { "cmd-shift-f": "layout.switch:main", "cmd-o": "factory-header.open" };
   for (const n of ["1", "2", "3", "4", "5", "6"]) factory[`cmd-alt-${n}`] = `factory-ticket.tab-${n}`;
   // The V2 Ticket page's Overview · Chat · Diff switch (the page ignores them with V2_UI off).
