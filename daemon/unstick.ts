@@ -63,7 +63,7 @@ export function killRun(db: Database, o: { id: number; run: Run; now: string }) 
   if (!s) throw new Error(`no run ${o.id}`);
   if (s.ended_at) throw new Error(`run ${o.id} has ended already`);
   if (s.terminal) o.run(["hc", "kill", s.terminal]);
-  endSessions(db, { ticket: s.ticket, id: s.id, at: o.now, why: "killed by the person" });
+  endSessions(db, { ticket: s.ticket, id: s.id, at: o.now, why: "killed by the person", outcome: "killed" });
   return s;
 }
 
@@ -96,4 +96,25 @@ export function recheck(db: Database, o: { dir: string; repo: string; id: number
   const names = o.name ? [o.name] : [...new Set(named)];
   if (!names.length) throw new Error(`the ${t.blueprint} blueprint has no checks; name one: factory check ${o.id} tests`);
   return names.map((check) => ({ check, pass: runCheck(db, { id: o.id, repo: o.repo, worktree: t.worktree, check, run: o.run, now: o.now, dir: o.dir }) }));
+}
+
+// `factory run start <ticket> <agent> --step <name> [--brief "<text>"]`: a session of `agent` on the ticket,
+// in its worktree. The step is a blueprint stage of that name when there is one for this agent, else a
+// stage made up of just the agent. The ticket's visible stage becomes the step (enterStage); advance is
+// never called and tickets.state never changes. A live run of the same agent and step is returned, not doubled.
+export function startRun(db: Database, o: { dir: string; repo: string; id: number; agent: string; step: string; brief?: string; run: Run; now: string }) {
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(o.step)) throw new Error(`a step is a short name (review-1, polish), not "${o.step}"`);
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(o.agent)) throw new Error(`"${o.agent}" is not an agent name`);
+  const t = ticketRow(db, o.id);
+  if (!t.worktree) throw new Error(`#${o.id} has no worktree yet`);
+  const live = db.query("SELECT id, terminal FROM sessions WHERE ticket = ? AND agent = ? AND stage = ? AND ended_at IS NULL ORDER BY id DESC LIMIT 1").get(o.id, o.agent, o.step) as { id: number; terminal: string | null } | null;
+  if (live) return { id: live.id, terminal: live.terminal, started: false as const };
+  const b = loadBlueprint(o.repo, t.blueprint);
+  const named = b.stages[o.step];
+  const here = Object.entries(b.stages).find(([k]) => k.toLowerCase() === t.stage)?.[1];
+  const stage = named?.agent === o.agent && !named.parallel ? named : { agent: o.agent, next: here?.next };
+  const terminal = startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, blueprint: { ...b, stages: { ...b.stages, [o.step]: stage } }, stage: o.step, opening: o.brief });
+  const row = db.query("SELECT id FROM sessions WHERE ticket = ? AND agent = ? AND stage = ? ORDER BY id DESC LIMIT 1").get(o.id, o.agent, o.step) as { id: number } | null;
+  if (!row) throw new Error(`#${o.id}: no session started for ${o.agent} at ${o.step}`);
+  return { id: row.id, terminal, started: true as const };
 }

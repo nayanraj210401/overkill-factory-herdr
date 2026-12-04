@@ -52,7 +52,7 @@ export function recoverTick(db: Database, o: O) {
     const last = [s.started_at, s.last_usage].filter(Boolean).sort().pop()!;
     if (!isIdle({ status: term.status, lastTokenAt: last, now: o.now, idleMinutes: idle * 2 })) continue;
     o.run(["hc", "kill", s.terminal]);
-    endSessions(db, { ticket: s.ticket, at: o.now, why: `silent for ${idle * 2}+ minutes` });
+    endSessions(db, { ticket: s.ticket, at: o.now, why: `silent for ${idle * 2}+ minutes`, outcome: "stalled" });
     restart(s.ticket, stageOf(s), `silent for ${idle * 2}+ minutes`);
   }
 

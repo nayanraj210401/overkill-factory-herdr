@@ -33,11 +33,25 @@ export function journal(db: Database, e: NewEvent): number | null {
 
 // Ends a ticket's open sessions (or one), each with a session-end event saying why, and indexes
 // each one's transcript (recall.ts). Indexing never stops a session ending: the tick retries it.
-export function endSessions(db: Database, o: { ticket: number; at: string; why: string; id?: number }) {
+// How a session ended, from the reason text, when the caller doesn't say.
+export function outcomeOf(why: string) {
+  if (/^failed/.test(why)) return "failed";
+  if (/^killed/.test(why)) return "killed";
+  if (/terminal gone/.test(why)) return "gone";
+  if (/^silent for/.test(why)) return "stalled";
+  if (/stage done|branch done|PR opened|triage done/.test(why)) return "done";
+  if (/handed off|out of context|plan limit/.test(why)) return "handed-off";
+  return "ended";
+}
+
+// `outcome`: done, failed, killed, hard-stop, exited, gone...; default from `why`. A session that already
+// has one (watchSessions notes how its terminal ended before advance closes it) keeps it.
+// `output`: the file the run produced, when it names one.
+export function endSessions(db: Database, o: { ticket: number; at: string; why: string; id?: number; outcome?: string; output?: string | null }) {
   const open = db.query(`SELECT id, stage, agent FROM sessions WHERE ticket = ? AND ended_at IS NULL${o.id != null ? " AND id = ?" : ""}`)
     .all(...(o.id != null ? [o.ticket, o.id] : [o.ticket])) as { id: number; stage: string; agent: string | null }[];
   for (const s of open) {
-    db.query("UPDATE sessions SET ended_at = ? WHERE id = ?").run(o.at, s.id);
+    db.query("UPDATE sessions SET ended_at = ?, outcome = COALESCE(outcome, ?), output = COALESCE(?, output) WHERE id = ?").run(o.at, o.outcome ?? outcomeOf(o.why), o.output ?? null, s.id);
     journal(db, { ticket: o.ticket, session: s.id, kind: "session-end", text: `${s.stage} session ended${s.agent ? ` (${s.agent})` : ""}: ${o.why}`, ref: `session:${s.id}`, at: o.at });
     try { indexSession(db, s.id); } catch {}
   }

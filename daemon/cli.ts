@@ -64,7 +64,7 @@ import { liveOverwatch, overwatch } from "./overwatch.ts";
 import { closeChat, liveChat, startChat } from "./chat.ts";
 import { liveSession, SESSIONS } from "./globals.ts";
 import { factoryNames, liveRoster, liveTerminals, rosterText, writeLive } from "./live.ts";
-import { eventLine, findLine, findTickets, followEvents, parseDuration, parseKinds, parseSince, waitForEvent } from "./query.ts";
+import { eventLine, findLine, findTickets, followEvents, parseDuration, parseKinds, parseSince, runLine, ticketRuns, waitForEvent } from "./query.ts";
 import { ask as askAgent, askerOf, askTarget, deliverToGlobal, deliverToRepoAgents, doneAsk, doneAsks, noteText, openAsks, type AskResult, type Live } from "./ask.ts";
 import { activeOverrides, addLesson, exportPatch, listLessons, parseValue, restoreLesson, retireLesson, setOverride, undoOverride, UPKEEP_EVERY, upkeepLessons } from "./learn.ts";
 import { ask, chooseRepos, pick, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
@@ -84,7 +84,7 @@ import { warnBudgets, warnPlan } from "./warn.ts";
 import { CHUNK_DAYS, hitLine, indexTranscripts, pruneChunks, recallHits } from "./recall.ts";
 import { digestOf, runDigest, runDueDigest, setDigest } from "./digest.ts";
 import { checkUpdate, runUpdate } from "./update.ts";
-import { message, killRun, recheck, restartRun } from "./unstick.ts";
+import { message, killRun, recheck, restartRun, startRun } from "./unstick.ts";
 
 const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else this folder's name)
   init [--repo owner/name] [--path dir]  create the factory's database for its lead repo (path: the checkout, default .; repo: its GitHub origin)
@@ -180,6 +180,8 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   stage <id> <Name> [detail…] [--next A,B]  enter a stage (the current one ends)
   evidence <id> <check> pass|fail [detail…] record a check result
   msg <ticket|run:id> <text…>        a note from you to the ticket's live agent (its lead first) or one run; queued when none is live; any ticket state
+  run start <ticket> <agent> --step <name> [--brief "<text>"]  start a session of that agent on the ticket, in its worktree; the step becomes its visible stage; never advances or changes state; a live run of the same agent and step is returned, not doubled
+  runs <ticket> [--json]             the ticket's runs: id, agent, step, started, ended, outcome, output, live
   run restart|kill <run id>          kill a run's terminal and end it, or restart it (same agent, stage and worktree); never moves the ticket
   check <id> [name]                  run the ticket's checks again (all, or one) and record evidence; never advances or parks it
   comment <id> C<n> fix|pushback|escalate <reason…>  the fix agent's verdict on a reviewer's comment
@@ -342,6 +344,15 @@ async function observe(cmd: string, sub: string | undefined, o: { name: string; 
     process.on("SIGINT", () => { stopped = true; process.exit(0); });
     return followEvents(db, { ...q, print: show, stop: () => stopped });
   }
+  if (cmd === "runs") {
+    const t = Number(sub);
+    if (!Number.isInteger(t)) throw new Error("usage: factory runs <ticket> [--json]");
+    const runs = ticketRuns(db, { ticket: t, terms: liveTerminals(sh) });
+    if (json) return log(JSON.stringify(runs, null, 2));
+    for (const r of runs) log(runLine(r));
+    if (!runs.length) log(`#${t} has no runs`);
+    return;
+  }
   const ticket = Number(sub);
   if (!Number.isInteger(ticket) || !o.forFlag) throw new Error("usage: factory wait <ticket> --for <kind[,kind]> [--timeout 30m]");
   const kinds = parseKinds(o.forFlag);
@@ -378,9 +389,11 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   const searchFlag = flag(args, "search");
   const parentFlag = flag(args, "parent");
   const reasonFlag = flag(args, "reason");
+  const stepFlag = flag(args, "step");
+  const briefFlag = flag(args, "brief");
   const noteFlag = flag(args, "note");
   const setFlag = flag(args, "set");
-  const observing = ["find", "events", "wait"].includes(args.find((a) => !a.startsWith("--")) ?? ""); // these flags are only theirs
+  const observing = ["find", "events", "wait", "runs"].includes(args.find((a) => !a.startsWith("--")) ?? ""); // these flags are only theirs
   const stateFlag = observing ? flag(args, "state") : null;
   const sinceFlag = observing ? flag(args, "since") : null;
   const kindFlag = observing ? flag(args, "kind") : null;
@@ -416,7 +429,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     return log(json ? JSON.stringify(r, null, 2) : rosterText(r));
   }
   // Read-only queries for observers (query.ts).
-  if (cmd === "find" || cmd === "events" || cmd === "wait") return observe(cmd, sub, { name, p, json, args, stateFlag, sinceFlag, kindFlag, forFlag, timeoutFlag, ticket: aboutFlag, log });
+  if (cmd === "find" || cmd === "events" || cmd === "wait" || cmd === "runs") return observe(cmd, sub, { name, p, json, args, stateFlag, sinceFlag, kindFlag, forFlag, timeoutFlag, ticket: aboutFlag, log });
   // Backups of what the maintainer changes (maintainer.ts): no factory needed, files only.
   if (cmd === "backup") {
     const files = [sub, ...rest].filter(Boolean);
@@ -527,7 +540,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     if (bad) throw new Error(`${bad} of ${results.length} files have problems`);
     return;
   }
-  const unstickRun = cmd === "run" && (sub === "restart" || sub === "kill");
+  const unstickRun = cmd === "run" && (sub === "restart" || sub === "kill" || sub === "start");
   if (cmd === "run" && !unstickRun) {
     log = daemonLog(log, { file: join(factoryHome(), "logs", "daemon.log") });
     // The service is the daemon; a second one, by hand, doubles every tick. --force for debugging.
@@ -837,6 +850,14 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       log(r.delivered ? `#${r.ticket}: note #${r.id} typed into ${r.agent}` : `#${r.ticket}: note #${r.id} queued for ${r.agent}; it is typed in on a later tick`);
     } else if (unstickRun) {
       const id = Number(rest[0]);
+      if (sub === "start") {
+        const [, agent] = rest;
+        if (!Number.isInteger(id) || !agent || !stepFlag) throw new Error('usage: factory run start <ticket> <agent> --step <name> [--brief "<text>"]');
+        const repoDir = needLead(db).path;
+        let r: any = null;
+        change(db, () => { r = startRun(db, { dir: p.dir, repo: repoDir, id, agent, step: stepFlag, brief: briefFlag ?? undefined, run: sh, now: now() }); });
+        return log(r.started ? `run:${r.id} ${agent} on #${id} (${stepFlag}) in ${r.terminal}` : `run:${r.id} ${agent} on #${id} (${stepFlag}) is live already${r.terminal ? ` in ${r.terminal}` : ""}`);
+      }
       if (!Number.isInteger(id)) throw new Error("usage: factory run restart|kill <run id>");
       if (sub === "kill") {
         let s: any = null;
@@ -1669,7 +1690,7 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     } catch (e) { log(`factory: #${s.ticket}: ${(e as Error).message}`); }
     if (!gone) continue;
     try {
-      change(db, () => { emitOnce(db, { ticket: s.ticket, session: s.id, kind: "run-ended", text: `${s.stage} session ${s.id} ended: ${stopped ? "hard stop" : state === "exited" ? "terminal exited" : "shell returned"}`, ref: `session:${s.id}`, at: nowIso }); });
+      change(db, () => { db.query("UPDATE sessions SET outcome = ? WHERE id = ? AND outcome IS NULL").run(stopped ? "hard-stop" : state === "exited" ? "exited" : "shell-returned", s.id); emitOnce(db, { ticket: s.ticket, session: s.id, kind: "run-ended", text: `${s.stage} session ${s.id} ended: ${stopped ? "hard stop" : state === "exited" ? "terminal exited" : "shell returned"}`, ref: `session:${s.id}`, at: nowIso }); });
       if (leadDrives(repoDir)) {
         // The lead drives: the run's end is recorded and the lead hears it (run-ended above); the ticket stays at its step.
         change(db, () => endSessions(db, { ticket: s.ticket, id: s.id, at: nowIso, why: "session gone" }));
