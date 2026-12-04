@@ -63,7 +63,8 @@ import { draftSource, dryRun as replayDraft, dryRunMarkdown, loadDraft } from ".
 import { liveOverwatch, overwatch } from "./overwatch.ts";
 import { closeChat, liveChat, startChat } from "./chat.ts";
 import { liveSession, SESSIONS } from "./globals.ts";
-import { liveRoster, rosterText, writeLive } from "./live.ts";
+import { factoryNames, liveRoster, liveTerminals, rosterText, writeLive } from "./live.ts";
+import { eventLine, findLine, findTickets, followEvents, parseDuration, parseKinds, parseSince, waitForEvent } from "./query.ts";
 import { ask as askAgent, askerOf, askTarget, deliverToGlobal, deliverToRepoAgents, doneAsk, doneAsks, noteText, openAsks, type AskResult, type Live } from "./ask.ts";
 import { activeOverrides, addLesson, exportPatch, listLessons, parseValue, restoreLesson, retireLesson, setOverride, undoOverride, UPKEEP_EVERY, upkeepLessons } from "./learn.ts";
 import { ask, chooseRepos, pick, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
@@ -78,7 +79,7 @@ import { getMeta, leadRepo, listRepos, needLead, setRepo, setWork, ticketRepos }
 import { EXCLUDE_LINE, MEMORY_FILE, keepLocal, trackedFactory, trackedWarning } from "./local.ts";
 import { listMemories, memoryLine, pruneMemories, recall, remember, setOutcome, settleMemories, type Memory } from "./memory.ts";
 import { eventLine, journal, ticketEvents } from "./journal.ts";
-import { emitOnce, routeEvents } from "./events.ts";
+import { emitOnce, listEvents, routeEvents, type FactoryEvent } from "./events.ts";
 import { CHUNK_DAYS, hitLine, indexTranscripts, pruneChunks, recallHits } from "./recall.ts";
 import { digestOf, runDigest, runDueDigest, setDigest } from "./digest.ts";
 import { checkUpdate, runUpdate } from "./update.ts";
@@ -99,6 +100,9 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   update --run [--dry-run] [--json]  bring the daemon's checkout up: back up every factory database, then git merge
                                      --ff-only origin/develop, scripts/sync.sh, and service install; --dry-run lists
                                      the steps and runs nothing; a worktree with uncommitted changes refuses
+  find [--state s] [--stuck] [--needs] [--all-factories] [--for minutes] [--json]  tickets with state, stage, needs, live runs and last event; --stuck: active, no live run, quiet for --for minutes (default 20); --needs: waiting on someone
+  events [--ticket n] [--since iso|id|30m] [--kind k,k] [--follow] [--json]  the observer events (run-ended, pr-ci-red, ...); --follow keeps printing new ones
+  wait <ticket> --for <kind[,kind]> [--timeout 30m] [--json]  block until such an event for the ticket appears after this call began; prints it, exit 0; exit 2 on timeout
   agents live [--json]               every agent running for every factory (repo, ticket, PR, stage, status, terminal, tokens) and every repo; the daemon writes it to ~/.factory/agents-live.json each tick
   cleanup [--dry-run|--propose|--run] [--days N] [--folders]  housekeeping (tickets finished N days ago, default 14): --dry-run lists what would go;
                                      --propose writes the list to <factory>/cleanup/ (narrow CLEANUP.json); --run removes what it lists, each re-checked;
@@ -302,6 +306,46 @@ function flag(args: string[], name: string) {
   return value;
 }
 
+// factory find | events | wait (query.ts): reads only; the daemon owns every write.
+async function observe(cmd: string, sub: string | undefined, o: { name: string; p: ReturnType<typeof paths>; json: boolean; args: string[]; stateFlag: string | null; sinceFlag: string | null; kindFlag: string | null; forFlag: string | null; timeoutFlag: string | null; ticket: string | null; log: (s: string) => void }) {
+  const at = new Date().toISOString();
+  const { log, json } = o;
+  if (cmd === "find") {
+    const stuckMinutes = o.forFlag ? parseDuration(/^\d+$/.test(o.forFlag) ? `${o.forFlag}m` : o.forFlag) / 60_000 : undefined;
+    const names = o.args.includes("--all-factories") ? factoryNames(factoryHome()) : [o.name];
+    const terms = liveTerminals(sh);
+    const found = names.flatMap((n) => {
+      const path = paths(n).db;
+      if (!existsSync(path)) { if (n === o.name) throw new Error(`no factory "${n}" in ${factoryHome()}; run factory init first`); return []; }
+      const db = open(path);
+      try { return findTickets(db, { factory: n, now: at, terms, state: o.stateFlag ?? undefined, stuck: o.args.includes("--stuck"), needs: o.args.includes("--needs"), stuckMinutes }); } finally { db.close(); }
+    });
+    if (json) return log(JSON.stringify(found, null, 2));
+    if (!terms) log("(Herdr could not be read: runs = open sessions, not confirmed live)");
+    for (const f of found) log(findLine(f));
+    if (!found.length) log("no tickets match");
+    return;
+  }
+  if (!existsSync(o.p.db)) throw new Error(`no factory "${o.name}" in ${dirname(o.p.dir)}; run factory init first`);
+  const db = open(o.p.db);
+  const show = (e: FactoryEvent) => log(json ? JSON.stringify(e) : eventLine(e));
+  if (cmd === "events") {
+    const ticket = o.ticket ? Number(o.ticket) : undefined;
+    const q = { ticket, kinds: o.kindFlag ? parseKinds(o.kindFlag) : undefined, ...(o.sinceFlag ? parseSince(o.sinceFlag, at) : {}) };
+    if (!o.args.includes("--follow")) return void listEvents(db, q).forEach(show);
+    let stopped = false;
+    process.on("SIGINT", () => { stopped = true; process.exit(0); });
+    return followEvents(db, { ...q, print: show, stop: () => stopped });
+  }
+  const ticket = Number(sub);
+  if (!Number.isInteger(ticket) || !o.forFlag) throw new Error("usage: factory wait <ticket> --for <kind[,kind]> [--timeout 30m]");
+  const kinds = parseKinds(o.forFlag);
+  const e = await waitForEvent(db, { ticket, kinds, timeoutMs: parseDuration(o.timeoutFlag ?? "30m") });
+  if (e) { show(e); return; }
+  log(json ? JSON.stringify({ timeout: true, ticket, kinds }) : `timed out: no ${kinds.join("/")} event for #${ticket} in ${o.timeoutFlag ?? "30m"}`);
+  process.exitCode = 2;
+}
+
 export function main(argv: string[], log = console.log): void | Promise<void> {
   const args = [...argv];
   const name = flag(args, "name") ?? process.env.FACTORY_NAME ?? basename(process.cwd());
@@ -331,6 +375,12 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   const reasonFlag = flag(args, "reason");
   const noteFlag = flag(args, "note");
   const setFlag = flag(args, "set");
+  const observing = ["find", "events", "wait"].includes(args.find((a) => !a.startsWith("--")) ?? ""); // these flags are only theirs
+  const stateFlag = observing ? flag(args, "state") : null;
+  const sinceFlag = observing ? flag(args, "since") : null;
+  const kindFlag = observing ? flag(args, "kind") : null;
+  const forFlag = observing ? flag(args, "for") : null;
+  const timeoutFlag = observing ? flag(args, "timeout") : null;
   const p = paths(name);
   const all = args.includes("--all");
   const json = args.includes("--json");
@@ -341,7 +391,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   const propose = args.includes("--propose");
   const runFlag = args.includes("--run");
   const rebuild = args.includes("--rebuild");
-  const [cmd, sub, ...rest] = args.filter((a) => !["--all", "--json", "--start", "--dry-run", "--keeps-work", "--folders", "--propose", "--run", "--rebuild", "--print"].includes(a));
+  const [cmd, sub, ...rest] = args.filter((a) => !["--all", "--json", "--start", "--dry-run", "--keeps-work", "--folders", "--propose", "--run", "--rebuild", "--print", "--stuck", "--needs", "--all-factories", "--follow"].includes(a));
   const now = () => new Date().toISOString();
   if (!cmd || cmd === "help" || cmd === "--help") return log(USAGE.replace('"FIELDS"', Object.keys(FIELDS).join(" ")));
   if (cmd === "service") return service(sub ?? "", { factoryHome: factoryHome(), log, json, arg: rest[0], login: loginFlag ?? undefined });
@@ -360,6 +410,8 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     const r = liveRoster({ run: sh, now: now() });
     return log(json ? JSON.stringify(r, null, 2) : rosterText(r));
   }
+  // Read-only queries for observers (query.ts).
+  if (cmd === "find" || cmd === "events" || cmd === "wait") return observe(cmd, sub, { name, p, json, args, stateFlag, sinceFlag, kindFlag, forFlag, timeoutFlag, ticket: aboutFlag, log });
   // Backups of what the maintainer changes (maintainer.ts): no factory needed, files only.
   if (cmd === "backup") {
     const files = [sub, ...rest].filter(Boolean);

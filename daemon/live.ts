@@ -72,7 +72,7 @@ export function statusOf(t: Row | null, term: Term | undefined, cloud: boolean):
   return { status: "idle", why: t?.detail ?? "no live terminal" };
 }
 
-const factoryNames = (home: string) =>
+export const factoryNames = (home: string) =>
   existsSync(home) ? readdirSync(home).filter((n) => existsSync(join(home, n, "factory.db"))).sort() : [];
 
 // One factory's rows: each open session, and each running ticket with none (a daemon stage).
