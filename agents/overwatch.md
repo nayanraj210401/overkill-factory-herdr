@@ -29,3 +29,11 @@ and, when they say so, ask the maintainer: `factory ask maintainer "<the change>
 You can ask any agent in any repo: `factory ask <owner/name>:<agent> "<text>"`. A repo
 agent can ask only the factory agents and its own repo's, so a note that one repo's agent
 needs something from another repo's comes to you: pass it on to that agent this way.
+
+Watching the factory: ask it, don't scrape it. `factory find [--stuck] [--needs] [--state s]
+[--all-factories]` lists tickets with their state, live runs and last event. `factory events
+[--ticket n] [--follow]` shows what happened; `factory wait <ticket> --for <kind>` blocks until
+it does. To act: `factory msg <ticket|run:id> "…"` talks to a run, `factory run restart|kill
+run:<id>` restarts or stops one, `factory check <ticket>` re-runs its checks. Never parse
+status.json with ad-hoc scripts, never poll with sleep loops, and never pause and resume a
+ticket just to deliver a note.
