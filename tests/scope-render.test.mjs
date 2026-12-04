@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
 
 // The one scope, drawn: the rail's pick and the repo filter reach the sidebar, Tickets, Menu,
-// Blueprint and Repo config through lib/store.js. Real render() against tests/fake-gpui.mjs.
+// Blueprint and Settings' repo scope through lib/store.js. Real render() against tests/fake-gpui.mjs.
 const FAKE = pathToFileURL("tests/fake-gpui.mjs").href;
 const LIB = pathToFileURL("lib/").href;
 const EMPTY = `data:text/javascript,${encodeURIComponent("export default null;")}`;
@@ -25,7 +25,7 @@ const { default: FactoryTickets } = await import("../mods/factory-tickets/main.j
 const { default: FactoryList } = await import("../mods/factory-list/main.js");
 const { default: FactoryMenu } = await import("../mods/factory-menu/main.js");
 const { default: FactoryBlueprint } = await import("../mods/factory-blueprint/main.js");
-const { default: FactoryRepoConfig } = await import("../mods/factory-repo-config/main.js");
+const { default: FactoryConfig } = await import("../mods/factory-config/main.js");
 const { default: FactoryMetrics } = await import("../mods/factory-metrics/main.js");
 
 const PICK = "factory.sidebar.repo";
@@ -91,23 +91,24 @@ test("Tickets: no repo chips of its own; the sidebar's filter narrows it; All me
   assert.deepEqual(ids(list(), /^runs$/), [], "Runs is one factory's");
 });
 
-test("menu: under All, Blueprint and Repo config are dimmed with a pick-one hint", () => {
+test("menu: under All, only Blueprint is dimmed with a pick-one hint", () => {
   setup();
   const menu = () => { const v = new FactoryMenu(); v.init({}, cx); return layoutWidths(v.render(), 260); };
   assert.deepEqual(ids(menu(), /^pick-one-/), []);
   fake.shared[PICK] = { all: true };
-  assert.deepEqual(ids(menu(), /^pick-one-/), ["pick-one-blueprint", "pick-one-repo-config"]);
+  assert.deepEqual(ids(menu(), /^pick-one-/), ["pick-one-blueprint"]);
 });
 
-test("Blueprint and Repo config under All ask which factory; a button switches to it through the rail's pick", () => {
+test("Blueprint and Settings' repo scope under All ask which factory; a button switches to it through the rail's pick", () => {
   setup();
   fake.shared[PICK] = { all: true };
-  for (const View of [FactoryBlueprint, FactoryRepoConfig]) {
+  fake.shared["factory.settings-scope"] = "repo";
+  for (const View of [FactoryBlueprint, FactoryConfig]) {
     const v = new View();
     v.init({}, cx);
     const root = layoutWidths(v.render(), 600);
     assert.deepEqual(ids(root, /^pick-/), ["pick-one", "pick-acme-api", "pick-shop"]);
-    if (View === FactoryRepoConfig) {
+    if (View === FactoryConfig) {
       click(root, "pick-shop");
       assert.equal(fake.shared[PICK], null, "the rail leaves All");
     }

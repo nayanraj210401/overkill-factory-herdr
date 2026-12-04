@@ -11,8 +11,8 @@ test("the rail pick is All only with { all: true }", () => {
   assert.equal(isAll(undefined), false);
 });
 
-test("Blueprint and Repo config need one factory under All; the rest merge or are global", () => {
-  assert.deepEqual(["blueprint", "repo-config", "tickets", "reviews", "metrics", "config", "home"].map((p) => needsOne(p, true)), [true, true, false, false, false, false, false]);
+test("Blueprint needs one factory under All; the rest merge or are global (Settings handles its repo scope itself)", () => {
+  assert.deepEqual(["blueprint", "tickets", "reviews", "metrics", "config", "home"].map((p) => needsOne(p, true)), [true, false, false, false, false, false]);
   assert.equal(needsOne("blueprint", false), false);
 });
 

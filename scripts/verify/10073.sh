@@ -7,5 +7,5 @@ cd "$(dirname "$0")/../.."
 bun test daemon/config.test.ts daemon/lead.test.ts daemon/validate.test.ts
 grep -q "ticket_lead.enabled" docs/setup.md
 grep -q "no PostgreSQL backend" docs/setup.md
-grep -q "ticket-lead-switch" mods/factory-config/main.js
+grep -q "ticket-lead-switch" tests/config-render.test.mjs
 echo ok
