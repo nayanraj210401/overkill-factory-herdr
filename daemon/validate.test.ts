@@ -75,6 +75,17 @@ function namesCheck() {
   ]);
 }
 
+test("an agent stage with an output file needs an agent that lists Write and Bash", () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-tools-"));
+  const put = (p: string, text: string) => { mkdirSync(join(dir, p, ".."), { recursive: true }); writeFileSync(join(dir, p), text); };
+  put("blueprints/r.yaml", "name: r\nstart: a\nstages:\n  a: { agent: researcher, output: RESEARCH.md, next: [end] }\n");
+  put("agents/researcher.md", "---\nrole: spec\ntools: [Read, Grep]\n---\nx\n");
+  const errs = () => validateDir(dir).find((f) => f.path === "blueprints/r.yaml")?.errors ?? [];
+  expect(errs()).toEqual(["stages.a.agent: researcher lists tools without Write and Bash, so it can't save RESEARCH.md and run factory stage-done"]);
+  put("agents/researcher.md", "---\nrole: spec\ntools: [Read, Write, Bash]\n---\nx\n");
+  expect(errs()).toEqual([]);
+});
+
 test("the default .factory/ that setup and init copy names only files it has", () => {
   const errors = validateDir(join(import.meta.dir, "../fixtures/acme-api/.factory")).flatMap((f) => f.errors.map((e) => `${f.path}: ${e}`));
   expect(errors).toEqual([]);

@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, setShared, props, exec, notify, home } from "herdr";
-import { needsYou, overwatchNotes, ago, compact, repoBadge, warnMark, holdText, localRunning, healthLine } from "./lib/model.js";
+import { needsYou, overwatchNotes, ago, compact, repoBadge, warnMark, holdText, localRunning, healthLine, problemLine } from "./lib/model.js";
 import { STACK } from "./lib/pages.js";
 import { keyAction, clamp } from "./lib/keys.js";
 import { status, state, act, sampleOn, showSample, peekAgent, pickTicket } from "./lib/store.js";
@@ -191,7 +191,18 @@ export default class FactoryHome extends View {
         .child(tile("Revert rate", `${Math.round(d.revert_rate * 100)}%`)))
       .children((s.auto_gates ?? []).map((g) => div().id(`auto-${g.blueprint}`).pt(6).text_size(12).text_color(g.reverted ? t.blocked : t.muted)
         .child(`${g.blueprint} merges itself (gate: auto) · ${g.reverted} of ${g.merged} merged in 30 days reverted (${Math.round(g.revert_rate * 100)}%)`)))
-      .when((s.health ?? []).length > 0, (el) => el.child(section("Repo health")).children(s.health.map((h) => this.healthRow(t, h, now))));
+      .when((s.health ?? []).length > 0, (el) => el.child(section("Repo health")).children(s.health.map((h) => this.healthRow(t, h, now))))
+      .when((s.factory_health ?? []).length > 0, (el) => el.child(section("Factory health")).children(s.factory_health.map((p) => this.problemRow(t, p, now))));
+  }
+
+  // One distinct agent problem, once, with its count; the ones only you can fix are red.
+  problemRow(t, p, now) {
+    const l = problemLine(p, now);
+    return h_flex().id(`problem-${p.kind}-${p.agent}-${p.item}`).gap(10).px(4).py(4).items_start().rounded(6)
+      .child(div().mt(5).size(7).rounded_full().bg(l.tone === "fail" ? t.blocked : t.dim))
+      .child(v_flex().flex_1().min_w_0().gap(2)
+        .child(div().text_color(t.foreground).truncate().child(l.text))
+        .when(!!l.detail, (el) => el.child(div().text_size(12).text_color(t.dim).truncate().child(l.detail))));
   }
 
   // One repo's last scheduled full-suite run; a failure opens the ticket it filed.

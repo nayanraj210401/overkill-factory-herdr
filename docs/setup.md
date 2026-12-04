@@ -78,6 +78,24 @@ factory setup           # run it until every line shows ✓
 - **Lesson upkeep:** every day near-duplicate lessons are merged and unused ones are retired. `factory learn restore <id>` undoes either.
 - **The maintenance agent is off.** When it is on, it makes one small drift fix a day (a patch bump, lint drift, dead config) as a normal PR. To turn it on, ask Overwatch ("turn on the maintenance agent"), or set `enabled: true` in `.factory/triggers/maintenance.yaml`. Its merge gate stays `human` until you change it.
 
+## Ticket leads
+
+A lead is a model session that unsticks a ticket whose agent has gone idle. It is off until you turn it on, in the lead repo's `.factory/factory.yaml`:
+
+```yaml
+ticket_lead:
+  enabled: on        # on | off (default off)
+  idle_minutes: 10   # silence before an agent counts as idle (default 10)
+  escalate: [medium-risk, high-risk]   # risks the lead hands to you instead of fixing (default these two)
+  lead_cap: 10%      # the lead's share of budget.per_ticket (default 10%)
+```
+
+Or flip `enabled` from the Config page (⌘8, **Ticket leads**), or run `factory config set ticket_lead.enabled on|off`. It edits that one line in place and keeps your comments. `factory config get ticket_lead` shows the effective values. The other three keys are edited in Repo config (⌘O) or by hand; `factory validate` checks all four.
+
+## Database
+
+The factory's store is one SQLite file per factory, `~/.factory/<factory>/factory.db` (WAL mode, a 30 s busy timeout, and the write lock taken up front so concurrent writers queue instead of failing with "database is locked"). There is no PostgreSQL backend and no setting for one. Postgres is only a possible later step for a shared team server (docs/plan.md, Dependencies).
+
 ## On a managed machine
 
 - **Device management.** A managed Mac may block LaunchAgents, ad-hoc `codesign` or `clang`. If `factory service install` fails, `factory run --all` runs the daemon in a terminal instead. Without the sleep helper, only `cloud.on_sleep` stops working.

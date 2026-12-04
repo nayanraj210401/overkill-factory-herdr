@@ -135,7 +135,19 @@ export function recordUsage(db: Database, log: (s: string) => void = () => {}) {
       changed = true;
       const text = readFileSync(file, "utf8");
       for (const u of parseTranscript(text)) record(t.id, u);
-      recordToolCalls(db, t.id, parseToolCalls(text), (at) => (sessionAt.get(t.id, at) as { id: number } | null)?.id ?? null);
+      const calls = parseToolCalls(text);
+      recordToolCalls(db, t.id, calls, (at) => (sessionAt.get(t.id, at) as { id: number } | null)?.id ?? null);
+      for (const c of calls) {
+        const found = c.absent;
+        if (!found) continue;
+        const sid = (sessionAt.get(t.id, c.at) as { id: number } | null)?.id;
+        const agent = (sid && (db.query("SELECT agent FROM sessions WHERE id = ?").get(sid) as { agent: string | null } | null)?.agent) || "agent";
+        // Once per call: a call's row already there means an earlier scan saw it.
+        if (!db.query("SELECT 1 FROM factory_problem_calls WHERE id = ?").get(c.id)) {
+          db.query("INSERT INTO factory_problem_calls (id) VALUES (?)").run(c.id);
+          require("./problems.ts").recordProblem(db, { kind: found.kind, agent, item: found.kind === "login" ? "claude" : c.tool, detail: `Seen at runtime: ${found.text}`, ticket: t.id, needsPerson: found.needsPerson, now: c.at });
+        }
+      }
     }
     if (changed) touched.add(t.id);
   }
