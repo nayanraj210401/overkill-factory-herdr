@@ -57,6 +57,27 @@ export function prComments(run: Run, slug: string, pr: number) {
   return { draft: !!view.isDraft, conflict: view.mergeable === "CONFLICTING", state: view.state as "OPEN" | "MERGED" | "CLOSED", ci, ciFail: fail, checks, comments: comments.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) };
 }
 
+// `factory settle <id>` (the row menu's Settle): close a ticket from what GitHub says of its PRs, in any state
+// but running, in the cloud or already over. All merged (or no PR): merged. Any still open: refused.
+// Otherwise closed. The same finishPr as the watcher, which only polls ready tickets.
+export function settleTicket(db: Database, o: { repo: string; id: number; run: Run; now: string }) {
+  const t = db.query("SELECT state, location FROM tickets WHERE id = ?").get(o.id) as { state: string; location?: string } | null;
+  if (!t) throw new Error(`no ticket ${o.id}`);
+  if (t.state === "merged" || t.state === "closed") throw new Error(`#${o.id} is ${t.state} already`);
+  if (t.state === "running") throw new Error(`#${o.id} is running; pause it first`);
+  if (t.location === "cloud") throw new Error(`#${o.id} is in the cloud; bring it back first`);
+  const repos = ticketRepos(db, o.id).filter((r) => r.pr_number != null);
+  const seen = repos.map((r) => ({ r, state: r.merged_at ? "MERGED" : (ghJson(o.run, ["gh", "pr", "view", String(r.pr_number), "--repo", r.repo, "--json", "state"]).state as string) }));
+  const open = seen.find((x) => x.state === "OPEN");
+  if (open) throw new Error(`#${o.id}: PR #${open.r.pr_number} is still open; merge it or drop the ticket`);
+  const state = seen.every((x) => x.state === "MERGED") ? "merged" : "closed";
+  db.transaction(() => {
+    for (const x of seen) if (x.state === "MERGED") setWork(db, o.id, { merged_at: o.now }, x.r.repo);
+    finishPr(db, { repo: o.repo, id: o.id, run: o.run, now: o.now, state, why: "settled", who: "you" });
+  })();
+  return state;
+}
+
 // Every repo's PR of each ready, watched ticket. Merged or closed there, its repo is done;
 // when every PR is, the ticket follows (merged only if they all merged). New comments on
 // any of them go back to the fix stage together, as one review round.

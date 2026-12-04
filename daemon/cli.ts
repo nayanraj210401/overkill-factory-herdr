@@ -36,7 +36,7 @@ import { backup, closeRetiredRequests, liveMaintainer, maintainer as startMainta
 import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup } from "./cleanup.ts";
 import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, promoteOverrides, runLearner } from "./learner.ts";
 import { noteAttention, waiting } from "./attention.ts";
-import { ciHistory, watchPrs } from "./watch.ts";
+import { ciHistory, settleTicket, watchPrs } from "./watch.ts";
 import { batchCandidates, toolStats } from "./toolcalls.ts";
 import { dropEffects, dropped, followIssues, reportBlocked } from "./lifecycle.ts";
 import { judge } from "./comments.ts";
@@ -127,6 +127,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   split <id> [approve|reject]        list a ticket's proposed parts / make them sub-issues / go on as one ticket
   block <id> <#n>                    report that a ticket waits on issue #n (it resumes when #n closes or merges)
   drop <id>                          remove a ticket's worktrees and close it; the branch and notes stay (keep = resume)
+  settle <id>                        close a ticket from what GitHub says of its PRs (merged, or closed), even parked or paused
   diff <id>                          what the ticket changed, against the repo's branch
   files <id> [--json]                the ticket worktree's files (the dock's tree), tracked and new
   file <id> <path> [--json]          one worktree file's text (the dock's file view); paths stay inside the worktree
@@ -911,6 +912,11 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       change(db, () => { c = dropped(db, { id: Number(sub), now: now() }); });
       r = dropEffects(db, { id: Number(sub), run: sh, now: now() }, c);
       log(`#${sub}: dropped; ${r.removed} worktree${r.removed === 1 ? "" : "s"} removed, the branch stays${r.left ? `; ${r.left} with uncommitted work stays` : ""}`);
+    } else if (cmd === "settle") {
+      const repoDir = needLead(db).path;
+      let state = "";
+      change(db, () => { state = settleTicket(db, { repo: repoDir, id: Number(sub), run: sh, now: now() }); });
+      log(`#${sub}: settled as ${state}`);
     } else if (cmd === "resume") {
       const repoDir = needLead(db).path;
       let r: any = null;

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setMeta, setRepo } from "./db.ts";
 import { advance, sh, startTicket, type Run } from "./runner.ts";
-import { ciHistory, watchPrs } from "./watch.ts";
+import { ciHistory, settleTicket, watchPrs } from "./watch.ts";
 import { judge } from "./comments.ts";
 import { setAway } from "./away.ts";
 
@@ -210,4 +210,26 @@ test("recovery on: a conflicting PR goes back with a merge note and its own cap,
   expect(watch("2026-11-21T10:50:00Z")).toEqual([{ id: 7, event: "merge conflicts, parked" }]);
   expect(ticket().state).toBe("parked");
   expect(db.query("SELECT COUNT(*) AS n FROM asks WHERE to_agent = 'overwatch'").get()).toEqual({ n: 1 });
+});
+
+test("settleTicket closes a parked ticket from what GitHub says: merged, closed, or refused while open", () => {
+  const db = open(":memory:");
+  setRepo(db, { slug: "acme/api", path: "/nonexistent", lead: true });
+  const mk = (id: number, state: string) => {
+    db.query("INSERT INTO tickets (id, title, blueprint, state, updated_at) VALUES (?, 't', 'chore', ?, '2026-11-21T10:00:00Z')").run(id, state);
+    db.query("INSERT INTO ticket_repos (ticket, repo, lead, pr_number, pr_watched) VALUES (?, 'acme/api', 1, ?, 1)").run(id, id);
+  };
+  mk(1, "parked"); mk(2, "paused"); mk(3, "parked"); mk(4, "running");
+  const gh = (states: Record<number, string>): Run => (argv) => ({ code: 0, out: JSON.stringify({ state: states[Number(argv[3])] }) });
+  const now = "2026-11-21T11:00:00Z";
+  const state = (id: number) => (db.query("SELECT state FROM tickets WHERE id = ?").get(id) as any).state;
+  const states = { 1: "MERGED", 2: "CLOSED", 3: "OPEN" };
+  expect(settleTicket(db, { repo: "/nonexistent", id: 1, run: gh(states), now })).toBe("merged");
+  expect(settleTicket(db, { repo: "/nonexistent", id: 2, run: gh(states), now })).toBe("closed");
+  expect(state(1)).toBe("merged");
+  expect(state(2)).toBe("closed");
+  expect(() => settleTicket(db, { repo: "/nonexistent", id: 3, run: gh(states), now })).toThrow(/still open/);
+  expect(state(3)).toBe("parked");
+  expect(() => settleTicket(db, { repo: "/nonexistent", id: 4, run: gh(states), now })).toThrow(/running/);
+  expect(() => settleTicket(db, { repo: "/nonexistent", id: 1, run: gh(states), now })).toThrow(/merged already/);
 });
