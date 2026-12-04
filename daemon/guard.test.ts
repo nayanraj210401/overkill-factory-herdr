@@ -103,6 +103,7 @@ test("a hit blocks the call, is noted, kills the session and parks the ticket", 
 
   // The daemon's next tick kills the session and parks the ticket with the reason.
   calls.length = 0;
+  writeFileSync(join(dir, "tickets/7/INTENT.md"), "intent\n");
   watchSessions(db, { ...paths("t", dir), dir }, run, () => {});
   expect(calls.some((c) => c[1] === "kill" && c[2] === "t1")).toBe(true);
   expect(db.query("SELECT state, needs_text FROM ticket_lead WHERE id = 7").get()).toEqual({ state: "parked", needs_text: "Hard stop hit: push-to-main: agents don't push; the daemon opens the PR" });

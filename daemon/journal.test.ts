@@ -58,7 +58,7 @@ test("a stage's session row names its Claude session and transcript, and the jou
   expect(start).toMatchObject({ session: s.id, ref: `transcript:${s.transcript}` });
 
   advance(db, { dir, repo, id: 7, run, now: "2026-11-21T10:10:00Z", failed: "ZQ the spec is unclear" }); // spec has no on_fail: it parks
-  expect(kinds(db, 7)).toEqual(["stage", "session-start", "session-end", "stage-end", "parked"]);
+  expect(kinds(db, 7)).toEqual(["stage", "access", "session-start", "session-end", "stage-end", "parked"]);
   expect(ticketEvents(db, 7).find((e) => e.kind === "session-end")!.text).toBe("spec session ended (spec-writer): failed: ZQ the spec is unclear");
   // The search finds it; words of nothing in the journal find nothing.
   expect(ticketEvents(db, 7, { query: "unclear" }).map((e) => e.kind)).toEqual(expect.arrayContaining(["session-end", "stage-end", "parked"]));
@@ -78,6 +78,7 @@ test("pause, resume, a verdict, a check and a send-back are journaled where they
     "pause: you: paused at plan",
     "resume: you: resumed at plan",
     "stage: entered Plan · planner agent",
+    "access: access ok: planner",
     "session-start: plan session 2 started (planner)",
     "verdict: review FAIL from planner: ZQ no tests for the limiter",
   ]);

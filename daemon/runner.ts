@@ -4,6 +4,7 @@
 import { staleEvidence } from "./recover.ts";
 import type { Database } from "bun:sqlite";
 import { giveAccess, withSkillsLine } from "./skills.ts";
+import { checkAccess, degraded, recordProblem } from "./problems.ts";
 import { appendFileSync, existsSync, readFileSync, mkdirSync, statSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { validateFile } from "./validate.ts";
@@ -230,7 +231,12 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   if (!o.branch) enterStage(db, o.id, title(o.stage), s.agent ? `${s.agent} agent${of}` : s.check ? `check: ${s.check}` : null, plannedPath(o.blueprint, o.stage).map(title), o.now);
   if (!s.agent) return null; // check and gate stages are the daemon's own (D4b)
   const from = agentRepos(db, o.id, o.repo);
-  const agent = loadAgent(from, s.agent);
+  const declared = loadAgent(from, s.agent);
+  // Every stage needs Bash for `factory stage-done`; one with an output file needs Write. A gap is
+  // journaled and filed (problems.ts), and the session starts with the tool granted, never asked about.
+  const need = ["Bash", ...(s.output ? ["Write"] : [])];
+  checkAccess(db, { ticket: o.id, agent: s.agent, declared, repos: from, need, now: o.now });
+  const agent = degraded(declared, from, need);
   const defaults = { harness: "claude", model: DEFAULT_MODEL };
   const repos = ticketRepos(db, o.id);
   // Hard stops factory.yaml lists (all four when it lists none) are enforced by a hook on the worker's tool calls;
@@ -414,6 +420,31 @@ function rememberStage(db: Database, o: { dir: string; t: Record<string, any>; a
   remember(db, { agent: o.s.agent, repo: o.t.repo ?? "unknown", kind: "stage-output", ticket: o.t.id, pr: o.t.pr_number ?? null, ref: o.at,
     input: `${o.t.title}\n${read("INTENT.md").slice(0, 2000)}`, output, tokens: session?.n || null, at: o.now,
     ...(o.failed ? { outcome: "failed", outcome_source: "stage-done" } : {}) });
+}
+
+// An agent stage whose output file is missing or empty when the agent says it's done, exits or goes
+// idle (#10075). Never parks. The first time, the stage restarts in a fresh session with Write and
+// Bash granted ("retried"); the second, a DEGRADED placeholder takes the file's place and the ticket
+// goes on ("degraded"). "ok" when the file is there or the stage has none.
+export function settleOutput(db: Database, o: { dir: string; repo: string; id: number; run: Run; now?: string }): "ok" | "retried" | "degraded" {
+  const now = o.now ?? new Date().toISOString();
+  const t = db.query("SELECT stage, blueprint FROM ticket_lead WHERE id = ? AND state = 'running'").get(o.id) as { stage: string; blueprint: string } | null;
+  const bp = t ? loadBlueprint(o.repo, t.blueprint) : null;
+  const key = bp ? Object.keys(bp.stages).find((k) => k.toLowerCase() === t!.stage) : undefined;
+  const s = bp && key ? bp.stages[key] : null;
+  const f = s?.agent && s.output ? join(o.dir, "tickets", String(o.id), s.output) : null;
+  if (!f || (existsSync(f) && readFileSync(f, "utf8").trim())) return "ok";
+  recordProblem(db, { kind: "no-output", agent: s!.agent!, item: s!.output!, detail: `The ${t!.stage} stage ended or went idle without writing ${s!.output}.`, ticket: o.id, now });
+  const since = (db.query("SELECT started_at FROM stages WHERE ticket = ? AND ended_at IS NULL ORDER BY id DESC LIMIT 1").get(o.id) as { started_at: string } | null)?.started_at ?? "";
+  if (!db.query("SELECT 1 FROM ticket_events WHERE ticket = ? AND kind = 'output-retry' AND at >= ?").get(o.id, since)) {
+    journal(db, { ticket: o.id, kind: "output-retry", text: `${t!.stage} ended without ${s!.output}; retrying once in a fresh session`, at: now });
+    endSessions(db, { ticket: o.id, at: now, why: `no ${s!.output}; retrying` });
+    startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now, blueprint: bp!, stage: key! });
+    return "retried";
+  }
+  writeFileSync(f, `# DEGRADED\n\nThe ${s!.agent} agent ended the ${t!.stage} stage twice without writing ${s!.output}. This placeholder lets the ticket go on; the stage's work is not recorded here. See Factory health on Home.\n`);
+  journal(db, { ticket: o.id, kind: "output-degraded", text: `${t!.stage}: still no ${s!.output} after a retry; a DEGRADED placeholder takes its place and the ticket goes on`, at: now });
+  return "degraded";
 }
 
 // A parallel group (`parallel: [a, b]`): every branch starts now, side by side in the ticket's

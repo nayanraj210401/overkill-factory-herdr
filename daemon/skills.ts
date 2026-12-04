@@ -79,13 +79,13 @@ export type Access = { skills?: unknown; tools?: unknown };
 
 // The session's own plugin folder at `at`, holding exactly the listed skills; null when the agent
 // lists none. Rewritten whole each time, so a skill dropped from the list is gone from the session.
-export function sessionPlugin(at: string, skills: string[], repos: (string | null | undefined)[]): string | null {
+export function sessionPlugin(at: string, all: string[], repos: (string | null | undefined)[]): string | null {
+  // A missing skill is skipped, not an error: the session starts without it (problems.ts records it).
+  const skills = all.filter((s) => !badSkillName(s) && skillDir(repos, s));
   if (!skills.length) {
     rmSync(at, { recursive: true, force: true });
     return null;
   }
-  const errors = skillErrors(skills, repos);
-  if (errors.length) throw new Error(errors[0]);
   const tmp = `${at}.${process.pid}-${Date.now()}`;
   mkdirSync(join(tmp, ".claude-plugin"), { recursive: true });
   writeFileSync(join(tmp, ".claude-plugin", "plugin.json"), JSON.stringify({ name: PLUGIN, description: "The skills this factory agent's frontmatter lists", version: "0.0.0" }, null, 2) + "\n");

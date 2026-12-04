@@ -342,6 +342,14 @@ function danglingNames(dir: string, paths: string[]): Record<string, string[]> {
       const from = (id: string, k: string) => typeof raw[id]?.step === "string" && raw[id]?.[k] === undefined ? ` (from step ${raw[id].step})` : "";
       for (const [id, s] of Object.entries<any>(stages))
         if (typeof s?.agent === "string" && !agents.has(s.agent)) add(p, `stages.${id}.agent: ${noAgent(s.agent)}${from(id, "agent")}`);
+      // An agent stage with an output file: its agent must be able to Write it and Bash `factory stage-done`.
+      for (const [id, s] of Object.entries<any>(stages)) {
+        if (typeof s?.agent !== "string" || typeof s?.output !== "string") continue;
+        let tools: unknown;
+        try { const m = readFileSync(join(dir, `agents/${s.agent}.md`), "utf8").match(/^---\n([\s\S]*?)\n---\n/); tools = m ? Bun.YAML.parse(m[1])?.tools : undefined; } catch {}
+        const miss = Array.isArray(tools) ? ["Write", "Bash"].filter((t) => !tools.includes(t)) : [];
+        if (miss.length) add(p, `stages.${id}.agent: ${s.agent} lists tools without ${miss.join(" and ")}, so it can't save ${s.output} and run factory stage-done`);
+      }
       for (const [id, s] of Object.entries<any>(stages))
         if (typeof s?.prompt !== "string") continue;
         else if (s.prompt !== "stage" && s.prompt in PLACEHOLDERS) add(p, `stages.${id}.prompt: ${s.prompt} is not a stage template (it is for ${s.prompt === "groom" ? "grooming" : s.prompt === "handoff" ? "handoffs" : "overwatch"})${from(id, "prompt")}`);

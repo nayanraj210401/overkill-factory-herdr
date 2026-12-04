@@ -13,7 +13,7 @@ import { withFactory } from "./herdr.ts";
 import { claudeSession, endSessions, journal, journalSessionStart } from "./journal.ts";
 import { liveTerminals } from "./live.ts";
 import { DEFAULT_MODEL, pinModel } from "./models.ts";
-import { agentSettings, readFactory, type Run } from "./runner.ts";
+import { agentSettings, readFactory, settleOutput, type Run } from "./runner.ts";
 
 export const RISKS = ["low-risk", "medium-risk", "high-risk"];
 export const LEAD_EVENTS = ["lead-idle", "lead-stage-ended", "lead-pr-event", "lead-person-message"];
@@ -192,6 +192,8 @@ export function leadTick(db: Database, o: { dir: string; now: string; run: Run }
     const last = [s.started_at, s.last_usage].filter(Boolean).sort().pop()!;
     if (!isIdle({ status: live.get(s.terminal)!.status, lastTokenAt: last, now: o.now, idleMinutes: cfg.idle_minutes })) continue;
     if (db.query("SELECT 1 FROM ticket_events WHERE kind = 'lead-idle' AND session = ? AND at >= ?").get(s.id, last)) continue;
+    // Idle with no output file counts as the stage failing: retry once, then a DEGRADED placeholder (runner.ts).
+    try { settleOutput(db, { dir: o.dir, repo: repo.path, id: s.ticket, run: o.run, now: o.now }); } catch {}
     journal(db, { ticket: s.ticket, session: s.id, kind: "lead-idle", text: `${s.stage} agent silent for ${cfg.idle_minutes}+ minutes (last tokens ${last})`, ref: `session:${s.id}`, at: o.now });
     const tr = ticketRepos(db, s.ticket)[0];
     if (tr) routeToLead(db, { id: s.ticket, repo: tr.repo, run: o.run, now: o.now, text: `The ${s.stage} agent of #${s.ticket} has been silent for ${cfg.idle_minutes}+ minutes. Look at its terminal and unstick it.` });

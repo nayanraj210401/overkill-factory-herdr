@@ -69,7 +69,7 @@ import { activeOverrides, addLesson, exportPatch, listLessons, parseValue, resto
 import { ask, chooseRepos, pick, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
 import { hardStopLog, hasHardStop } from "./guard.ts";
 import { describePlan, hcAgent, holdSuite, planSuite, runSuite, scheduledSuites, writeBenchmarks } from "./bench.ts";
-import { lockHook, advance, answer, override, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, acceptGate, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
+import { lockHook, advance, settleOutput, answer, override, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, acceptGate, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
 import { publishFailed, recordArtifact } from "./artifacts.ts";
 import { migrateFlowStack } from "./migrate.ts";
 import { claudeConfig, MIGRATION_META, MIGRATION_REQUEST, migrationRequest, realProbe, skipStep, setupSteps, skippedSteps, showSteps, trust, writeSetup } from "./setup.ts";
@@ -777,9 +777,11 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         if (failReason == null) notePublishGap(db, { repo: repoDir, id: Number(sub), now: now() });
         // In a parallel group, the branch this session runs (startStage sets FACTORY_STAGE).
         const branch = stageFlag ?? (process.env.FACTORY_TICKET === sub ? process.env.FACTORY_STAGE : undefined);
+        const out = failReason == null ? settleOutput(db, { dir: p.dir, repo: repoDir, id: Number(sub), run: sh }) : "ok";
+        if (out === "retried") return;
         r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined, again: true, branch, from: process.env.FACTORY_TICKET === sub ? process.env.FACTORY_AT : undefined });
       });
-      log(`#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.left ? `${r.branch} done; ${r.stage} waits on ${r.left} more` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}${r.why ? `: ${r.why}` : ""}`);
+      log(!r ? `#${sub}: no output file; the stage runs again once in a fresh session` : `#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.left ? `${r.branch} done; ${r.stage} waits on ${r.left} more` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}${r.why ? `: ${r.why}` : ""}`);
       // The agent that said it's done is closed a few seconds later (it's usually the one
       // running this command, so it sees the result first). Its transcript stays in Runs.
       const ended = open.filter((s) => (db.query("SELECT ended_at FROM sessions WHERE id = ?").get(s.id) as { ended_at: string | null }).ended_at);
@@ -1564,8 +1566,9 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     } catch (e) { log(`factory: #${s.ticket}: ${(e as Error).message}`); }
     if (!gone) continue;
     try {
-      change(db, () => advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run, branch: s.stage }));
-      log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; advanced`);
+      let out = "ok";
+      change(db, () => { out = settleOutput(db, { dir: p.dir, repo: repoDir, id: s.ticket, run }); if (out !== "retried") advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run, branch: s.stage }); });
+      log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; ${out === "retried" ? "no output file, retrying once" : "advanced"}`);
     } catch (e) {
       log(`factory: #${s.ticket}: ${(e as Error).message}`);
     }
