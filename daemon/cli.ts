@@ -3,7 +3,7 @@
 // `factory run`, the daemon. Every change is checked against the status.json
 // contract inside its transaction, so a bad write never lands.
 import { daemonLog } from "./log.ts";
-import { leadTick } from "./lead.ts";
+import { leadConfig, leadTick, setLeadEnabled } from "./lead.ts";
 import { recover, recoveryConfig } from "./recover.ts";
 import { claudeChoice } from "./claude-bin.ts";
 import { homedir } from "node:os";
@@ -70,7 +70,7 @@ import { activeOverrides, addLesson, exportPatch, listLessons, parseValue, resto
 import { ask, chooseRepos, pick, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
 import { hardStopLog, hasHardStop } from "./guard.ts";
 import { describePlan, hcAgent, holdSuite, planSuite, runSuite, scheduledSuites, writeBenchmarks } from "./bench.ts";
-import { lockHook, advance, answer, override, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, acceptGate, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
+import { lockHook, advance, settleOutput, answer, override, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, acceptGate, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
 import { publishFailed, recordArtifact } from "./artifacts.ts";
 import { migrateFlowStack } from "./migrate.ts";
 import { claudeConfig, MIGRATION_META, MIGRATION_REQUEST, migrationRequest, realProbe, skipStep, setupSteps, skippedSteps, showSteps, trust, writeSetup } from "./setup.ts";
@@ -83,6 +83,7 @@ import { emitOnce, listEvents, routeEvents, type FactoryEvent } from "./events.t
 import { CHUNK_DAYS, hitLine, indexTranscripts, pruneChunks, recallHits } from "./recall.ts";
 import { digestOf, runDigest, runDueDigest, setDigest } from "./digest.ts";
 import { checkUpdate, runUpdate } from "./update.ts";
+import { message, killRun, recheck, restartRun } from "./unstick.ts";
 
 const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else this folder's name)
   init [--repo owner/name] [--path dir]  create the factory's database for its lead repo (path: the checkout, default .; repo: its GitHub origin)
@@ -177,6 +178,9 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   ticket set <id> <field=value>…     fields: ${"FIELDS"}
   stage <id> <Name> [detail…] [--next A,B]  enter a stage (the current one ends)
   evidence <id> <check> pass|fail [detail…] record a check result
+  msg <ticket|run:id> <text…>        a note from you to the ticket's live agent (its lead first) or one run; queued when none is live; any ticket state
+  run restart|kill <run id>          kill a run's terminal and end it, or restart it (same agent, stage and worktree); never moves the ticket
+  check <id> [name]                  run the ticket's checks again (all, or one) and record evidence; never advances or parks it
   comment <id> C<n> fix|pushback|escalate <reason…>  the fix agent's verdict on a reviewer's comment
   label <id> C<n> fix|pushback|escalate  your own verdict on a review comment, for the agreement benchmark
   ci [id]                            read the CI checks of every watched PR (or one ticket's) now and keep the snapshot
@@ -202,7 +206,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   validate [dir] [--json]            check .factory/ files (default ./.factory)
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
   config editors [--json] | editor default <ide> | editor command <ide> <command…>  the IDEs for open (Config > Editors)
-  config set V2_UI|V2_SIDEBAR true|false  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
+  config set V2_UI|V2_SIDEBAR true|false  (or ticket_lead.enabled on|off, in the lead repo's factory.yaml)  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
   refresh [id]                       read usage, check agents and watched PRs now, rewrite status and ticket files
   status                             write status.json and print a summary
   run [--interval seconds] [--all] [--force]  the daemon: keep status.json fresh (--all: every factory); refuses while the service runs it
@@ -446,8 +450,9 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   // The account's on/off switches (account.ts SWITCHES), for the Config page's New UI row.
   if (cmd === "config") {
     const key = rest[0];
+    const needLeadPath = () => { const db = open(p.db); try { return needLead(db).path; } finally { db.close(); } };
     if (sub === "set") {
-      const r = setSwitch(key, rest[1]);
+      const r = key === "ticket_lead.enabled" ? setLeadEnabled(needLeadPath(), rest[1]) : setSwitch(key, rest[1]);
       // Every factory reads the account file: rewrite each status.json now, so a window switches at once.
       const done: string[] = [];
       for (const n of factories()) {
@@ -455,6 +460,10 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         try { writeStatus(db, paths(n).status); done.push(n); } catch (e) { log(`factory ${n}: ${(e as Error).message}`); } finally { db.close(); }
       }
       return log(`${key}: ${r.value} in ${r.file}${r.changed ? "" : " (already)"}${done.length ? `; status rewritten for ${done.join(", ")}` : ""}`);
+    }
+    if (sub === "get" && key === "ticket_lead") { // Config > Ticket leads: the lead repo's ticket_lead block
+      const v = { ...leadConfig(needLeadPath()), file: join(needLeadPath(), ".factory", "factory.yaml") };
+      return log(json ? JSON.stringify(v) : `ticket_lead: ${v.enabled ? "on" : "off"} (idle_minutes ${v.idle_minutes}, escalate ${v.escalate.join("/")}, lead_cap ${v.lead_cap * 100}%) in ${v.file}`);
     }
     if (sub === "get") {
       if (!(SWITCHES as readonly string[]).includes(key)) throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json]`);
@@ -474,7 +483,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       return log(json ? JSON.stringify(v) : `default: ${v.default ?? "none"}\n${Object.entries(v.commands).map(([k, c]) => `${k}: ${c}`).join("\n")}`);
     }
     if (sub === "editor") { setEditor(rest[0], rest.slice(1)); return log("saved"); }
-    throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json] | factory config editors [--json] | factory config editor default <ide> | command <ide> <command…> | factory config set ${SWITCHES.join("|")} true|false`);
+    throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json] | factory config editors [--json] | factory config editor default <ide> | command <ide> <command…> | factory config set ${SWITCHES.join("|")} true|false | factory config get ticket_lead [--json] | factory config set ticket_lead.enabled on|off`);
   }
   if (cmd === "validate") {
     // An account config (~/.factory/config.yaml, or a copy of it) is checked as one.
@@ -517,14 +526,15 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     if (bad) throw new Error(`${bad} of ${results.length} files have problems`);
     return;
   }
-  if (cmd === "run") {
+  const unstickRun = cmd === "run" && (sub === "restart" || sub === "kill");
+  if (cmd === "run" && !unstickRun) {
     log = daemonLog(log, { file: join(factoryHome(), "logs", "daemon.log") });
     // The service is the daemon; a second one, by hand, doubles every tick. --force for debugging.
     const pid = servicePid({ factoryHome: factoryHome() });
     if (pid && pid !== process.pid && !args.includes("--force"))
       throw new Error(`the factory service already runs the daemon (pid ${pid}) for ${factoryHome()}; use factory service restart, or factory run --force to run a second one anyway`);
   }
-  if (cmd === "run" && all) return runAll(interval, log);
+  if (cmd === "run" && !unstickRun && all) return runAll(interval, log);
   if (cmd === "bench") return bench(p, args.filter((a) => !a.startsWith("--"))[1], args.includes("--dry-run"), log);
   if (cmd === "health") return health(p, sub, log);
   // Only init makes a factory: a typo'd --name (or the window pointed at sample data)
@@ -820,6 +830,29 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         else out = `#${id}: Q${ask(db, { id, kind: rest[0] ?? "", text: rest.slice(1).join(" "), now: now() })} asked`;
       });
       log(out);
+    } else if (cmd === "msg") {
+      let r: any = null;
+      change(db, () => { r = message(db, { target: sub ?? "", text: rest.join(" "), run: sh, now: now(), name }); });
+      log(r.delivered ? `#${r.ticket}: note #${r.id} typed into ${r.agent}` : `#${r.ticket}: note #${r.id} queued for ${r.agent}; it is typed in on a later tick`);
+    } else if (unstickRun) {
+      const id = Number(rest[0]);
+      if (!Number.isInteger(id)) throw new Error("usage: factory run restart|kill <run id>");
+      if (sub === "kill") {
+        let s: any = null;
+        change(db, () => { s = killRun(db, { id, run: sh, now: now() }); });
+        log(`run ${id} (#${s.ticket} ${s.stage}): killed`);
+      } else {
+        const repoDir = needLead(db).path;
+        let r: any = null;
+        change(db, () => { r = restartRun(db, { dir: p.dir, repo: repoDir, id, run: sh, now: now() }); });
+        log(`run ${id} restarted: ${r.agent ?? "agent"} on #${r.ticket} ${r.stage}${r.terminal ? `, in ${r.terminal}` : ""}`);
+      }
+    } else if (cmd === "check") {
+      const repoDir = needLead(db).path;
+      if (!Number.isInteger(Number(sub))) throw new Error("usage: factory check <id> [name]");
+      let rs: { check: string; pass: boolean }[] = [];
+      change(db, () => { rs = recheck(db, { dir: p.dir, repo: repoDir, id: Number(sub), name: rest[0], run: sh, now: now() }); });
+      for (const r of rs) log(`#${sub} ${r.check}: ${r.pass ? "pass" : "fail"}`);
     } else if (cmd === "start") {
       const repoDir = needLead(db).path;
       let terminal: string | null = null;
@@ -838,9 +871,11 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         if (failReason == null) notePublishGap(db, { repo: repoDir, id: Number(sub), now: now() });
         // In a parallel group, the branch this session runs (startStage sets FACTORY_STAGE).
         const branch = stageFlag ?? (process.env.FACTORY_TICKET === sub ? process.env.FACTORY_STAGE : undefined);
+        const out = failReason == null ? settleOutput(db, { dir: p.dir, repo: repoDir, id: Number(sub), run: sh }) : "ok";
+        if (out === "retried") return;
         r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined, again: true, branch, from: process.env.FACTORY_TICKET === sub ? process.env.FACTORY_AT : undefined });
       });
-      log(`#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.left ? `${r.branch} done; ${r.stage} waits on ${r.left} more` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}${r.why ? `: ${r.why}` : ""}`);
+      log(!r ? `#${sub}: no output file; the stage runs again once in a fresh session` : `#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.left ? `${r.branch} done; ${r.stage} waits on ${r.left} more` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}${r.why ? `: ${r.why}` : ""}`);
       // The agent that said it's done is closed a few seconds later (it's usually the one
       // running this command, so it sees the result first). Its transcript stays in Runs.
       const ended = open.filter((s) => (db.query("SELECT ended_at FROM sessions WHERE id = ?").get(s.id) as { ended_at: string | null }).ended_at);
@@ -1328,7 +1363,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     const id = cmd === "ticket" ? Number(rest[0]) : Number(sub);
     if (Number.isInteger(id)) writeTicketFiles(db, p.dir, id);
   } finally {
-    if (cmd !== "run") db.close();
+    if (cmd !== "run" || unstickRun) db.close();
   }
 }
 
@@ -1626,8 +1661,9 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     if (!gone) continue;
     try {
       change(db, () => { emitOnce(db, { ticket: s.ticket, session: s.id, kind: "run-ended", text: `${s.stage} session ${s.id} ended: ${stopped ? "hard stop" : state === "exited" ? "terminal exited" : "shell returned"}`, ref: `session:${s.id}`, at: nowIso }); });
-      change(db, () => advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run, branch: s.stage }));
-      log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; advanced`);
+      let out = "ok";
+      change(db, () => { out = settleOutput(db, { dir: p.dir, repo: repoDir, id: s.ticket, run }); if (out !== "retried") advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run, branch: s.stage }); });
+      log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; ${out === "retried" ? "no output file, retrying once" : "advanced"}`);
     } catch (e) {
       log(`factory: #${s.ticket}: ${(e as Error).message}`);
     }

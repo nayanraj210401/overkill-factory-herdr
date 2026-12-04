@@ -102,7 +102,7 @@ test("a session's plugin holds exactly the listed skills, and is rewritten when 
   expect(readdirSync(join(at, "skills"))).toEqual(["a"]);
   expect(sessionPlugin(at, [], [r])).toBeNull();
   expect(existsSync(at)).toBe(false);
-  expect(() => sessionPlugin(at, ["ghost"], [r])).toThrow('no skill "ghost"');
+  expect(sessionPlugin(at, ["ghost"], [r])).toBeNull(); // a missing skill is skipped, not an error (problems.ts records it)
 });
 
 test("the claude flags: --plugin-dir for skills, --tools for tools (with Skill when it has skills), nothing when neither", () => {
@@ -150,7 +150,7 @@ test("a stage session gets exactly its agent's skills and tools, from a folder o
   const { r, dir, argv } = stageArgv(agentText("skills: [tour, deslop]\ntools: [Read, Grep, Bash]\n"));
   const plugin = join(dir, "tickets/1/.skills/spec-writer");
   expect(argv).toContain(`--plugin-dir=${plugin}`);
-  expect(argv).toContain("--tools=Read,Grep,Bash,Skill");
+  expect(argv).toContain("--tools=Read,Grep,Bash,Write,Skill");
   expect(readdirSync(join(plugin, "skills")).sort()).toEqual(["deslop", "tour"]);
   expect(argv.at(-1)).toContain("Your skills: factory:tour, factory:deslop.");
   // Nothing written into the repo checkout or the user's Claude folder.
