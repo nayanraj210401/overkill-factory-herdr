@@ -81,6 +81,7 @@ import { eventLine, journal, ticketEvents } from "./journal.ts";
 import { CHUNK_DAYS, hitLine, indexTranscripts, pruneChunks, recallHits } from "./recall.ts";
 import { digestOf, runDigest, runDueDigest, setDigest } from "./digest.ts";
 import { checkUpdate, runUpdate } from "./update.ts";
+import { message, killRun, recheck, restartRun } from "./unstick.ts";
 
 const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else this folder's name)
   init [--repo owner/name] [--path dir]  create the factory's database for its lead repo (path: the checkout, default .; repo: its GitHub origin)
@@ -172,6 +173,9 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   ticket set <id> <field=value>…     fields: ${"FIELDS"}
   stage <id> <Name> [detail…] [--next A,B]  enter a stage (the current one ends)
   evidence <id> <check> pass|fail [detail…] record a check result
+  msg <ticket|run:id> <text…>        a note from you to the ticket's live agent (its lead first) or one run; queued when none is live; any ticket state
+  run restart|kill <run id>          kill a run's terminal and end it, or restart it (same agent, stage and worktree); never moves the ticket
+  check <id> [name]                  run the ticket's checks again (all, or one) and record evidence; never advances or parks it
   comment <id> C<n> fix|pushback|escalate <reason…>  the fix agent's verdict on a reviewer's comment
   label <id> C<n> fix|pushback|escalate  your own verdict on a review comment, for the agreement benchmark
   ci [id]                            read the CI checks of every watched PR (or one ticket's) now and keep the snapshot
@@ -451,14 +455,15 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     if (bad) throw new Error(`${bad} of ${results.length} files have problems`);
     return;
   }
-  if (cmd === "run") {
+  const unstickRun = cmd === "run" && (sub === "restart" || sub === "kill");
+  if (cmd === "run" && !unstickRun) {
     log = daemonLog(log, { file: join(factoryHome(), "logs", "daemon.log") });
     // The service is the daemon; a second one, by hand, doubles every tick. --force for debugging.
     const pid = servicePid({ factoryHome: factoryHome() });
     if (pid && pid !== process.pid && !args.includes("--force"))
       throw new Error(`the factory service already runs the daemon (pid ${pid}) for ${factoryHome()}; use factory service restart, or factory run --force to run a second one anyway`);
   }
-  if (cmd === "run" && all) return runAll(interval, log);
+  if (cmd === "run" && !unstickRun && all) return runAll(interval, log);
   if (cmd === "bench") return bench(p, args.filter((a) => !a.startsWith("--"))[1], args.includes("--dry-run"), log);
   if (cmd === "health") return health(p, sub, log);
   // Only init makes a factory: a typo'd --name (or the window pointed at sample data)
@@ -754,6 +759,29 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         else out = `#${id}: Q${ask(db, { id, kind: rest[0] ?? "", text: rest.slice(1).join(" "), now: now() })} asked`;
       });
       log(out);
+    } else if (cmd === "msg") {
+      let r: any = null;
+      change(db, () => { r = message(db, { target: sub ?? "", text: rest.join(" "), run: sh, now: now(), name }); });
+      log(r.delivered ? `#${r.ticket}: note #${r.id} typed into ${r.agent}` : `#${r.ticket}: note #${r.id} queued for ${r.agent}; it is typed in on a later tick`);
+    } else if (unstickRun) {
+      const id = Number(rest[0]);
+      if (!Number.isInteger(id)) throw new Error("usage: factory run restart|kill <run id>");
+      if (sub === "kill") {
+        let s: any = null;
+        change(db, () => { s = killRun(db, { id, run: sh, now: now() }); });
+        log(`run ${id} (#${s.ticket} ${s.stage}): killed`);
+      } else {
+        const repoDir = needLead(db).path;
+        let r: any = null;
+        change(db, () => { r = restartRun(db, { dir: p.dir, repo: repoDir, id, run: sh, now: now() }); });
+        log(`run ${id} restarted: ${r.agent ?? "agent"} on #${r.ticket} ${r.stage}${r.terminal ? `, in ${r.terminal}` : ""}`);
+      }
+    } else if (cmd === "check") {
+      const repoDir = needLead(db).path;
+      if (!Number.isInteger(Number(sub))) throw new Error("usage: factory check <id> [name]");
+      let rs: { check: string; pass: boolean }[] = [];
+      change(db, () => { rs = recheck(db, { dir: p.dir, repo: repoDir, id: Number(sub), name: rest[0], run: sh, now: now() }); });
+      for (const r of rs) log(`#${sub} ${r.check}: ${r.pass ? "pass" : "fail"}`);
     } else if (cmd === "start") {
       const repoDir = needLead(db).path;
       let terminal: string | null = null;
@@ -772,7 +800,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         if (failReason == null) notePublishGap(db, { repo: repoDir, id: Number(sub), now: now() });
         // In a parallel group, the branch this session runs (startStage sets FACTORY_STAGE).
         const branch = stageFlag ?? (process.env.FACTORY_TICKET === sub ? process.env.FACTORY_STAGE : undefined);
-        r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined, again: true, branch, from: process.env.FACTORY_TICKET === sub ? process.env.FACTORY_AT : undefined });
+        r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined, again: true, branch });
       });
       log(`#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.left ? `${r.branch} done; ${r.stage} waits on ${r.left} more` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}${r.why ? `: ${r.why}` : ""}`);
       // The agent that said it's done is closed a few seconds later (it's usually the one
@@ -1262,7 +1290,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     const id = cmd === "ticket" ? Number(rest[0]) : Number(sub);
     if (Number.isInteger(id)) writeTicketFiles(db, p.dir, id);
   } finally {
-    if (cmd !== "run") db.close();
+    if (cmd !== "run" || unstickRun) db.close();
   }
 }
 
