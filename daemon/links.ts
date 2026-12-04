@@ -26,6 +26,9 @@ const WHY: Record<LinkBy, string> = { branch: "opened from its branch", "gh-pr-c
 // (watched), so the window shows it. The ticket's state is never changed.
 export function linkPr(db: Database, o: { ticket: number; repo: string; number: number; by: LinkBy; now: string; why?: string }): boolean {
   const t = target(o.repo, o.number);
+  // You unlinked it: the daemon's passes leave it alone; only you can link it again.
+  if (o.by === "you") db.query("DELETE FROM ticket_links WHERE ticket = ? AND kind = 'pr-unlinked' AND target = ?").run(o.ticket, t);
+  else if (db.query("SELECT 1 FROM ticket_links WHERE ticket = ? AND kind = 'pr-unlinked' AND target = ?").get(o.ticket, t)) return false;
   const r = db.query("INSERT OR IGNORE INTO ticket_links (ticket, kind, target, by, at) VALUES (?, 'pr', ?, ?, ?)").run(o.ticket, t, o.by, o.now);
   if (!r.changes) return false;
   db.query("UPDATE ticket_repos SET pr_number = ?, pr_watched = 1 WHERE ticket = ? AND repo = ? AND pr_number IS NULL").run(o.number, o.ticket, o.repo);
@@ -33,12 +36,15 @@ export function linkPr(db: Database, o: { ticket: number; repo: string; number: 
   return true;
 }
 
-export function unlinkPr(db: Database, ticket: number, tgt: string): boolean {
-  return db.query("DELETE FROM ticket_links WHERE ticket = ? AND kind = 'pr' AND target = ?").run(ticket, tgt).changes > 0;
+// Removes a link and remembers that you did (kind 'pr-unlinked'), so the next tick doesn't link it again.
+export function unlinkPr(db: Database, ticket: number, tgt: string, now = new Date().toISOString()): boolean {
+  const gone = db.query("DELETE FROM ticket_links WHERE ticket = ? AND kind = 'pr' AND target = ?").run(ticket, tgt).changes > 0;
+  if (gone) db.query("INSERT OR IGNORE INTO ticket_links (ticket, kind, target, by, at) VALUES (?, 'pr-unlinked', ?, 'you', ?)").run(ticket, tgt, now);
+  return gone;
 }
 
 export function linkedPrs(db: Database, ticket?: number): PrLink[] {
-  return db.query(`SELECT ticket, kind, target, by, at FROM ticket_links ${ticket != null ? "WHERE ticket = ?" : ""} ORDER BY at, target`)
+  return db.query(`SELECT ticket, kind, target, by, at FROM ticket_links WHERE kind = 'pr' ${ticket != null ? "AND ticket = ?" : ""} ORDER BY at, target`)
     .all(...(ticket != null ? [ticket] : [])) as PrLink[];
 }
 

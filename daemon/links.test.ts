@@ -75,6 +75,19 @@ test("unlink removes a link", () => {
   expect(links()).toEqual([]);
 });
 
+test("an unlinked PR stays unlinked: the branch pass skips it until you link it again", () => {
+  const { db, sync, links } = setup();
+  sync([pr()]);
+  linkFromPrSync(db, t0);
+  const [l] = linkedPrs(db, 1);
+  unlinkPr(db, 1, l.target, t0);
+  expect(linkFromPrSync(db, t0)).toBe(0);
+  expect(links()).toEqual([]);
+  const { repo, number } = parsePr(l.target)!;
+  expect(linkPr(db, { ticket: 1, repo, number, by: "you", now: t0 })).toBe(true);
+  expect(links()).toEqual([`${l.target} you`]);
+});
+
 test("where the lead is off, the passes link nothing", () => {
   const { db, sync, links } = setup("ticket_lead:\n  enabled: off\n");
   sync([pr()]);

@@ -852,7 +852,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       if (!Number.isInteger(id) || !pr) throw new Error(`usage: factory ${cmd} <ticket> <owner/repo#n${cmd === "link" ? " | PR url" : ""}>`);
       if (!db.query("SELECT 1 FROM tickets WHERE id = ?").get(id)) throw new Error(`no ticket #${id}`);
       let done = false;
-      change(db, () => { done = cmd === "link" ? linkPr(db, { ticket: id, ...pr, by: "you", now: now() }) : unlinkPr(db, id, `${pr.repo}#${pr.number}`); });
+      change(db, () => { done = cmd === "link" ? linkPr(db, { ticket: id, ...pr, by: "you", now: now() }) : unlinkPr(db, id, `${pr.repo}#${pr.number}`, now()); });
       log(`#${id}: ${pr.repo}#${pr.number} ${cmd === "link" ? (done ? "linked" : "was linked already") : (done ? "unlinked" : "was not linked")}`);
     } else if (cmd === "msg") {
       let r: any = null;
