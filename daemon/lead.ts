@@ -14,7 +14,8 @@ import { withFactory } from "./herdr.ts";
 import { claudeSession, endSessions, journal, journalSessionStart } from "./journal.ts";
 import { liveTerminals } from "./live.ts";
 import { DEFAULT_MODEL, pinModel } from "./models.ts";
-import { agentSettings, readFactory, settleOutput, type Run } from "./runner.ts";
+import { agentSettings, readFactory, settleOutput, sh, type Run } from "./runner.ts";
+import { RULE_MARK, ruleLine, type Rule } from "./ready.ts";
 
 export const RISKS = ["low-risk", "medium-risk", "high-risk"];
 export const LEAD_EVENTS = ["lead-idle", "lead-stage-ended", "lead-pr-event", "lead-person-message"];
@@ -138,6 +139,7 @@ export function leadPrimer(o: { id: number; title: string; folder: string; workt
     `Escalate to the person only for ${o.escalate.join(" or ")} decisions, once, with a recommendation, or when the ticket's direction leaves its boundaries: \`factory ask overwatch "<what they should decide>" --why "<evidence>"\`. Never run \`factory question\`. Low-risk calls are yours.`,
     `You drive the ticket: the daemon never moves it on its own. Run its blueprint as a checklist. Read the blueprint's steps, then for each one start its worker with \`factory run start ${o.id} <agent> --step <name>\`. Wait with \`factory wait ${o.id} --for run-ended\`, never a sleep loop. Read what the run left and rerun the checks with \`factory check ${o.id}\`. Nudge a live worker with \`factory msg run:<id> "<text>"\`, restart a stuck one with \`factory run restart run:<id>\`, and list the ticket's runs with \`factory runs ${o.id}\`. Then move on to the next step, or loop back to an earlier one yourself, and log the call in LEAD.md.`,
     `PRs are linked to the ticket and observed, never gated: nothing parks or moves the ticket for a PR, and you hear of each change as a pr-* event. \`pr-comments\`: read the brief file the event names, then start \`factory run start ${o.id} babysitter --step babysit --brief "work from <brief>"\`; the babysitter fixes what is right and answers the rest with \`factory comment ${o.id} C<n> fix|pushback|escalate <reason>\`. \`pr-ci-red\`: fetch the log with \`gh run view --log-failed\` and start the same babysit run with the failing log in its brief. \`pr-conflict\`: start a builder run to merge the base branch in (\`factory run start ${o.id} builder --step merge-base\`). \`pr-merged\`: when every linked PR has merged the daemon settles the ticket itself.`,
+    `Agents push their branch and open the PR themselves with \`gh pr create\` (no factory text in the PR body); the daemon opens none. \`factory ready ${o.id}\` is the checklist: run it before you ask for a merge, and it changes nothing. You never merge: the person does, with \`factory merge ${o.id}\` or on GitHub.`,
     `The ticket's code is in ${o.worktrees.join(", ")}; its files are in ${o.folder}. You never edit code: that is the builder's. When notes arrive, handle each and run the \`factory asks done <id>\` line it gives.`,
     o.role, o.digest,
   ].filter(Boolean).join("\n\n");
@@ -232,3 +234,34 @@ export function leadTick(db: Database, o: { dir: string; now: string; run: Run }
   }
   setMeta(db, "lead_cursor", String(max()));
 }
+
+// `factory ready` where the lead drives: each rule on its own line, with its verdict and the reason.
+export const readyLine = (r: Rule) => `${RULE_MARK[r.result]} ${r.result.toUpperCase().padEnd(7)} ${ruleLine(r)}`;
+
+// `factory merge` where the lead drives: gh pr merge of each of the ticket's PRs (ticket_repos, and
+// ticket_links where that table exists), nothing else. Merged ones are returned for recordMerge;
+// a PR merged on GitHub counts the same, so nothing here is a condition of being merged.
+export function leadMerge(db: Database, o: { repo: string; id: number; run?: Run }) {
+  const run = o.run ?? sh;
+  const method = readFactory(o.repo).merge_method ?? "squash";
+  const rows = ticketRepos(db, o.id).filter((r) => r.pr_number != null && !r.merged_at);
+  const merged: { repo: string; pr: number; slug: string }[] = [];
+  const links: string[] = [];
+  const out = { pr: (rows[0]?.pr_number ?? null) as number, method, merged, links, count: rows.length } as { pr: number; method: string; merged: typeof merged; links: string[]; count: number; failed?: string };
+  const fail = (what: string, text: string) => { out.failed = `${what} failed: ${text}`; return out; };
+  if (!rows.length && !hasLinks(db, o.id)) throw new Error(`#${o.id} has no PR to merge`);
+  for (const r of rows) {
+    const g = run(["gh", "pr", "merge", String(r.pr_number), `--${method}`], r.path);
+    if (g.code !== 0 && !/already.*merged/i.test(g.out)) return fail(`gh pr merge ${r.pr_number}${rows.length > 1 ? ` in ${r.repo}` : ""}`, g.out);
+    merged.push({ repo: r.repo, pr: r.pr_number!, slug: `${r.repo}#${r.pr_number}` });
+  }
+  if (hasLinks(db, o.id))
+    for (const l of db.query("SELECT target FROM ticket_links WHERE ticket = ? AND kind = 'pr'").all(o.id) as { target: string }[]) {
+      const m = l.target.match(/^([^#\s]+\/[^#\s]+)#(\d+)$/);
+      const g = run(["gh", "pr", "merge", ...(m ? [m[2], "--repo", m[1]] : [l.target]), `--${method}`], o.repo);
+      if (g.code !== 0 && !/already.*merged/i.test(g.out)) return fail(`gh pr merge ${l.target}`, g.out);
+      links.push(l.target);
+    }
+  return out;
+}
+const hasLinks = (db: Database, id: number) => !!db.query("SELECT 1 FROM sqlite_master WHERE name = 'ticket_links'").get() && !!db.query("SELECT 1 FROM ticket_links WHERE ticket = ? AND kind = 'pr'").get(id);

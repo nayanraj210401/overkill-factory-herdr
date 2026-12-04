@@ -3,13 +3,13 @@
 // `factory run`, the daemon. Every change is checked against the status.json
 // contract inside its transaction, so a bad write never lands.
 import { daemonLog } from "./log.ts";
-import { leadConfig, leadDrives, leadTick, recordStageDone, setLeadEnabled } from "./lead.ts";
+import { leadConfig, leadDrives, leadMerge, readyLine, leadTick, recordStageDone, setLeadEnabled } from "./lead.ts";
 import { recover, recoveryConfig } from "./recover.ts";
 import { claudeChoice } from "./claude-bin.ts";
 import { homedir } from "node:os";
 import { readWorktreeFile, worktreeFiles, writeIfChanged } from "./files.ts";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { recordVerdict, RULE_MARK, ruleLine } from "./ready.ts";
+import { recordVerdict, RULE_MARK, ruleLine, rulesPass } from "./ready.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Database } from "bun:sqlite";
 import { open, setMeta } from "./db.ts";
@@ -1059,6 +1059,13 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     } else if (cmd === "merge") {
       const repoDir = needLead(db).path;
       let r: any = null;
+      if (leadDrives(repoDir)) {
+        // The lead drives: a thin gh pr merge of the ticket's PRs, then the record of it.
+        const gh = leadMerge(db, { repo: repoDir, id: Number(sub) });
+        change(db, () => { r = recordMerge(db, { repo: repoDir, id: Number(sub), r: gh }); });
+        if (r.failed) throw new Error(`#${sub}: merged ${r.merged.join(", ") || "nothing"}, then stopped: ${r.failed}`);
+        return log(r.partial ? `#${sub}: merged ${r.merged.join(", ")}; the rest of its PRs wait` : `#${sub}: merged ${gh.merged.map((m) => m.slug).join(", ")}${gh.links.length ? `, and ${gh.links.join(", ")}` : ""}`);
+      }
       // gh runs outside the transaction (#110); the record of it is the short one.
       const pr = flag(rest, "pr");
       const gh = mergeOnGithub(db, { repo: repoDir, id: Number(sub), ...(pr ? { pr: Number(pr) } : {}) });
@@ -1079,6 +1086,12 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     } else if (cmd === "ready") {
       const repoDir = needLead(db).path;
       const rules = checkReady(db, { dir: p.dir, repo: repoDir, id: Number(sub), run: sh });
+      if (leadDrives(repoDir)) {
+        // The lead's checklist: read-only, and its exit code says whether to ask for the merge.
+        for (const r of rules) log(readyLine(r));
+        if (!rulesPass(rules)) process.exitCode = 1;
+        return;
+      }
       for (const r of rules) log(`${RULE_MARK[r.result]} ${ruleLine(r)}`);
       return;
     } else if (cmd === "sessions") {
@@ -1527,7 +1540,8 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     { id: number; ticket: number; stage: string | null; terminal: string; argv: string; in_space: number; agent_seen: number; started_at: string }[];
   // Tickets waiting at the pr stage: their rules may pass now (a new PR.md, new evidence).
   // A pr stage whose agent is still writing PR.md waits for it.
-  for (const { id } of db.query(`SELECT id FROM tickets t WHERE state = 'running' AND stage = 'pr' AND location != 'cloud' AND resume_at IS NULL
+  // Where the lead drives, its agents push and open PRs themselves: no PR is opened here.
+  if (!leadDrives(repoDir)) for (const { id } of db.query(`SELECT id FROM tickets t WHERE state = 'running' AND stage = 'pr' AND location != 'cloud' AND resume_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.ticket = t.id AND s.ended_at IS NULL)`).all() as { id: number }[]) {
     try {
       let r: any;
