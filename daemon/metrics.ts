@@ -11,6 +11,7 @@ import { parseTokens } from "../lib/model.js";
 import { ticketCi, ticketMetric } from "./learner.ts";
 import { globalSpend } from "./global-usage.ts";
 import { factoryHome } from "./globals.ts";
+import { backfillPrTimes, TICKET_PRS } from "./prtimes.ts";
 
 const HOUR = 3_600_000;
 
@@ -63,8 +64,9 @@ export function interactionsBefore(db: Database, ticket: number, at: string) {
 // Of the factory PRs merged in the last 30 days, the share a later merged PR reverted.
 export function revertRate(db: Database, now: Date) {
   const since = new Date(now.getTime() - 30 * 24 * HOUR).toISOString();
-  const r = db.query(`SELECT COUNT(*) AS merged, SUM(t.reverted_by IS NOT NULL) AS reverted FROM tickets t
-    WHERE t.state = 'merged' AND EXISTS (SELECT 1 FROM decisions d WHERE d.ticket = t.id AND d.what LIKE 'merged PR %' AND d.at >= ?)`)
+  backfillPrTimes(db);
+  const r = db.query(`SELECT COUNT(*) AS merged, SUM(t.reverted_by IS NOT NULL) AS reverted FROM tickets t JOIN (${TICKET_PRS}) p ON p.ticket = t.id
+    WHERE t.state = 'merged' AND p.is_merged AND p.merged_at >= ?`)
     .get(since) as { merged: number; reverted: number | null };
   return r.merged ? +((r.reverted ?? 0) / r.merged).toFixed(3) : 0;
 }
@@ -106,13 +108,14 @@ const round = (n: number, d = 2) => +n.toFixed(d);
 
 function period(db: Database, from: Date, to: Date) {
   const [a, b] = [from.toISOString(), to.toISOString()];
-  const opened = db.query(`SELECT d.ticket, d.at, (SELECT MIN(started_at) FROM stages s WHERE s.ticket = d.ticket) AS began,
-      (SELECT COALESCE(SUM(usd), 0) FROM usage u WHERE u.ticket = d.ticket) AS usd
-    FROM decisions d JOIN tickets t ON t.id = d.ticket WHERE t.blueprint != 'factory' AND d.who = 'daemon' AND d.what LIKE 'opened PR #%' AND d.at >= ? AND d.at < ?`).all(a, b) as { ticket: number; at: string; began: string | null; usd: number }[];
-  const merged = db.query(`SELECT d.ticket, d.at, (SELECT MIN(started_at) FROM stages s WHERE s.ticket = d.ticket) AS began,
-      (SELECT MIN(at) FROM decisions o WHERE o.ticket = d.ticket AND o.who = 'daemon' AND o.what LIKE 'opened PR #%') AS pr_at,
-      t.blueprint, t.reverted_by, t.retries
-    FROM decisions d JOIN tickets t ON t.id = d.ticket WHERE t.blueprint != 'factory' AND d.who = 'you' AND d.what LIKE 'merged PR %' AND d.at >= ? AND d.at < ?`).all(a, b) as
+  // From pr_times (GitHub's times, else the decisions' for history): a ticket opened its PR at its
+  // first PR's creation and merged when its last PR did, once every PR (but those closed unmerged) had.
+  const opened = db.query(`SELECT p.ticket, p.pr_at AS at, (SELECT MIN(started_at) FROM stages s WHERE s.ticket = p.ticket) AS began,
+      (SELECT COALESCE(SUM(usd), 0) FROM usage u WHERE u.ticket = p.ticket) AS usd
+    FROM (${TICKET_PRS}) p JOIN tickets t ON t.id = p.ticket WHERE t.blueprint != 'factory' AND p.pr_at >= ? AND p.pr_at < ?`).all(a, b) as { ticket: number; at: string; began: string | null; usd: number }[];
+  const merged = db.query(`SELECT p.ticket, p.merged_at AS at, (SELECT MIN(started_at) FROM stages s WHERE s.ticket = p.ticket) AS began,
+      p.pr_at, t.blueprint, t.reverted_by, t.retries
+    FROM (${TICKET_PRS}) p JOIN tickets t ON t.id = p.ticket WHERE t.blueprint != 'factory' AND p.is_merged AND p.merged_at >= ? AND p.merged_at < ?`).all(a, b) as
     { ticket: number; at: string; began: string | null; pr_at: string | null; blueprint: string; reverted_by: number | null; retries: number }[];
   const mins = (x: string | null, y: string | null) => (x && y ? (Date.parse(y) - Date.parse(x)) / 60000 : null);
   const some = (xs: (number | null)[]) => xs.filter((x): x is number => x != null);
@@ -188,6 +191,7 @@ function recentPrs(db: Database, xs: { ticket: number }[], q: Map<number, Return
 // tokenCap: the day's input-token cap (budget.per_day), drawn as a level on the tokens chart.
 // target: learn.target, whose daily mean the Learning tab draws.
 export function buildMetrics(db: Database, now = new Date(), tokenCap: number | null = null, target = "cost_per_pr") {
+  backfillPrTimes(db);
   const day = 86_400_000;
   const ranges: Record<string, unknown> = {};
   for (const days of [7, 30]) {

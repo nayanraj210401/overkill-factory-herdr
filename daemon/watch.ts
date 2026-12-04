@@ -19,6 +19,7 @@ import { emit } from "./events.ts";
 import { leadDrives } from "./lead.ts";
 import { linkedPrs, parsePr } from "./links.ts";
 import { ciOf } from "../lib/prs.js";
+import { storePrTimes } from "./prtimes.ts";
 
 function ghJson(run: Run, argv: string[]) {
   const r = run(argv);
@@ -50,7 +51,7 @@ export function ciHistory(db: Database, o: { run: Run; now: string; ticket?: num
 
 // Conversation comments, review summaries with a body, and inline comments on lines.
 export function prComments(run: Run, slug: string, pr: number) {
-  const view = ghJson(run, ["gh", "pr", "view", String(pr), "--repo", slug, "--json", "state,isDraft,mergeable,comments,reviews,statusCheckRollup"]);
+  const view = ghJson(run, ["gh", "pr", "view", String(pr), "--repo", slug, "--json", "state,isDraft,mergeable,createdAt,mergedAt,closedAt,comments,reviews,statusCheckRollup"]);
   const inline = ghJson(run, ["gh", "api", `repos/${slug}/pulls/${pr}/comments`, "--paginate"]) as any[];
   const { ci, fail, checks } = ciOf(view.statusCheckRollup);
   // An inline reply's thread is its root comment; anything else is a thread of its own.
@@ -59,7 +60,7 @@ export function prComments(run: Run, slug: string, pr: number) {
     ...(view.reviews ?? []).filter((r: any) => r.body?.trim()).map((r: any) => ({ ghId: `r${r.id}`, thread: `r${r.id}`, author: r.author?.login ?? "", body: r.body, at: r.submittedAt, place: r.state === "CHANGES_REQUESTED" ? "changes requested" : null, url: null })),
     ...inline.map((c: any) => ({ ghId: `i${c.id}`, thread: `i${c.in_reply_to_id ?? c.id}`, author: c.user?.login ?? "", body: c.body ?? "", at: c.created_at, place: c.path ? `${c.path}${c.line ? `:${c.line}` : ""}` : null, url: c.html_url ?? null, hunk: c.diff_hunk ?? null })),
   ];
-  return { draft: !!view.isDraft, conflict: view.mergeable === "CONFLICTING", state: view.state as "OPEN" | "MERGED" | "CLOSED", ci, ciFail: fail, checks, comments: comments.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) };
+  return { createdAt: view.createdAt ?? null, mergedAt: view.mergedAt ?? null, closedAt: view.closedAt ?? null, draft: !!view.isDraft, conflict: view.mergeable === "CONFLICTING", state: view.state as "OPEN" | "MERGED" | "CLOSED", ci, ciFail: fail, checks, comments: comments.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) };
 }
 
 // Every repo's PR of each ready, watched ticket. Merged or closed there, its repo is done;
@@ -89,6 +90,7 @@ export function watchPrs(db: Database, o: { dir: string; repo: string; me: strin
       // GitHub first, outside the transaction; a repo merged earlier isn't asked again.
       const prs = repos.map((r) => ({ r, pr: r.merged_at ? null : prComments(o.run, r.repo, r.pr_number!) }));
       db.transaction(() => {
+        for (const { r, pr } of prs) if (pr) storePrTimes(db, { repo: r.repo, number: r.pr_number!, ticket: id, ...pr });
         for (const { r, pr } of prs) if (pr?.state === "MERGED") setWork(db, id, { merged_at: o.now }, r.repo);
         // What GitHub says of each PR, for the window's links, and its CI checks for the sidebar's dot.
         for (const { r, pr } of prs) if (pr) setWork(db, id, { pr_state: pr.state === "OPEN" ? (pr.draft ? "draft" : "open") : (pr.state.toLowerCase() as "merged" | "closed"), pr_ci: pr.ci, pr_ci_fail: pr.ciFail }, r.repo);
@@ -190,6 +192,7 @@ export function observePrs(db: Database, o: { dir: string; repo: string; run: Ru
         for (const l of prs) {
           const v = l.view;
           if (!v) continue;
+          storePrTimes(db, { repo: l.pr.repo, number: l.pr.number, ticket: id, ...v });
           const row = rows.find((r) => r.repo === l.pr.repo && r.pr_number === l.pr.number);
           if (row) {
             setWork(db, id, { pr_state: v.state === "OPEN" ? (v.draft ? "draft" : "open") : (v.state.toLowerCase() as "merged" | "closed"), pr_ci: v.ci, pr_ci_fail: v.ciFail, ...(v.state === "MERGED" ? { merged_at: o.now } : {}) }, row.repo);
