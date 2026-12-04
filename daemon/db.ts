@@ -409,6 +409,10 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, count INTEGER NOT NULL, tickets TEXT NOT NULL,
      routed_to TEXT NOT NULL, needs_person INTEGER NOT NULL DEFAULT 0);
    CREATE TABLE factory_problem_calls (id TEXT PRIMARY KEY);`,
+  // Runs as records (journal.ts endSessions): how a session ended (done, failed, killed, ...) and
+  // what it produced (the stage's output file), for `factory runs` and runs.json.
+  addColumn("sessions", "outcome", "TEXT"),
+  addColumn("sessions", "output", "TEXT"),
 ];
 
 export function open(path: string): Database {

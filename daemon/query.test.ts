@@ -26,7 +26,7 @@ test("find: all, state, needs, json shape", () => {
   const { db } = setup();
   const all = findTickets(db, { factory: "f", now, terms });
   expect(ids(all)).toEqual([1, 2, 3, 4, 5]);
-  expect(all[0]).toEqual({ factory: "f", id: 1, title: "T1", state: "running", stage: "build", needs_kind: null, needs_text: null, live_runs: 1, live_known: true, last_event_at: null });
+  expect(all[0]).toEqual({ factory: "f", id: 1, title: "T1", state: "running", stage: "build", needs_kind: null, needs_text: null, live_runs: 1, live_known: true, last_event_at: null, last_outcome: null });
   expect(all[1].live_runs).toBe(0);
   expect(ids(findTickets(db, { factory: "f", now, terms, state: "merged" }))).toEqual([3]);
   const needs = findTickets(db, { factory: "f", now, terms, needs: true });

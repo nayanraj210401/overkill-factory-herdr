@@ -31,7 +31,7 @@ export function parseKinds(s: string): EventKind[] {
 export type Found = {
   factory: string; id: number; title: string; state: string; stage: string | null;
   needs_kind: string | null; needs_text: string | null;
-  live_runs: number; live_known: boolean; last_event_at: string | null;
+  live_runs: number; live_known: boolean; last_event_at: string | null; last_outcome: string | null;
 };
 
 // This factory's tickets. A run is live when its open session's terminal is in `terms` (liveTerminals);
@@ -42,10 +42,12 @@ export function findTickets(db: Database, o: {
 }): Found[] {
   const sessions = db.query("SELECT ticket, terminal FROM sessions WHERE ended_at IS NULL").all() as { ticket: number; terminal: string | null }[];
   const lastAt = new Map((db.query("SELECT ticket, MAX(at) AS at FROM ticket_events GROUP BY ticket").all() as { ticket: number; at: string }[]).map((r) => [r.ticket, r.at]));
+  // The outcome of each ticket's newest ended run.
+  const outcomes = new Map((db.query("SELECT ticket, outcome FROM sessions WHERE id IN (SELECT MAX(id) FROM sessions WHERE ended_at IS NOT NULL GROUP BY ticket)").all() as { ticket: number; outcome: string | null }[]).map((r) => [r.ticket, r.outcome]));
   const rows = (db.query("SELECT id, title, state, stage, needs_kind, needs_text FROM tickets ORDER BY id").all() as any[]).map((t): Found => ({
     factory: o.factory, id: t.id, title: t.title, state: t.state, stage: t.stage, needs_kind: t.needs_kind, needs_text: t.needs_text,
     live_runs: sessions.filter((s) => s.ticket === t.id && (o.terms ? !!(s.terminal && o.terms.has(s.terminal)) : true)).length,
-    live_known: o.terms != null, last_event_at: lastAt.get(t.id) ?? null,
+    live_known: o.terms != null, last_event_at: lastAt.get(t.id) ?? null, last_outcome: outcomes.get(t.id) ?? null,
   }));
   const quiet = Date.parse(o.now) - (o.stuckMinutes ?? STUCK_MINUTES) * 60_000;
   return rows.filter((t) =>
@@ -57,6 +59,21 @@ export function findTickets(db: Database, o: {
 export const findLine = (f: Found) =>
   `${f.factory} #${f.id} ${f.state}${f.stage ? `/${f.stage}` : ""} runs=${f.live_runs}${f.live_known ? "" : "?"} last=${f.last_event_at ?? "-"}${f.needs_kind ? ` needs=${f.needs_kind}${f.needs_text ? `: ${f.needs_text}` : ""}` : ""}  ${f.title}`.replace(/\s+/g, " ");
 
+
+export type RunRecord = { id: number; ticket: number; agent: string | null; step: string; started_at: string; ended_at: string | null; outcome: string | null; output: string | null; live: boolean; live_known: boolean };
+
+// A ticket's runs (sessions), oldest first. As in findTickets: live needs its terminal in `terms`;
+// with terms null the open rows count, and live_known is false.
+export function ticketRuns(db: Database, o: { ticket: number; terms: Map<string, unknown> | null }): RunRecord[] {
+  const rows = db.query("SELECT id, ticket, agent, stage, terminal, started_at, ended_at, outcome, output FROM sessions WHERE ticket = ? ORDER BY id").all(o.ticket) as any[];
+  return rows.map((r): RunRecord => ({
+    id: r.id, ticket: r.ticket, agent: r.agent, step: r.stage, started_at: r.started_at, ended_at: r.ended_at, outcome: r.outcome, output: r.output,
+    live: !r.ended_at && (o.terms ? !!(r.terminal && o.terms.has(r.terminal)) : true), live_known: o.terms != null,
+  }));
+}
+
+export const runLine = (r: RunRecord) =>
+  `run:${r.id} ${r.agent ?? "-"} ${r.step} started=${r.started_at} ended=${r.ended_at ?? "-"} outcome=${r.outcome ?? "-"} output=${r.output ?? "-"}${r.live ? " live" : ""}`;
 
 export const eventLine = (e: FactoryEvent) => `${e.at} ${eventNote(e)}`;
 
