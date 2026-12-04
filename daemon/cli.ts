@@ -37,7 +37,7 @@ import { backup, closeRetiredRequests, liveMaintainer, maintainer as startMainta
 import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup } from "./cleanup.ts";
 import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, promoteOverrides, runLearner } from "./learner.ts";
 import { noteAttention, waiting } from "./attention.ts";
-import { ciHistory, watchPrs } from "./watch.ts";
+import { ciHistory, observedTickets, observePrs, watchPrs } from "./watch.ts";
 import { batchCandidates, toolStats } from "./toolcalls.ts";
 import { dropEffects, dropped, followIssues, reportBlocked } from "./lifecycle.ts";
 import { judge } from "./comments.ts";
@@ -1372,6 +1372,9 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
           for (const e of watchPrs(db, { dir: p.dir, repo: lead.path, me, run: sh, now: now(), log })) log(`#${e.id}'s PR: ${e.event}`);
         } catch (e) { log(`not checking PRs: ${(e as Error).message}`); }
       }
+      if (lead && lead.slug !== "unknown" && observedTickets(db).length) {
+        try { for (const e of observePrs(db, { dir: p.dir, repo: lead.path, run: sh, now: now(), log })) log(`#${e.id}'s PR: ${e.event}`); } catch (e) { log(`not observing PRs: ${(e as Error).message}`); }
+      }
       writeAll(db, p);
       return log(sub ? `#${sub} refreshed` : "refreshed");
     } else if (cmd === "status") {
@@ -1462,6 +1465,9 @@ export function runTriggers(db: Database, o: { dir: string; repo: string; slug: 
       // Factory PRs waiting on you: merged or closed on GitHub, or new review comments.
       if (o.slug === "unknown") continue;
       setMeta(db, key, o.now);
+      if (observedTickets(db).length) {
+        try { for (const e of observePrs(db, { dir: o.dir, repo: o.repo, run: o.run, now: o.now, log: o.log })) o.log(`factory: #${e.id}'s PR: ${e.event}`); } catch (e) { o.log(`factory: observing PRs: ${(e as Error).message}`); }
+      }
       if (!db.query("SELECT 1 FROM tickets t JOIN ticket_repos r ON r.ticket = t.id WHERE t.state = 'ready' AND r.pr_watched = 1").get()) continue;
       let me: string | null = null;
       try { me = login(db, o.run, "me"); } catch (e) { o.log(`factory: not watching PRs: ${(e as Error).message}`); }

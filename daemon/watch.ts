@@ -5,6 +5,8 @@
 // gh account, so what it posts carries a hidden marker (comments.ts FACTORY_MARK) and only
 // that is skipped: your own review comments on your own PRs count like anyone's.
 import type { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { finishPr, readFactory, reviewBack, type Run } from "./runner.ts";
 import { commentsNote, fromFactory, pushbackLimit, storeComments, type GhComment, type Row } from "./comments.ts";
 import { reviewRoundsLeft } from "./away.ts";
@@ -12,7 +14,10 @@ import { closeRound, openRound, writeBrief } from "./round.ts";
 import { prejudge } from "./prejudge.ts";
 import { journal } from "./journal.ts";
 import { prConflict } from "./recover.ts";
-import { setWork, ticketRepos, type TicketRepo } from "./db.ts";
+import { getMeta, listRepos, setMeta, setWork, ticketRepos, type TicketRepo } from "./db.ts";
+import { emit } from "./events.ts";
+import { leadDrives } from "./lead.ts";
+import { linkedPrs, parsePr } from "./links.ts";
 import { ciOf } from "../lib/prs.js";
 
 function ghJson(run: Run, argv: string[]) {
@@ -73,7 +78,9 @@ export function watchPrs(db: Database, o: { dir: string; repo: string; me: strin
   const ids = (db.query(`SELECT DISTINCT t.id FROM tickets t JOIN ticket_repos r ON r.ticket = t.id
     WHERE t.state = 'ready' AND r.pr_watched = 1 AND r.pr_number IS NOT NULL ORDER BY t.id`).all() as { id: number }[]).map((r) => r.id);
   const out: { id: number; event: string }[] = [];
+  const drives = leadDrivesBy(db);
   for (const id of ids) {
+    if (drives(id)) continue; // where the lead drives, observePrs reads its PRs and the ticket never moves here
     const repos = ticketRepos(db, id).filter((r) => r.pr_number != null);
     const name = (r: TicketRepo) => (repos.length > 1 ? `${r.repo}#${r.pr_number}` : `PR #${r.pr_number}`);
     try {
@@ -137,6 +144,111 @@ export function watchPrs(db: Database, o: { dir: string; repo: string; me: strin
       })();
     } catch (e) {
       o.log?.(`factory: #${id}: watching ${repos.map(name).join(", ")}: ${(e as Error).message}`);
+    }
+  }
+  return out;
+}
+
+// Whether the lead drives a ticket: its first repo's factory has ticket_lead on. Read once per repo.
+export function leadDrivesBy(db: Database) {
+  const by = new Map(listRepos(db).map((r) => [r.slug, leadDrives(r.path)]));
+  return (ticket: number) => { try { return by.get(ticketRepos(db, ticket)[0].repo) === true; } catch { return false; } };
+}
+
+// Tickets whose linked PRs observePrs reads: the lead drives and the ticket isn't settled.
+export function observedTickets(db: Database): number[] {
+  const drives = leadDrivesBy(db);
+  const ids = [...new Set(linkedPrs(db).map((l) => l.ticket))];
+  return ids.filter((id) => {
+    const t = db.query("SELECT state FROM tickets WHERE id = ?").get(id) as { state: string } | null;
+    return t && !["merged", "closed", "cancelled"].includes(t.state) && drives(id);
+  }).sort((a, b) => a - b);
+}
+
+const kvKey = (id: number, target: string, what: string) => `obs:${what}:${id}:${target}`;
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+// Where the lead drives, linked PRs are observed, not gated: each is read like watchPrs reads one, and
+// what it finds goes to the lead as pr-* events. The ticket's state and stage never change here, nothing
+// is parked, no fix round is started, and there is no attempt or round cap: the lead decides. One
+// exception, on purpose: when every linked PR has merged on GitHub the ticket is settled as merged,
+// the same as `factory merge`. Closed PRs are shown (pr_state) but never close the ticket and emit nothing.
+// Dedupe is a value in meta per ticket and PR (obs:ci, obs:conflict, obs:merged): an event goes out when
+// the value changes to a new red set, a conflict that had cleared, or the first merge.
+export function observePrs(db: Database, o: { dir: string; repo: string; run: Run; now: string; log?: (s: string) => void }) {
+  const out: { id: number; event: string }[] = [];
+  for (const id of observedTickets(db)) {
+    const links = linkedPrs(db, id).map((l) => ({ target: l.target, pr: parsePr(l.target) })).filter((l): l is { target: string; pr: { repo: string; number: number } } => !!l.pr);
+    try {
+      closeRound(db, { ticket: id, run: o.run, now: o.now, log: o.log });
+      // GitHub first, outside the transaction; a PR seen merged isn't asked again.
+      const seen = links.map((l) => ({ ...l, merged: getMeta(db, kvKey(id, l.target, "merged")) === "1" }));
+      const prs = seen.map((l) => ({ ...l, view: l.merged ? null : prComments(o.run, l.pr.repo, l.pr.number) }));
+      db.transaction(() => {
+        const rows = ticketRepos(db, id);
+        const limit = pushbackLimit((readFactory(o.repo) as any).review);
+        for (const l of prs) {
+          const v = l.view;
+          if (!v) continue;
+          const row = rows.find((r) => r.repo === l.pr.repo && r.pr_number === l.pr.number);
+          if (row) {
+            setWork(db, id, { pr_state: v.state === "OPEN" ? (v.draft ? "draft" : "open") : (v.state.toLowerCase() as "merged" | "closed"), pr_ci: v.ci, pr_ci_fail: v.ciFail, ...(v.state === "MERGED" ? { merged_at: o.now } : {}) }, row.repo);
+            storeChecks(db, { ticket: id, repo: row.repo, pr: l.pr.number, checks: v.checks, at: o.now });
+          }
+          if (v.state === "MERGED") {
+            setMeta(db, kvKey(id, l.target, "merged"), "1");
+            l.merged = true;
+            emit(db, { ticket: id, kind: "pr-merged", text: `PR ${l.target} merged on GitHub`, ref: `pr:${l.target}:merged`, at: o.now });
+            out.push({ id, event: `${l.target} merged` });
+            continue;
+          }
+          if (v.state !== "OPEN") continue;
+          // CI: red is a set of failing checks; a new set (or red again after green) is news.
+          const red = v.ci === "fail" ? [...new Set(v.checks.filter((c) => c.state === "fail" && c.name).map((c) => c.name))].sort().join(", ") || "unnamed" : "";
+          if (red && red !== getMeta(db, kvKey(id, l.target, "ci"))) {
+            emit(db, { ticket: id, kind: "pr-ci-red", text: `CI is red on PR ${l.target}: failing ${red}. Start a babysit run with the log: gh run view --log-failed --repo ${l.pr.repo}, then factory run start ${id} babysitter --step babysit --brief "<the failing log>".`, ref: `pr:${l.target}:ci:${red}`, at: o.now });
+            out.push({ id, event: `${l.target} CI red` });
+          }
+          setMeta(db, kvKey(id, l.target, "ci"), red);
+          // Conflict: once per episode.
+          const was = getMeta(db, kvKey(id, l.target, "conflict")) === "1";
+          if (v.conflict && !was) {
+            const base = row?.worktree ? baseRef(o.run, row.worktree) : "its base branch";
+            emit(db, { ticket: id, kind: "pr-conflict", text: `PR ${l.target} has merge conflicts with ${base}. Start a builder run to merge ${base} in: factory run start ${id} builder --step merge-base.`, ref: `pr:${l.target}:conflict`, at: o.now });
+            out.push({ id, event: `${l.target} conflicts` });
+          }
+          setMeta(db, kvKey(id, l.target, "conflict"), v.conflict ? "1" : "0");
+        }
+        // New comments from others on any open PR: stored, prejudged, briefed, told to the lead as one event.
+        const stored: { target: string; rows: Row[] }[] = [];
+        for (const l of prs) {
+          if (l.view?.state !== "OPEN") continue;
+          const row = rows.find((r) => r.repo === l.pr.repo && r.pr_number === l.pr.number);
+          const fresh = l.view.comments.filter((c) => c.body.trim() && !fromFactory(c.body));
+          if (row) setWork(db, id, { pr_checked_at: o.now }, row.repo);
+          const added = storeComments(db, { ticket: id, pr: l.pr.number, comments: fresh, limit, repo: l.pr.repo, round: () => openRound(db, id, o.now) });
+          if (added.length) stored.push({ target: l.target, rows: added });
+        }
+        const count = stored.reduce((n, s) => n + s.rows.length, 0);
+        if (count) {
+          for (const s of stored) prejudge(db, { repo: o.repo, ticket: id, rows: s.rows, run: o.run, now: o.now });
+          const round = openRound(db, id, o.now);
+          mkdirSync(join(o.dir, "tickets", String(id)), { recursive: true });
+          writeBrief(db, { dir: o.dir, ticket: id, round, repo: o.repo, now: o.now });
+          const brief = join(o.dir, "tickets", String(id), `REVIEW-ROUND-${round}.md`);
+          const verdicts = stored.flatMap((s) => s.rows).map((c) => `C${c.n} ${c.suggested ?? "unjudged"}`).join(", ");
+          const on = [...new Set(stored.map((s) => s.target))].join(", ");
+          emit(db, { ticket: id, kind: "pr-comments", text: `${plural(count, "new review comment")} on ${on} (prejudged: ${verdicts}). Brief: ${brief}. Read it, then start a babysit run: factory run start ${id} babysitter --step babysit --brief "work from ${brief}".`, ref: `pr:${on}:comments:round-${round}`, at: o.now });
+          out.push({ id, event: plural(count, "comment") });
+        }
+        // Every linked PR merged: a GitHub merge counts like `factory merge`.
+        if (prs.length && prs.every((l) => l.merged)) {
+          finishPr(db, { repo: o.repo, id, run: o.run, now: o.now, state: "merged", why: "on GitHub", who: "daemon" });
+          out.push({ id, event: "merged" });
+        }
+      })();
+    } catch (e) {
+      o.log?.(`factory: #${id}: observing ${links.map((l) => l.target).join(", ")}: ${(e as Error).message}`);
     }
   }
   return out;
