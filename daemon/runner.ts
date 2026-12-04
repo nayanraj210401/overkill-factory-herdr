@@ -210,9 +210,10 @@ export function notePublishGap(db: Database, o: { repo: string; id: number; now:
 }
 
 // `opening`: what the session does before anything else, last in its brief (talk(): ask the person).
+// `keep`: a restart of a session in the stage the ticket is in: no stage is entered (unstick.ts).
 // `branch`: the stage is one branch of the parallel group the ticket is in (startGroup); the
 // ticket stays in the group, and the session knows its branch (FACTORY_STAGE) for stage-done.
-export function startStage(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; blueprint: Blueprint; stage: string; opening?: string; branch?: boolean }): string | null {
+export function startStage(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; blueprint: Blueprint; stage: string; opening?: string; branch?: boolean; keep?: boolean }): string | null {
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any>;
   const found = o.blueprint.stages[o.stage];
   if (!found) throw new Error(`blueprint ${o.blueprint.name} has no stage "${o.stage}"`);
@@ -229,7 +230,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   const all = s.per === "slice" ? readSlices(o.dir, o.id) : [];
   const slice = s.per === "slice" ? sliceInHand(db, { dir: o.dir, id: o.id, stage: o.stage }) : null;
   const of = slice ? ` · slice ${all.findIndex((x) => x.key === slice.key) + 1} of ${all.length}` : "";
-  if (!o.branch) enterStage(db, o.id, title(o.stage), s.agent ? `${s.agent} agent${of}` : s.check ? `check: ${s.check}` : null, plannedPath(o.blueprint, o.stage).map(title), o.now);
+  if (!o.branch && !o.keep) enterStage(db, o.id, title(o.stage), s.agent ? `${s.agent} agent${of}` : s.check ? `check: ${s.check}` : null, plannedPath(o.blueprint, o.stage).map(title), o.now);
   if (!s.agent) return null; // check and gate stages are the daemon's own (D4b)
   const from = agentRepos(db, o.id, o.repo);
   const declared = loadAgent(from, s.agent);
