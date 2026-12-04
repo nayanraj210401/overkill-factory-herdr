@@ -25,6 +25,7 @@ import { factoryHealth } from "./problems.ts";
 import { trackedFactory, UNTRACK } from "./local.ts";
 import { recentEvents } from "./journal.ts";
 import { readPrSync } from "./prsync.ts";
+import { linkedPrs as ticketLinks } from "./links.ts";
 import { linkIssues, linkPrs, prReady, rollupPrs } from "../lib/prs.js";
 
 type Row = Record<string, any>;
@@ -151,6 +152,7 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
   // Each ticket's newest journal events (journal.ts), for the Ticket page's Activity. A ticket settled
   // more than a week ago goes without, so the file doesn't grow with the factory's history.
   const events = recentEvents(db);
+  const links = Map.groupBy(ticketLinks(db), (l) => l.ticket);
   const settledBefore = new Date(now.getTime() - 7 * 86_400_000).toISOString();
   const tickets = (db.query(`SELECT t.*, (SELECT terminal FROM sessions s WHERE s.ticket = t.id AND s.ended_at IS NULL ORDER BY s.id DESC LIMIT 1) AS terminal,
     -- the live agent's session number within its stage: a handoff starts the next one in the same stage
@@ -167,6 +169,7 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
     ...(shared.has(r.id) ? { artifacts: shared.get(r.id)!.map((a) => ({ file: a.file, url: a.url, kind: a.kind, at: a.published_at })) } : {}),
     ...(events.has(r.id) && !(["merged", "closed"].includes(r.state) && r.updated_at < settledBefore)
       ? { events: events.get(r.id)!.map((e) => ({ kind: e.kind, text: e.text, at: e.at })) } : {}),
+    ...(links.has(r.id) ? { links: links.get(r.id)!.map((l) => ({ kind: l.kind, target: l.target, by: l.by, at: l.at })) } : {}),
     ...(progressOf(r) ? { progress: progressOf(r) } : {}),
     ...(() => { const l = recoveryLog(db, r.id); return l.length ? { recovery: l } : {}; })(),
   }));

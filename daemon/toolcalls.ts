@@ -4,7 +4,7 @@
 // tools, how big their outputs, which calls repeat, and which runs of calls a script could batch.
 import type { Database } from "bun:sqlite";
 
-export type ToolCall = { id: string; at: string; tool: string; input: string; inputBytes: number; outputBytes: number; error: boolean; absent?: { kind: string; needsPerson: boolean; text: string } };
+export type ToolCall = { id: string; at: string; tool: string; input: string; inputBytes: number; outputBytes: number; error: boolean; pr?: string; absent?: { kind: string; needsPerson: boolean; text: string } };
 
 const PREVIEW = 300;
 const flat = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, PREVIEW);
@@ -30,8 +30,14 @@ export function absentOf(text: string): { kind: string; needsPerson: boolean } |
   return ABSENT.test(text) ? { kind: "tool", needsPerson: false } : null;
 }
 
+// The PR a `gh pr create` printed: its URL, from the call's output.
+const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
+const isPrCreate = (command: unknown) => typeof command === "string" && /\bgh\s+pr\s+create\b/.test(command);
+const textOf = (c: unknown): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((x: any) => x?.text ?? "").join("\n") : "");
+
 export function parseToolCalls(text: string): ToolCall[] {
   const calls = new Map<string, ToolCall>();
+  const creates = new Set<string>(); // ids of calls that ran gh pr create
   for (const line of text.split("\n")) {
     if (!line.includes('"tool_use"') && !line.includes('"tool_result"')) continue;
     let e: any;
@@ -40,11 +46,13 @@ export function parseToolCalls(text: string): ToolCall[] {
     if (!Array.isArray(content)) continue;
     for (const b of content) {
       if (e.type === "assistant" && b?.type === "tool_use" && b.id) {
+        if (b.name === "Bash" && isPrCreate(b.input?.command)) creates.add(b.id);
         calls.set(b.id, { id: b.id, at: e.timestamp, tool: b.name, input: previewInput(b.input), inputBytes: Buffer.byteLength(JSON.stringify(b.input ?? {})), outputBytes: 0, error: false });
       } else if (e.type === "user" && b?.type === "tool_result" && calls.has(b.tool_use_id)) {
         const c = calls.get(b.tool_use_id)!;
         c.outputBytes = sizeOf(b.content);
         c.error = b.is_error === true;
+        if (!c.error && creates.has(c.id)) { const url = textOf(b.content).match(PR_URL)?.[0]; if (url) c.pr = url; }
         const text = c.error ? (typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((x: any) => x?.text ?? "").join(" ") : "") : "";
         const found = text ? absentOf(text) : null;
         if (found) c.absent = { ...found, text: text.slice(0, 300) };
@@ -55,9 +63,9 @@ export function parseToolCalls(text: string): ToolCall[] {
 }
 
 export function recordToolCalls(db: Database, ticket: number, calls: ToolCall[], sessionAt: (at: string) => number | null) {
-  const put = db.query(`INSERT INTO tool_calls (id, ticket, session, at, tool, input, input_bytes, output_bytes, error)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET output_bytes = excluded.output_bytes, error = excluded.error`);
-  for (const c of calls) put.run(c.id, ticket, sessionAt(c.at), c.at, c.tool, c.input, c.inputBytes, c.outputBytes, c.error ? 1 : 0);
+  const put = db.query(`INSERT INTO tool_calls (id, ticket, session, at, tool, input, input_bytes, output_bytes, error, pr)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET output_bytes = excluded.output_bytes, error = excluded.error, pr = excluded.pr`);
+  for (const c of calls) put.run(c.id, ticket, sessionAt(c.at), c.at, c.tool, c.input, c.inputBytes, c.outputBytes, c.error ? 1 : 0, c.pr ?? null);
 }
 
 const WORKS_ON_FILES = ["Edit", "Write", "NotebookEdit"];
