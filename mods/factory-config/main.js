@@ -24,6 +24,8 @@ import { NO_UPDATES, parseCheck, factoryState, herdrState, herdrNotes, summary, 
 const SWITCH_ID = { V2_UI: "new-ui", V2_SIDEBAR: "new-sidebar", "ticket_lead.enabled": "ticket-lead" };
 const switchId = (key) => SWITCH_ID[key] ?? key;
 const SCOPE_KEY = "factory.settings-scope"; // "global" | "repo", set by a click on the switch
+const PAGE_MAX = 1040; // the page's centered column, as the prototype's
+const mono = () => theme().typography?.mono ?? "Menlo";
 
 export default class FactoryConfig extends View {
   // ~/.factory. `herdr-app check` has none: it shows the sample repo's folder, so the list draws rows.
@@ -133,10 +135,10 @@ export default class FactoryConfig extends View {
 
   // The on/off pill a switch row ends with.
   pill(t, id, on, busy, click) {
-    return h_flex().id(id).flex_none().w(34).h(20).p(2).rounded_full().cursor_pointer()
+    return h_flex().id(id).flex_none().w(40).h(22).p(3).items_center().rounded_full().cursor_pointer()
       .bg(!busy && on ? t.accent : t.border).when(on, (el) => el.justify_end())
       .on_click(click)
-      .child(div().size(16).rounded_full().bg(t.background));
+      .child(div().size(16).rounded_full().bg("#ffffff"));
   }
 
   refreshDaemon(cx) {
@@ -190,25 +192,38 @@ export default class FactoryConfig extends View {
     return v_flex().id(id).flex_1().min_w_0().gap(12).px(18).py(16).rounded(12).bg(t.surface).border(1).border_color(t.border);
   }
 
+  // A 8px state dot, the card headers'.
+  dot(color) {
+    return div().size(8).flex_none().rounded_full().bg(color);
+  }
+
   button(t, id, label, click, kind = "plain") {
     const color = kind === "primary" ? t.accent : kind === "danger" ? t.ansi1 : t.foreground;
-    return div().id(id).px(12).py(5).rounded(7).border(1).cursor_pointer().text_size(12.5)
+    return div().id(id).px(12).py(6).rounded(7).border(1).cursor_pointer().text_size(12.5)
       .border_color(kind === "plain" ? t.border : color).text_color(color)
+      .when(kind === "plain", (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover)).on_click(click).child(label);
   }
 
   // The Daemon card: state and pid, Start at login, then the service's buttons for that state.
   daemonCard(t) {
+    const green = (tone) => (tone === "done" ? t.ansi2 : t[tone]); // the running word and its dot are green
     const v = this.daemon === undefined ? { text: "Checking…", tone: "dim", actions: [] } : daemonView(this.daemon, this.daemonError);
     const LABEL = { install: "Install", start: "Start", restart: "Restart", uninstall: "Uninstall", logs: "Logs", "login on": "Turning on start at login", "login off": "Turning off start at login" };
     const kind = (a) => (a === "install" ? "primary" : a === "uninstall" ? "danger" : "plain");
     const button = (a) => this.button(t, `d-${a}`, LABEL[a], (_e, cx) => this.busy || this.act(a, cx), kind(a));
     const rest = v.actions.filter((a) => a !== "uninstall");
+    // "Running · pid 123 · starts at login": the word in its tone, the pid on the right; the login part is the checkbox's.
+    const parts = v.text.split(" · ");
+    const pid = parts.find((p) => /^pid \d+/.test(p));
+    const word = this.busy ? `${LABEL[this.busy]}…` : [parts[0], ...parts.slice(1).filter((p) => p !== pid && p !== "starts at login")].join(" · ");
     return this.card(t, "daemon")
       .child(h_flex().gap(8).items_center()
-        .child(div().size(8).flex_none().rounded_full().bg(t[v.tone]))
-        .child(div().font_semibold().text_color(t.foreground).child("Daemon"))
-        .child(div().flex_1().min_w_0().truncate().text_color(t.muted).child(this.busy ? `${LABEL[this.busy]}…` : v.text)))
+        .child(this.dot(green(v.tone)))
+        .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Daemon"))
+        .child(div().min_w_0().truncate().text_size(12).text_color(this.busy ? t.muted : green(v.tone)).child(word))
+        .child(div().flex_1())
+        .when(Boolean(pid) && !this.busy, (el) => el.child(div().flex_none().font_family(mono()).text_size(12).text_color(t.dim).child(pid))))
       .when(v.atLogin != null || v.actions.includes("install"), (el) => {
         // Installed: the box is the service's setting, and a click changes it. Not yet: it's
         // what Install will do.
@@ -220,7 +235,7 @@ export default class FactoryConfig extends View {
         };
         return el.child(h_flex().id("d-login").gap(8).items_center().cursor_pointer().text_color(t.foreground)
           .hover((s) => s.text_color(t.muted)).on_click(click)
-          .child(div().size(16).rounded(4).border(1).border_color(on ? t.accent : t.border).bg(on ? t.accent : t.surface)
+          .child(div().size(16).rounded(4).border(1).border_color(on ? t.accent : t.dim).bg(on ? t.accent : t.surface)
             .flex().items_center().justify_center().text_size(11).text_color(t.background).child(on ? "✓" : ""))
           .child("Start at login"));
       })
@@ -237,21 +252,21 @@ export default class FactoryConfig extends View {
     const hs = herdrState(u);
     const busy = fs.busy || hs.checking;
     const tone = fs.error || this.herdrError || fs.behind > 0 ? "blocked" : "done"; // blocked is the attention amber
-    const line = (name, id, state, bad) => h_flex().gap(8).items_baseline()
+    const line = (name, id, state, bad) => h_flex().gap(6).items_baseline()
       .child(div().flex_none().text_color(t.muted).child(name))
-      .child(div().flex_none().text_size(12).text_color(t.foreground).child(id ?? ""))
-      .child(div().flex_1().min_w_0().truncate().text_right().text_color(bad ? t.blocked : t.dim).child(state));
+      .child(div().flex_none().font_family(mono()).text_size(12).text_color(t.foreground).child(id ?? ""))
+      .child(div().flex_1().min_w_0().truncate().text_right().text_color(bad ? t.blocked : state === "up to date" ? t.ansi2 : t.dim).child(state));
     const card = this.card(t, "updates")
       .child(h_flex().gap(8).items_center()
-        .child(busy ? svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.muted).spin(900) : div().size(8).flex_none().rounded_full().bg(t[tone]))
-        .child(div().font_semibold().text_color(t.foreground).child("Updates"))
+        .child(busy ? svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.muted).spin(900) : this.dot(t[tone]))
+        .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Updates"))
         .child(div().flex_1())
         .when(fs.behind > 0, (el) => el.child(this.button(t, "u-update", "Update factory", () => ask(UPDATE_ASK), "primary")))
         .child(busy ? div().text_size(12).text_color(t.dim).child("Checking…") : this.button(t, "u-check", checkLabel(fs, hs), (_e, cx) => this.checkUpdates(cx))))
-      .child(v_flex().gap(6)
+      .child(v_flex().gap(6).flex_1()
         .child(line("Factory", fs.commit, fs.text, fs.error))
         .child(line("Herdr", hs.version, hs.text, false)))
-      .child(div().id("u-details").text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .child(div().id("u-details").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .on_click((_e, cx) => { this.detailsOpen = !this.detailsOpen; cx.notify(); }).child(`Details ${this.detailsOpen ? "▾" : "▸"}`));
     if (!this.detailsOpen) return card;
     const kv = (label, text) => h_flex().gap(8).items_start()
@@ -273,8 +288,10 @@ export default class FactoryConfig extends View {
     return status()?.overrides ?? [];
   }
 
-  chip(t, text, color) {
-    return div().flex_none().px(8).rounded(10).border(1).border_color(color).text_size(11).text_color(color).child(text);
+  // The 11px pill: default, in use, needs restart, a note's status. `width` makes it a fixed, centered cell.
+  chip(t, text, color, width = null) {
+    return div().flex_none().px(9).py(1).rounded_full().border(1).border_color(color).text_size(11).text_color(color)
+      .when(width != null, (el) => el.w(width).flex().justify_center()).child(text);
   }
 
   // One switch's state: whether config says, what to print beside the pill, and the click.
@@ -309,15 +326,15 @@ export default class FactoryConfig extends View {
     const s = this.switchState(row.key);
     const click = (_e, cx) => s.known && s.flip(cx);
     return h_flex().flex_none().gap(10).items_center()
-      .child(div().text_size(12).text_color(s.on ? t.foreground : t.muted).child(s.word))
+      .child(div().text_size(12).text_color(t.muted).child(s.word))
       .child(this.pill(t, `${switchId(row.key)}-switch`, s.known && s.on, this.switchBusy[row.key], click));
   }
 
   segControl(t, row) {
     const at = this.vals[row.key] ?? row.options[0];
     return h_flex().flex_none().p(2).rounded(8).bg(t.background).border(1).border_color(t.border)
-      .children(row.options.map((o) => div().id(`${row.key}-${o}`).px(12).py(4).rounded(6).cursor_pointer().text_size(12.5)
-        .bg(o === at ? t.selected : t.background).text_color(o === at ? t.foreground : t.muted)
+      .children(row.options.map((o) => div().id(`${row.key}-${o}`).px(12).py(5).rounded(6).cursor_pointer().text_size(12.5)
+        .when(o === at, (el) => el.bg(t.selected)).text_color(o === at ? t.foreground : t.muted)
         .on_click((_e, cx) => { this.vals[row.key] = o; cx.notify(); }).child(o)));
   }
 
@@ -328,13 +345,15 @@ export default class FactoryConfig extends View {
     if (!opts.length) return div().pt(8).text_size(12).text_color(t.dim).child(radio ? "checking…" : "none found");
     const pick = (o) => (_e, cx) => (row.key === "editors" ? this.setDefaultEditor(o.value, cx) : (this.vals[row.key] = o.value, cx.notify()));
     return v_flex().mt(10).rounded(8).border(1).border_color(t.border).overflow_hidden()
-      .children(opts.map((o) => h_flex().id(`${row.key}-${o.value ?? o.label}`).px(14).py(7).gap(12).items_center().bg(radio && o.on ? t.selected : t.surface)
+      .children(opts.map((o, i) => h_flex().id(`${row.key}-${o.value ?? o.label}`).px(14).py(9).gap(12).items_center().bg(radio && o.on ? t.selected : t.surface)
+        .when(i > 0, (el) => el.border_t(1).border_color(t.border))
         .when(radio, (el) => el.cursor_pointer().on_click(pick(o)))
         .when(radio, (el) => el.child(div().size(14).flex_none().rounded_full().border(o.on ? 4 : 1).border_color(o.on ? t.accent : t.dim)))
-        .child(div().when(radio, (el) => el.w(70)).when(!radio, (el) => el.flex_1()).min_w_0().truncate().text_color(o.on || !radio ? t.foreground : t.muted).child(o.label))
-        .when(radio, (el) => el.child(div().flex_1().min_w_0().truncate().text_size(12).text_color(t.dim).child(o.sub)))
-        .when(o.on, (el) => el.child(this.chip(t, radio ? "default" : "in use", radio ? t.accent : t.done)))
-        .when(!radio, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(o.sub)))));
+        .when(radio, (el) => el.child(div().w(70).flex_none().truncate().font_medium().text_color(t.foreground).child(o.label))
+          .child(div().flex_1().min_w_0().truncate().font_family(mono()).text_size(12).text_color(t.muted).child(o.sub)))
+        .when(!radio, (el) => el.child(div().flex_1().min_w_0().truncate().font_family(mono()).text_size(12.5).text_color(t.foreground).child(o.label)))
+        .when(o.on, (el) => el.child(this.chip(t, radio ? "default" : "in use", radio ? t.accent : t.ansi2)))
+        .when(!radio, (el) => el.child(div().flex_none().font_family(mono()).text_size(12).text_color(t.muted).child(o.sub)))));
   }
 
   settingRow(t, row, first) {
@@ -343,9 +362,9 @@ export default class FactoryConfig extends View {
       .when(!first, (el) => el.border_t(1).border_color(t.border))
       .child(v_flex().flex_1().min_w_0().gap(2)
         .child(h_flex().gap(8).items_center()
-          .child(div().font_semibold().text_color(t.foreground).child(row.title))
-          .child(div().text_size(11).text_color(t.dim).child(row.key))
-          .when(Boolean(row.restart), (el) => el.child(this.chip(t, "needs restart", t.blocked))))
+          .child(div().font_medium().text_color(t.foreground).child(row.title))
+          .child(div().font_family(mono()).text_size(11).text_color(t.dim).child(row.key))
+          .when(Boolean(row.restart), (el) => el.child(this.chip(t, "needs restart", t.ansi3))))
         .child(div().text_size(12.5).text_color(t.muted).child(row.desc))
         .when(Boolean(note?.detail), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(note.detail)))
         .when(Boolean(note?.note), (el) => el.child(div().id(`${switchId(row.key)}-note`).text_size(12).text_color(t.blocked).child(note.note)))
@@ -356,8 +375,8 @@ export default class FactoryConfig extends View {
 
   navButton(t, n) {
     const on = this.sec === n.id;
-    return h_flex().id(`nav-${n.id}`).px(10).py(6).gap(8).rounded(8).cursor_pointer().bg(on ? t.selected : t.background)
-      .text_color(on ? t.foreground : t.muted).hover((s) => s.bg(on ? t.selected : t.hover))
+    return h_flex().id(`nav-${n.id}`).px(10).py(7).gap(8).items_center().rounded(8).cursor_pointer().text_size(13)
+      .when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(on ? t.selected : t.hover))
       .on_click((_e, cx) => { this.sec = n.id; cx.notify(); })
       .child(div().flex_1().min_w_0().truncate().child(n.title))
       .child(div().flex_none().text_size(11.5).text_color(t.dim).child(String(n.count)));
@@ -372,10 +391,10 @@ export default class FactoryConfig extends View {
     const tuned = overrides.length > 0 && this.sec === "all" && !q.trim();
     return h_flex().id("settings").flex_1().min_h(0).w_full().gap(28).items_start()
       .child(v_flex().w(190).flex_none().gap(2)
-        .child(h_flex().id("search").h(32).px(8).mb(8).rounded(8).border(1).border_color(t.input).bg(t.surface)
-          .child(Input.new(this.input).flex_1().h_full().text_size(12.5).text_color(t.foreground)))
+        .child(h_flex().id("search").px(10).py(8).mb(10).rounded(8).border(1).border_color(t.border).bg(t.surface)
+          .child(Input.new(this.input).flex_1().text_size(13).text_color(t.foreground)))
         .children(navItems(this.schema, q).map((n) => this.navButton(t, n))))
-      .child(v_flex().id("settings-rows").flex_1().min_w_0().h_full().min_h(0).gap(24).pb(24).overflow_y_scroll()
+      .child(v_flex().id("settings-rows").flex_1().min_w_0().h_full().min_h(0).gap(24).pb(8).overflow_y_scroll()
         .children(sections.map((s) => v_flex().id(`section-${s.id}`).flex_none().gap(8)
           .child(h_flex().gap(10).items_baseline()
             .child(div().font_semibold().text_size(15).text_color(t.foreground).child(s.title))
@@ -384,22 +403,22 @@ export default class FactoryConfig extends View {
             .children(s.rows.map((r, i) => this.settingRow(t, r, i === 0))))
           .when(Boolean(s.foot), (el) => el.child(div().id("store-line").text_size(11.5).text_color(t.dim).child(s.foot)))))
         .when(tuned, (el) => el.child(this.overridesCard(t, overrides)))
-        .when(sections.length === 0, (el) => el.child(div().p(24).text_color(t.muted).child("No setting matches that search."))));
+        .when(sections.length === 0, (el) => el.child(div().p(24).text_center().text_color(t.muted).child("No setting matches that search."))));
   }
 
   // Requests for the maintainer (each comes back as a PR) and the notes agents left each other,
   // each with who asked whom: "from the learner to the maintainer".
   notesTab(t, notes) {
     return v_flex().id("pending").flex_1().min_h(0).rounded(12).bg(t.surface).border(1).border_color(t.border).overflow_y_scroll()
-      .child(div().px(18).py(12).text_size(12.5).text_color(t.muted).border_b(1).border_color(t.border).child("Notes agents and the maintainer queued for each other. Delivered ones are kept for the record."))
+      .child(div().px(18).py(12).flex_none().text_size(12.5).text_color(t.muted).border_b(1).border_color(t.border).child("Notes agents and the maintainer queued for each other. Delivered ones are kept for the record."))
       .children(notes.map((a) => {
         const s = noteStatus(a);
-        return h_flex().id(`note-${a.id}`).gap(16).px(18).py(12).items_start().border_b(1).border_color(t.border)
-          .child(div().w(64).flex_none().text_size(12).text_color(t.dim).child(`note ${a.id}`))
+        return h_flex().id(`note-${a.id}`).flex_none().gap(16).px(18).py(12).items_start().border_b(1).border_color(t.border)
+          .child(div().w(64).flex_none().font_family(mono()).text_size(12).text_color(t.dim).child(`note ${a.id}`))
           .child(v_flex().flex_1().min_w_0().gap(3)
             .child(div().text_color(t.foreground).child(a.text))
             .child(div().text_size(11.5).text_color(t.muted).child(a.route)))
-          .child(this.chip(t, s.text, s.open ? t.blocked : t.dim));
+          .child(this.chip(t, s.text, s.open ? t.ansi3 : t.dim, 150));
       }))
       .when(notes.length === 0, (el) => el.child(div().p(24).text_color(t.muted).child("Nothing pending.")));
   }
@@ -467,13 +486,13 @@ export default class FactoryConfig extends View {
   // Global ~/.factory | <repo> .factory
   scopeSwitch(t, scope) {
     const r = this.repo.shown();
-    const seg = (id, name, dir) => h_flex().id(`scope-${id}`).px(14).py(6).gap(6).items_baseline().rounded(8).cursor_pointer()
-      .bg(scope === id ? t.selected : t.background).text_color(scope === id ? t.foreground : t.muted)
+    const seg = (id, name, dir) => h_flex().id(`scope-${id}`).px(14).py(6).gap(8).items_baseline().rounded(8).cursor_pointer().text_size(13)
+      .when(scope === id, (el) => el.bg(t.selected)).text_color(scope === id ? t.foreground : t.muted)
       .on_click((_e, cx) => { setShared(SCOPE_KEY, id); cx.notify(); })
-      .child(name).child(div().text_size(11.5).text_color(scope === id ? t.accent : t.dim).child(dir));
+      .child(name).child(div().font_family(mono()).text_size(11.5).text_color(scope === id ? t.accent : t.dim).child(dir));
     const line = schemaLine(this.repo.checks, scope === "repo" && !this.repo.error);
     return h_flex().id("scope-switch").flex_none().gap(14).items_center()
-      .child(h_flex().p(3).rounded(10).bg(t.background).border(1).border_color(t.border)
+      .child(h_flex().p(3).rounded(10).bg(t.surface).border(1).border_color(t.border)
         .child(seg("global", "Global", "~/.factory"))
         .child(seg("repo", r ? r.slug.split("/").pop() : "This repo", ".factory")))
       .when(Boolean(line), (el) => el.child(div().id("schema-line").text_size(12).text_color(t[line.tone]).child(line.text)));
@@ -481,7 +500,7 @@ export default class FactoryConfig extends View {
 
   tabBar(t, id, tabs, current, pick) {
     return h_flex().id(id).flex_none().gap(4).border_b(1).border_color(t.border)
-      .children(tabs.map(([tab, label, count]) => h_flex().id(`tab-${tab}`).px(14).py(8).gap(7).cursor_pointer().border_b(2)
+      .children(tabs.map(([tab, label, count]) => h_flex().id(`tab-${tab}`).px(14).py(9).gap(7).items_baseline().cursor_pointer().border_b(2).text_size(13.5)
         .border_color(current === tab ? t.accent : t.background).text_color(current === tab ? t.foreground : t.muted)
         .on_click((_e, cx) => { pick(tab); cx.notify(); })
         .child(label).when(count != null, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(String(count))))));
@@ -504,7 +523,7 @@ export default class FactoryConfig extends View {
       notes: () => this.notesTab(t, notes),
     }[this.tab];
     return [
-      h_flex().flex_none().gap(14).items_start().child(this.daemonCard(t)).child(this.updatesCard(t)),
+      h_flex().flex_none().gap(14).items_stretch().child(this.daemonCard(t)).child(this.updatesCard(t)),
       this.tabBar(t, "config-tabs", tabs, this.tab, (id) => { this.tab = id; }),
       body(),
     ];
@@ -526,14 +545,15 @@ export default class FactoryConfig extends View {
       ? "Global settings in ~/.factory, shared by every factory and repo. The maintainer makes every change; only the switches here are editable."
       : `${r ? `${r.slug}'s` : "This repo's"} own settings in .factory/. Local to this machine, never pushed. The maintainer makes every change.`;
     const request = maintainerAsk(scope === "repo" && r && !r.lead ? r.slug : null);
-    return v_flex().size_full().min_h(0).gap(16).text_size(13)
-      .child(h_flex().flex_none().gap(16).items_end()
-        .child(v_flex().flex_1().min_w_0().gap(2)
-          .child(div().text_size(22).font_semibold().text_color(t.foreground).child("Settings"))
-          .child(div().text_color(t.muted).child(subtitle)))
-        .child(div().id("ask-maintainer").flex_none().px(14).py(6).rounded(8).border(1).border_color(t.accent).text_color(t.accent).cursor_pointer()
-          .hover((s) => s.bg(t.hover)).on_click(() => ask(request)).child("Ask maintainer")))
-      .child(this.scopeSwitch(t, scope))
-      .children(scope === "global" ? this.globalBody(t) : this.repoBody(t));
+    return h_flex().size_full().min_h(0).justify_center()
+      .child(v_flex().size_full().min_h(0).max_w(PAGE_MAX).px(32).pt(28).pb(24).gap(22).text_size(13)
+        .child(h_flex().flex_none().gap(16).items_end()
+          .child(v_flex().flex_1().min_w_0().gap(4)
+            .child(div().text_size(24).font_semibold().text_color(t.foreground).child("Settings"))
+            .child(div().text_color(t.muted).child(subtitle)))
+          .child(div().id("ask-maintainer").flex_none().px(14).py(8).rounded(8).border(1).border_color(t.accent).text_color(t.accent).cursor_pointer()
+            .hover((s) => s.bg(t.hover)).on_click(() => ask(request)).child("Ask maintainer")))
+        .child(this.scopeSwitch(t, scope))
+        .children(scope === "global" ? this.globalBody(t) : this.repoBody(t)));
   }
 }
