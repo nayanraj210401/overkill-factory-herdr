@@ -197,3 +197,17 @@ test("a conflicting PR goes back to the fix stage with a rebase note; after thre
   expect(watch("2026-11-21T11:10:00Z")).toEqual([{ id: 7, event: "merge conflicts, parked" }]);
   expect(ticket().state).toBe("parked");
 });
+
+test("recovery on: a conflicting PR goes back with a merge note and its own cap, then parks with ONE note", () => {
+  const { db, watch, ticket, set, dir, repo } = setup();
+  writeFileSync(join(repo, ".factory/factory.yaml"), 'name: t\nquality_floor: ["true"]\nready: [template]\nrecovery:\n  enabled: on\n  max_attempts: 2\n');
+  set({ state: "OPEN", mergeable: "CONFLICTING", comments: [], reviews: [] });
+  expect(watch("2026-11-21T10:30:00Z")).toEqual([{ id: 7, event: "merge conflicts" }]);
+  expect(readFileSync(join(dir, "tickets/7/REVIEW.md"), "utf8")).toContain("git merge");
+  db.query("UPDATE tickets SET state = 'ready' WHERE id = 7").run();
+  watch("2026-11-21T10:40:00Z");
+  db.query("UPDATE tickets SET state = 'ready' WHERE id = 7").run();
+  expect(watch("2026-11-21T10:50:00Z")).toEqual([{ id: 7, event: "merge conflicts, parked" }]);
+  expect(ticket().state).toBe("parked");
+  expect(db.query("SELECT COUNT(*) AS n FROM asks WHERE to_agent = 'overwatch'").get()).toEqual({ n: 1 });
+});

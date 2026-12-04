@@ -386,6 +386,23 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      at TEXT NOT NULL, tool TEXT NOT NULL, input TEXT NOT NULL, input_bytes INTEGER NOT NULL,
      output_bytes INTEGER NOT NULL, error INTEGER NOT NULL DEFAULT 0);
    CREATE INDEX tool_calls_ticket ON tool_calls(ticket, at);`,
+  // A ticket spawned mid-stage (factory new --from): the parent, the stage it was at and why.
+  // Apart from `parent`, which means a re-request or a split part.
+  addColumn("tickets", "origin_ticket", "INTEGER"),
+  addColumn("tickets", "origin_stage", "TEXT"),
+  addColumn("tickets", "origin_reason", "TEXT"),
+  // The pr stage's red tries in a row; the third sends the ticket back to verify.
+  `ALTER TABLE tickets ADD COLUMN pr_tries INTEGER NOT NULL DEFAULT 0;`,
+  // Parallel groups (runner.ts startGroup): the branches of the group a ticket is in, each
+  // with how it ended. A group passes once every row is done with no failure.
+  // IF NOT EXISTS: before its rebase this migration ran at index 51 on live databases, so the
+  // table may already be there (with the same columns).
+  `CREATE TABLE IF NOT EXISTS branches (
+     ticket INTEGER NOT NULL REFERENCES tickets(id), grp TEXT NOT NULL, stage TEXT NOT NULL,
+     failed TEXT, done_at TEXT, PRIMARY KEY (ticket, stage));`,
+  // Those same databases took the pre-rebase branches migration in origin_ticket's slot and
+  // skipped it: added again here, a no-op wherever it ran.
+  addColumn("tickets", "origin_ticket", "INTEGER"),
   // Factory problems (problems.ts): one row per distinct agent problem, with a count.
   `CREATE TABLE factory_problems (
      key TEXT PRIMARY KEY, kind TEXT NOT NULL, agent TEXT NOT NULL, item TEXT NOT NULL, detail TEXT NOT NULL,

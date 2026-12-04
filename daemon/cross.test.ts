@@ -147,7 +147,7 @@ test("a cross-repo ticket's tests check runs the cross check with every worktree
   expect(advance(db, { dir, repo: api, id: 7, run })).toMatchObject({ stage: "pr", waiting: true }); // implement → verify → pr
   const cross = db.query("SELECT result, detail FROM evidence WHERE check_name = 'cross_check'").get();
   expect(cross).toEqual({ result: "PASS", detail: "passed across acme/api, acme/web" });
-  expect(ticket().detail).toBe("2 of 3 ready rules · template: PR.md is missing"); // evidence, template, cross_check
+  expect(ticket().detail).toBe("2 of 3 ready rules · template: PR.md is missing; try 1 of 3, then back to verify"); // evidence, template, cross_check
 
   const bad = crossFactory("false");
   expect(advance(bad.db, { dir: bad.dir, repo: bad.api, id: 7, run: bad.run })).toMatchObject({ stage: "implement" }); // on_fail

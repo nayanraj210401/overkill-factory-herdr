@@ -84,3 +84,30 @@ test("status.json carries ticket_lead.enabled, which the ticket page gates on", 
   expect((buildStatus(setup("ticket_lead:\n  enabled: off\n").db) as any).ticket_lead).toEqual({ enabled: false });
   expect((buildStatus(setup("").db) as any).ticket_lead).toEqual({ enabled: false });
 });
+
+test("a started ticket gets one persistent lead, ended at merge; a park and an idle agent go to it first", () => {
+  const { db, dir, repo } = setup(on);
+  db.query("INSERT INTO ticket_repos (ticket, repo, lead, worktree, branch) VALUES (1, 'a/b', 1, ?, 'b')").run(repo);
+  mkdirSync(join(repo, ".factory/agents"), { recursive: true });
+  writeFileSync(join(repo, ".factory/agents/lead.md"), "---\nrole: Ticket lead\n---\nLead prompt.\n");
+  const started: string[] = [], sent: string[] = [], killed: string[] = [];
+  const run: Run = (a) => {
+    if (a[1] === "run") { started.push(a.join(" ")); return { code: 0, out: JSON.stringify({ address: "L1" }) }; }
+    if (a[1] === "send") { sent.push(a[3]); return { code: 0, out: "" }; }
+    if (a[1] === "kill") { killed.push(a[2]); return { code: 0, out: "" }; }
+    if (a[1] === "get") return { code: 0, out: JSON.stringify({ exit_code: null, status: { state: "idle" } }) };
+    return { code: 0, out: JSON.stringify({ terminals: [{ address: "t1", status: "working" }, { address: "L1", status: "idle" }] }) };
+  };
+  leadTick(db, { dir, now: t1, run });
+  leadTick(db, { dir, now: t1, run });
+  expect(started.length).toBe(1);
+  expect(db.query("SELECT COUNT(*) AS n FROM sessions WHERE agent = 'lead' AND ended_at IS NULL").get()).toEqual({ n: 1 });
+  db.query("UPDATE tickets SET state = 'parked', needs_kind = 'parked', needs_text = 'which db?' WHERE id = 1").run();
+  leadTick(db, { dir, now: t1, run });
+  leadTick(db, { dir, now: t1, run });
+  expect(sent.filter((s) => s.includes("which db?")).length).toBe(1);
+  db.query("UPDATE tickets SET state = 'merged' WHERE id = 1").run();
+  leadTick(db, { dir, now: t1, run });
+  expect(killed).toEqual(["L1"]);
+  expect(db.query("SELECT COUNT(*) AS n FROM sessions WHERE agent = 'lead' AND ended_at IS NULL").get()).toEqual({ n: 0 });
+});

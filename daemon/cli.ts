@@ -2,12 +2,14 @@
 // `factory`: the CLI agents and people use to change factory state, and
 // `factory run`, the daemon. Every change is checked against the status.json
 // contract inside its transaction, so a bad write never lands.
+import { daemonLog } from "./log.ts";
 import { leadTick } from "./lead.ts";
+import { recover, recoveryConfig } from "./recover.ts";
 import { claudeChoice } from "./claude-bin.ts";
 import { homedir } from "node:os";
 import { readWorktreeFile, worktreeFiles, writeIfChanged } from "./files.ts";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { recordVerdict, RULE_MARK } from "./ready.ts";
+import { recordVerdict, RULE_MARK, ruleLine } from "./ready.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Database } from "bun:sqlite";
 import { open, setMeta } from "./db.ts";
@@ -24,7 +26,7 @@ import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, install
 import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
 import { editorCommands, launch, openArgv, pickEditor, setEditor } from "./editors.ts";
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
-import { login, newTicket, pollQueue } from "./intake.ts";
+import { login, newTicket, pollQueue, spawnDenied } from "./intake.ts";
 import { approvePr, pollReviews, writeReviews } from "./reviews.ts";
 import { syncPrs } from "./prsync.ts";
 import { autoStartReviews, startReview } from "./review-run.ts";
@@ -54,7 +56,8 @@ import { buildMetrics, findReverts, setPlan } from "./metrics.ts";
 import { writeRuns } from "./runs.ts";
 import { validateMetrics } from "../lib/metrics.js";
 import { learningMetrics, type LearningMetrics } from "./experiments.ts";
-import { renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { recoverTick } from "./stall.ts";
 import { writeBlueprints } from "./blueprints.ts";
 import { draftSource, dryRun as replayDraft, dryRunMarkdown, loadDraft } from "./dryrun.ts";
 import { liveOverwatch, overwatch } from "./overwatch.ts";
@@ -66,7 +69,7 @@ import { activeOverrides, addLesson, exportPatch, listLessons, parseValue, resto
 import { ask, chooseRepos, pick, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
 import { hardStopLog, hasHardStop } from "./guard.ts";
 import { describePlan, hcAgent, holdSuite, planSuite, runSuite, scheduledSuites, writeBenchmarks } from "./bench.ts";
-import { lockHook, advance, settleOutput, answer, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
+import { lockHook, advance, settleOutput, answer, override, talk, autoMerge, checkReady, readFactory, mergeOnGithub, recordMerge, notePublishGap, setMergeOrder, pause, ticketDiff, resume, sendBack, acceptGate, sh, startTicket, startStage, loadBlueprint, tryPr } from "./runner.ts";
 import { publishFailed, recordArtifact } from "./artifacts.ts";
 import { migrateFlowStack } from "./migrate.ts";
 import { claudeConfig, MIGRATION_META, MIGRATION_REQUEST, migrationRequest, realProbe, skipStep, setupSteps, skippedSteps, showSteps, trust, writeSetup } from "./setup.ts";
@@ -82,7 +85,7 @@ import { checkUpdate, runUpdate } from "./update.ts";
 const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else this folder's name)
   init [--repo owner/name] [--path dir]  create the factory's database for its lead repo (path: the checkout, default .; repo: its GitHub origin)
   repo [add owner/name --path dir]   the factory's repos; add records a checkout of one factory.yaml's repos: lists
-  new <issue link | #n | goal…> [--blueprint b] [--start] [--parent id] [--note text]  add a ticket (goals get ids from 10000); --parent: it re-requests; --note: your words, which outweigh the factory's prompts in every brief
+  new <issue link | #n | goal…> [--blueprint b] [--start] [--parent id] [--from id --reason why] [--note text]  add a ticket (goals get ids from 10000); --parent: it re-requests; --from: an agent's follow-up found at that ticket's current stage (the blueprint's spawn: deny can forbid it; max_spawned, default 5, per ticket); --note: your words, which outweigh the factory's prompts in every brief
                                      ticket <id>, and its digest starts from that one's
   ask <agent> <text…> [--why evidence] [--ticket id] [--from agent]  ask another agent: maintainer (a request: typed into its terminal, which starts if it isn't running; takes --repo), overwatch (a note in Needs you and its terminal), learner or babysitter (a note for its next run), or a repo agent as <owner/name>:<agent> (a bare <agent> is the asker's own repo's; a note typed into its live session there, else its next brief). A repo agent asks the factory agents and its own repo's; another repo's goes through overwatch
   asks [agent] [--json] | asks done <id>  the open notes (to one agent) / mark one handled
@@ -104,10 +107,17 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   repos <id> owner/name…             the repos a ticket that hasn't started works in (the lead is always one)
   question <id> product|engineering <text…>  a grooming question (product ones go to the PO on the issue); a running ticket's agent asks in its terminal instead
   start <id>                         worktree + first stage + its agent in a herdr-core terminal
-  stage-done <id> [--fail reason]    the stage's work is over: follow the blueprint
+  recover [id]                       run the recovery pass now (idle agent with output, dead terminal); the daemon runs it when factory.yaml recovery.enabled
+  stage-done <id> [--fail reason] [--stage branch]
+                                     the stage's work is over: follow the blueprint (in a
+                                     parallel group, --stage names the branch; a session knows its own)
+  skip <id>                          you skip the current stage; the next one starts (logged)
+  force <id> <Stage> [why…]          you move a started ticket to any stage of its blueprint (logged)
   budget <id> <in>[/<out>]           set a ticket's token budget: 3M, or 3M/200k
   rename <id> <title…>               change a ticket's title (STATUS.md and every list follow)
-  send-back <id> [--pr n] <note…>    a ready PR goes back to its fix stage with your note (REVIEW.md)
+  send-back <id> [--pr n] <note…>    a ready PR goes back to its fix stage with your note (REVIEW.md);
+                                     with no PR, a human gate goes back to its on_fail stage
+  accept <id>                        accept a ticket waiting at its last human gate with no PR (research)
   answer <id> <text…>                answer a parked ticket, or a grooming question ("A2: …" picks one), for scripts
   talk <id> [--json]                 a parked ticket's stage (or a grooming one's triage) starts fresh and asks you in its terminal first
   open <id> [--in <ide>] [--file <path> [--line <n>]]  open the ticket's worktree (or a file at a line) in an IDE; --in, else editors.default in config.yaml
@@ -288,6 +298,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   const next = flag(args, "next");
   const repoPath = flag(args, "path");
   const failReason = flag(args, "fail");
+  const stageFlag = flag(args, "stage") ?? undefined;
   const budgetFlag = flag(args, "budget");
   const budgetDayFlag = flag(args, "budget-day");
   const mergeFlag = flag(args, "merge");
@@ -303,6 +314,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   const daysFlag = flag(args, "days");
   const searchFlag = flag(args, "search");
   const parentFlag = flag(args, "parent");
+  const reasonFlag = flag(args, "reason");
   const noteFlag = flag(args, "note");
   const setFlag = flag(args, "set");
   const p = paths(name);
@@ -440,6 +452,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     return;
   }
   if (cmd === "run") {
+    log = daemonLog(log, { file: join(factoryHome(), "logs", "daemon.log") });
     // The service is the daemon; a second one, by hand, doubles every tick. --force for debugging.
     const pid = servicePid({ factoryHome: factoryHome() });
     if (pid && pid !== process.pid && !args.includes("--force"))
@@ -622,7 +635,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       if (!Number.isInteger(Number(sub)) || (kind !== "holdout" && kind !== "review") || (r !== "PASS" && r !== "FAIL"))
         throw new Error("usage: factory verdict <id> holdout|review pass|fail [detail…] [--by voter]");
       let voter = "";
-      change(db, () => { voter = recordVerdict(db, { id: Number(sub), kind, result: r, detail: detail.join(" ") || null, by, now: now() }); });
+      change(db, () => { voter = recordVerdict(db, { id: Number(sub), kind, result: r, detail: detail.join(" ") || null, by, now: now(), stage: process.env.FACTORY_TICKET === sub ? process.env.FACTORY_STAGE : undefined }); });
       log(`#${sub}: ${kind} ${r} from ${voter}`);
     } else if (cmd === "artifact") {
       // Best-effort sharing (artifacts.ts): the agent says where it published, or that it couldn't.
@@ -706,7 +719,12 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       // A held start still adds the ticket; it waits in the queue.
       const held = start ? startHold(db, lead.path, new Date()) : null;
       change(db, () => {
-        r = newTicket(db, { text, repo: lead.slug, blueprint, run: sh, now: now(), groom: !start, parent: parentFlag == null ? undefined : Number(parentFlag), note: noteFlag ?? undefined });
+        const from = fromFlag == null ? undefined : { ticket: Number(fromFlag), reason: reasonFlag ?? "", cap: readFactory(lead.path).max_spawned ?? 5, denied: (stage: string) => {
+          const t = db.query("SELECT blueprint FROM tickets WHERE id = ?").get(Number(fromFlag)) as { blueprint: string } | null;
+          return t ? spawnDenied(loadBlueprint(lead.path, t.blueprint), stage) : null;
+        } };
+        r = newTicket(db, { text, repo: lead.slug, blueprint, run: sh, now: now(), groom: !start, parent: parentFlag == null ? undefined : Number(parentFlag), note: noteFlag ?? undefined, from });
+        if (from) { mkdirSync(join(p.dir, "tickets", String(r.id)), { recursive: true }); writeFileSync(join(p.dir, "tickets", String(r.id), "ORIGIN.md"), `# Spawned from #${from.ticket}\n\nStage: ${(db.query("SELECT origin_stage FROM tickets WHERE id = ?").get(r.id) as any).origin_stage}\n\nReason: ${from.reason.trim()}\n`); }
         if (start && !held) terminal = startTicket(db, { dir: p.dir, repo: lead.path, id: r.id });
       });
       log(`#${r.id} ${r.title}${start && !held ? ` started${terminal ? `: agent in ${terminal}` : ""}` : held ? ` queued; not started: ${held}` : " added; the triage agent grooms it, and it starts once nothing is left to ask"}`);
@@ -726,7 +744,13 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       let out = "";
       change(db, () => {
         if (cmd === "groom") out = `#${id}: triage agent in ${startGrooming(db, { dir: p.dir, repo: repoDir, id, run: sh, now: now() })}`;
-        else if (cmd === "pick") { pick(db, { repo: repoDir, id, blueprint: rest[0] ?? "", now: now() }); out = `#${id} runs the ${rest[0]} blueprint`; }
+        else if (cmd === "pick") {
+          const started = !!(db.query("SELECT worktree FROM ticket_lead WHERE id = ?").get(id) as { worktree: string | null } | null)?.worktree;
+          pick(db, { repo: repoDir, id, blueprint: rest[0] ?? "", now: now() });
+          // A started ticket keeps its worktree and notes, and resumes at the new blueprint's start.
+          if (started) override(db, { dir: p.dir, repo: repoDir, id, stage: loadBlueprint(repoDir, rest[0]).start, why: `changed blueprint to ${rest[0]}` });
+          out = `#${id} runs the ${rest[0]} blueprint`;
+        }
         else out = `#${id}: Q${ask(db, { id, kind: rest[0] ?? "", text: rest.slice(1).join(" "), now: now() })} asked`;
       });
       log(out);
@@ -735,17 +759,24 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       let terminal: string | null = null;
       change(db, () => { terminal = startTicket(db, { dir: p.dir, repo: repoDir, id: Number(sub) }); });
       log(terminal ? `#${sub} started: agent in ${terminal}` : `#${sub} started`);
+    } else if (cmd === "recover") {
+      const lead = needLead(db);
+      let acts: string[] = [];
+      change(db, () => { acts = recover(db, { dir: p.dir, repo: lead.path, slug: lead.slug, run: sh, now: now(), ...(sub ? { id: Number(sub) } : {}) }); });
+      log(acts.length ? acts.join("\n") : "nothing to recover");
     } else if (cmd === "stage-done") {
       const repoDir = needLead(db).path;
       let r: any = null;
       const open = db.query("SELECT id, terminal FROM sessions WHERE ticket = ? AND ended_at IS NULL AND terminal IS NOT NULL").all(Number(sub)) as { id: number; terminal: string }[];
       change(db, () => {
         if (failReason == null) notePublishGap(db, { repo: repoDir, id: Number(sub), now: now() });
+        // In a parallel group, the branch this session runs (startStage sets FACTORY_STAGE).
+        const branch = stageFlag ?? (process.env.FACTORY_TICKET === sub ? process.env.FACTORY_STAGE : undefined);
         const out = failReason == null ? settleOutput(db, { dir: p.dir, repo: repoDir, id: Number(sub), run: sh }) : "ok";
         if (out === "retried") return;
-        r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined });
+        r = advance(db, { dir: p.dir, repo: repoDir, id: Number(sub), failed: failReason ?? undefined, again: true, branch, from: process.env.FACTORY_TICKET === sub ? process.env.FACTORY_AT : undefined });
       });
-      log(!r ? `#${sub}: no output file; the stage runs again once in a fresh session` : `#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}`);
+      log(!r ? `#${sub}: no output file; the stage runs again once in a fresh session` : `#${sub}: ${r.split === "asked" ? "a split is proposed; it waits for you (factory split approve|reject)" : r.split ? `split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.questions ? `groomed, waiting on ${r.questions} answer${r.questions > 1 ? "s" : ""}` : r.groomed ? `groomed${r.started ? " and started" : ", queued"}` : r.parked ? `parked at ${r.stage}` : r.ready ? `ready (${r.stage})` : r.left ? `${r.branch} done; ${r.stage} waits on ${r.left} more` : r.terminal ? `${r.stage} agent in ${r.terminal}` : `waiting at ${r.stage}`}${r.why ? `: ${r.why}` : ""}`);
       // The agent that said it's done is closed a few seconds later (it's usually the one
       // running this command, so it sees the result first). Its transcript stays in Runs.
       const ended = open.filter((s) => (db.query("SELECT ended_at FROM sessions WHERE id = ?").get(s.id) as { ended_at: string | null }).ended_at);
@@ -772,6 +803,13 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         db.query("UPDATE tickets SET title = ?, updated_at = ? WHERE id = ?").run(text, now(), Number(sub));
         db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'you', ?, ?)").run(Number(sub), `renamed it from "${t.title}" to "${text}"`, now());
       });
+    } else if (cmd === "skip" || cmd === "force") {
+      const repoDir = needLead(db).path;
+      const stage = cmd === "force" ? rest[0] : undefined;
+      if (!Number.isInteger(Number(sub)) || (cmd === "force" && !stage)) throw new Error("usage: factory skip <id> | factory force <id> <Stage> [why…]");
+      let r: any = null;
+      change(db, () => { r = override(db, { dir: p.dir, repo: repoDir, id: Number(sub), stage, why: rest.slice(cmd === "force" ? 1 : 0).join(" ") || undefined }); });
+      log(`#${sub}: ${cmd === "force" ? "forced" : "skipped"} to ${r.stage}${r.terminal ? `, agent in ${r.terminal}` : ""}`);
     } else if (cmd === "send-back" || cmd === "answer") {
       const repoDir = needLead(db).path;
       const prN = cmd === "send-back" ? flag(rest, "pr") : null;
@@ -783,6 +821,11 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       });
       log(r.children ? `#${sub}: split into ${r.children.map((c: number) => `#${c}`).join(", ")}` : r.rejected ? `#${sub}: kept as one ticket` : r.answered ? `#${sub}: answered ${r.answered.map((n: number) => `Q${n}`).join(", ")}; ${r.left ? `${r.left} open` : r.started ? "groomed and started" : "groomed, queued"}`
         : `#${sub}: back to ${r.stage}${r.terminal ? `, agent in ${r.terminal}` : ""}`);
+    } else if (cmd === "accept") {
+      const repoDir = needLead(db).path;
+      let r: any = null;
+      change(db, () => { r = acceptGate(db, { repo: repoDir, id: Number(sub) }); });
+      log(`#${sub}: accepted at ${r.stage}`);
     } else if (cmd === "talk") {
       // `u` on a ticket waiting on a question with no live session: a fresh session asks you in its terminal.
       const repoDir = needLead(db).path;
@@ -898,7 +941,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     } else if (cmd === "ready") {
       const repoDir = needLead(db).path;
       const rules = checkReady(db, { dir: p.dir, repo: repoDir, id: Number(sub), run: sh });
-      for (const r of rules) log(`${RULE_MARK[r.result]} ${r.rule}: ${r.detail}`);
+      for (const r of rules) log(`${RULE_MARK[r.result]} ${ruleLine(r)}`);
       return;
     } else if (cmd === "sessions") {
       const rows = db.query("SELECT s.*, (SELECT SUM(usd) FROM usage u WHERE u.session = s.id) AS usd FROM sessions s WHERE ticket = ? ORDER BY id").all(Number(sub)) as any[];
@@ -1207,6 +1250,8 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         part("usage", () => recordUsage(db, log));
         part("sessions", () => watchSessions(db, p));
         part("ticket lead", () => leadTick(db, { dir: p.dir, now: now(), run: sh }));
+        part("stall recovery", () => { const lr = leadRepo(db); if (lr) change(db, () => recoverTick(db, { dir: p.dir, repo: lr.path, now: now(), run: sh, log, start: (id, stage) => startStage(db, { dir: p.dir, repo: lr.path, id, run: sh, now: now(), blueprint: loadBlueprint(lr.path, (db.query("SELECT blueprint FROM tickets WHERE id = ?").get(id) as any).blueprint), stage }) })); });
+        part("recovery", () => { const l = leadRepo(db); if (l && recoveryConfig(l.path).enabled) change(db, () => { for (const r of recover(db, { dir: p.dir, repo: l.path, slug: l.slug, run: sh, now: now() })) log(`factory: recovery: ${r}`); }); });
         part("files", () => writeAll(db, p));
         part("live roster", () => writeLive(liveRoster({ run: sh, now: now(), db: (n) => (n === name ? db : undefined) })));
       };
@@ -1517,7 +1562,7 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     if (!gone) continue;
     try {
       let out = "ok";
-      change(db, () => { out = settleOutput(db, { dir: p.dir, repo: repoDir, id: s.ticket, run }); if (out !== "retried") advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run }); });
+      change(db, () => { out = settleOutput(db, { dir: p.dir, repo: repoDir, id: s.ticket, run }); if (out !== "retried") advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run, branch: s.stage }); });
       log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; ${out === "retried" ? "no output file, retrying once" : "advanced"}`);
     } catch (e) {
       log(`factory: #${s.ticket}: ${(e as Error).message}`);
