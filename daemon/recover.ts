@@ -9,7 +9,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { journal, endSessions } from "./journal.ts";
-import { isIdle } from "./lead.ts";
+import { isIdle, leadDrives } from "./lead.ts";
 import { liveTerminals } from "./live.ts";
 import { ask } from "./ask.ts";
 import { advance, loadBlueprint, readFactory, restart, restartStage, type Run } from "./runner.ts";
@@ -160,6 +160,7 @@ function recoverParked(db: Database, o: { dir: string; repo: string; slug: strin
 
 // One pass over the running tickets (or one). Returns a line per action taken.
 export function recover(db: Database, o: { dir: string; repo: string; slug: string; run: Run; now: string; id?: number }): string[] {
+  if (leadDrives(o.repo)) return []; // the lead drives: it restarts, retries and unparks; the daemon only reports
   const cfg = recoveryConfig(o.repo);
   const done: string[] = recoverParked(db, o, cfg);
   const live = liveTerminals(o.run);

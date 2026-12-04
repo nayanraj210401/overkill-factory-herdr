@@ -3,7 +3,7 @@
 // `factory run`, the daemon. Every change is checked against the status.json
 // contract inside its transaction, so a bad write never lands.
 import { daemonLog } from "./log.ts";
-import { leadConfig, leadTick, setLeadEnabled } from "./lead.ts";
+import { leadConfig, leadDrives, leadTick, recordStageDone, setLeadEnabled } from "./lead.ts";
 import { recover, recoveryConfig } from "./recover.ts";
 import { claudeChoice } from "./claude-bin.ts";
 import { homedir } from "node:os";
@@ -78,7 +78,7 @@ import { decideSplit, followSplits, pendingParts, proposePart } from "./split.ts
 import { getMeta, leadRepo, listRepos, needLead, setRepo, setWork, ticketRepos } from "./db.ts";
 import { EXCLUDE_LINE, MEMORY_FILE, keepLocal, trackedFactory, trackedWarning } from "./local.ts";
 import { listMemories, memoryLine, pruneMemories, recall, remember, setOutcome, settleMemories, type Memory } from "./memory.ts";
-import { eventLine, journal, ticketEvents } from "./journal.ts";
+import { endSessions, eventLine, journal, ticketEvents } from "./journal.ts";
 import { emitOnce, listEvents, routeEvents, type FactoryEvent } from "./events.ts";
 import { warnBudgets, warnPlan } from "./warn.ts";
 import { CHUNK_DAYS, hitLine, indexTranscripts, pruneChunks, recallHits } from "./recall.ts";
@@ -868,6 +868,12 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       const repoDir = needLead(db).path;
       let r: any = null;
       const open = db.query("SELECT id, terminal FROM sessions WHERE ticket = ? AND ended_at IS NULL AND terminal IS NOT NULL").all(Number(sub)) as { id: number; terminal: string }[];
+      if (leadDrives(repoDir)) {
+        let n = 0;
+        change(db, () => { n = recordStageDone(db, { id: Number(sub), failed: failReason, branch: stageFlag ?? (process.env.FACTORY_TICKET === sub ? process.env.FACTORY_STAGE : undefined), now: now() }); });
+        log(n ? `#${sub}: ${failReason == null ? "done" : `failed: ${failReason}`}, recorded. The lead decides what is next; you can stop.` : `#${sub}: already recorded; the lead decides what is next`);
+        for (const s of open.filter((s) => (db.query("SELECT ended_at FROM sessions WHERE id = ?").get(s.id) as { ended_at: string | null }).ended_at)) closeFinished(s.terminal, Number(sub));
+      } else {
       change(db, () => {
         if (failReason == null) notePublishGap(db, { repo: repoDir, id: Number(sub), now: now() });
         // In a parallel group, the branch this session runs (startStage sets FACTORY_STAGE).
@@ -881,6 +887,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       // running this command, so it sees the result first). Its transcript stays in Runs.
       const ended = open.filter((s) => (db.query("SELECT ended_at FROM sessions WHERE id = ?").get(s.id) as { ended_at: string | null }).ended_at);
       for (const s of ended) closeFinished(s.terminal, Number(sub));
+      }
     } else if (cmd === "budget") {
       const [text = ""] = rest;
       const [input, output] = text.split("/").map(parseTokens);
@@ -1633,6 +1640,7 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
       } catch (e) { log(`factory: #${s.ticket}: chat session: ${(e as Error).message}`); }
       continue;
     }
+    if (s.stage === "lead") continue; // the lead's own session is no step: ensureLead restarts it
     const r = run(["hc", "get", s.terminal, "--json"]);
     let state = "exited";
     let info: any = null;
@@ -1662,6 +1670,12 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     if (!gone) continue;
     try {
       change(db, () => { emitOnce(db, { ticket: s.ticket, session: s.id, kind: "run-ended", text: `${s.stage} session ${s.id} ended: ${stopped ? "hard stop" : state === "exited" ? "terminal exited" : "shell returned"}`, ref: `session:${s.id}`, at: nowIso }); });
+      if (leadDrives(repoDir)) {
+        // The lead drives: the run's end is recorded and the lead hears it (run-ended above); the ticket stays at its step.
+        change(db, () => endSessions(db, { ticket: s.ticket, id: s.id, at: nowIso, why: "session gone" }));
+        log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; the lead decides what is next`);
+        continue;
+      }
       let out = "ok";
       change(db, () => { out = settleOutput(db, { dir: p.dir, repo: repoDir, id: s.ticket, run }); if (out !== "retried") advance(db, { dir: p.dir, repo: repoDir, id: s.ticket, run, branch: s.stage }); });
       log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; ${out === "retried" ? "no output file, retrying once" : "advanced"}`);
