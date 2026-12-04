@@ -5,7 +5,7 @@
 import type { Database } from "bun:sqlite";
 import { listRepos } from "./db.ts";
 import { endSessions, journal } from "./journal.ts";
-import { leadConfig, isIdle } from "./lead.ts";
+import { leadConfig, leadDrives, isIdle } from "./lead.ts";
 import { liveTerminals } from "./live.ts";
 import { advance, loadBlueprint, restartStage, type Run } from "./runner.ts";
 
@@ -17,6 +17,7 @@ type O = { dir: string; repo: string; now: string; run: Run; log: (s: string) =>
 export function recoverTick(db: Database, o: O) {
   const lead = listRepos(db).find((r) => r.lead);
   if (!lead) return;
+  if (leadDrives(o.repo)) return; // the lead drives: a silent or stopped run is an event it hears (run-ended, run-idle), and the restart is its call
   const idle = leadConfig(lead.path).idle_minutes;
   const tries = (id: number, stage: string, kind: string) =>
     (db.query("SELECT COUNT(*) AS n FROM ticket_events WHERE ticket = ? AND kind = ? AND ref = ?").get(id, kind, `stage:${stage}`) as { n: number }).n;

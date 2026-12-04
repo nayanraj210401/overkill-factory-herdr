@@ -9,7 +9,7 @@ import { getMeta, listRepos, setMeta, ticketRepos } from "./db.ts";
 import { agentRepos, loadAgent } from "./agents.ts";
 import { deliverToRepoAgents } from "./ask.ts";
 import { digestBlock } from "./digest.ts";
-import { emit } from "./events.ts";
+import { emit, emitOnce } from "./events.ts";
 import { withFactory } from "./herdr.ts";
 import { claudeSession, endSessions, journal, journalSessionStart } from "./journal.ts";
 import { liveTerminals } from "./live.ts";
@@ -32,6 +32,11 @@ export function leadConfig(repo: string): LeadConfig {
     lead_cap: (cap > 1 ? cap : cap * 100) / 100 || 0.1,
   };
 }
+
+// Where the ticket lead is on, the lead drives: it starts each step, reads each result and decides
+// what follows. The daemon records a run's end and tells the lead; it never advances the ticket.
+// Where it is off, the engine advances tickets itself, as before. Every branch of that split asks this.
+export const leadDrives = (repo: string) => leadConfig(repo).enabled;
 
 // For factory validate: the ticket_lead errors the shape rules can't say.
 export function leadErrors(doc: any): string[] {
@@ -111,6 +116,19 @@ function leadFile(db: Database, dir: string, t: { id: number; title: string; sta
 
 export const LEAD = "lead";
 
+// `factory stage-done` where the lead drives: the agent's result is recorded, its session ends, the
+// lead hears it as a run-ended event. The ticket stays where it is. A second call finds nothing open.
+export function recordStageDone(db: Database, o: { id: number; failed?: string | null; branch?: string; now: string }) {
+  const open = db.query(`SELECT id, stage FROM sessions WHERE ticket = ? AND ended_at IS NULL AND COALESCE(agent, '') NOT IN ('lead', 'chat')${o.branch ? " AND stage = ?" : ""}`)
+    .all(...(o.branch ? [o.id, o.branch] : [o.id])) as { id: number; stage: string }[];
+  const verdict = o.failed ? `failed: ${o.failed}` : "done";
+  for (const s of open) {
+    endSessions(db, { ticket: o.id, id: s.id, at: o.now, why: o.failed ? `failed: ${o.failed}` : "stage done" });
+    emitOnce(db, { ticket: o.id, session: s.id, kind: "run-ended", text: `${s.stage} session ${s.id} ended: ${verdict}`, ref: `session:${s.id}`, at: o.now });
+  }
+  return open.length;
+}
+
 // What the lead session knows: it owns the ticket's thread, and the person talks only to it.
 export function leadPrimer(o: { id: number; title: string; folder: string; worktrees: string[]; digest: string; role: string; escalate: string[] }) {
   return [
@@ -118,7 +136,8 @@ export function leadPrimer(o: { id: number; title: string; folder: string; workt
     "One long-lived session for this ticket, kept until it merges or closes. Every other agent works under you. The person talks only to you; blueprint agents never prompt them.",
     "Your duties: (1) answer the questions and blockers of the ticket's agents, and anything a park leaves waiting: from the blueprint, digest, plan and memory. Answer a parked ticket with `factory answer " + o.id + " <text>`; answer a live agent with `factory ask <repo>:<agent> \"<answer>\" --ticket " + o.id + "`. (2) Log each decision in " + o.folder + "/LEAD.md and say why. (3) Unstick an agent that went idle. (4) Groom: decide what the goal already settles.",
     `Escalate to the person only for ${o.escalate.join(" or ")} decisions, once, with a recommendation, or when the ticket's direction leaves its boundaries: \`factory ask overwatch "<what they should decide>" --why "<evidence>"\`. Never run \`factory question\`. Low-risk calls are yours.`,
-    `The ticket's code is in ${o.worktrees.join(", ")}; its files are in ${o.folder}. Do not edit code: that is the builder's. When notes arrive, handle each and run the \`factory asks done <id>\` line it gives.`,
+    `You drive the ticket: the daemon never moves it on its own. Run its blueprint as a checklist. Read the blueprint's steps, then for each one start its worker with \`factory run start ${o.id} <agent> --step <name>\`. Wait with \`factory wait ${o.id} --for run-ended\`, never a sleep loop. Read what the run left and rerun the checks with \`factory check ${o.id}\`. Nudge a live worker with \`factory msg run:<id> "<text>"\`, restart a stuck one with \`factory run restart run:<id>\`, and list the ticket's runs with \`factory runs ${o.id}\`. Then move on to the next step, or loop back to an earlier one yourself, and log the call in LEAD.md.`,
+    `The ticket's code is in ${o.worktrees.join(", ")}; its files are in ${o.folder}. You never edit code: that is the builder's. When notes arrive, handle each and run the \`factory asks done <id>\` line it gives.`,
     o.role, o.digest,
   ].filter(Boolean).join("\n\n");
 }
@@ -194,7 +213,7 @@ export function leadTick(db: Database, o: { dir: string; now: string; run: Run }
     if (!isIdle({ status: live.get(s.terminal)!.status, lastTokenAt: last, now: o.now, idleMinutes: cfg.idle_minutes })) continue;
     if (db.query("SELECT 1 FROM ticket_events WHERE kind = 'lead-idle' AND session = ? AND at >= ?").get(s.id, last)) continue;
     // Idle with no output file counts as the stage failing: retry once, then a DEGRADED placeholder (runner.ts).
-    try { settleOutput(db, { dir: o.dir, repo: repo.path, id: s.ticket, run: o.run, now: o.now }); } catch {}
+    if (!leadDrives(repo.path)) try { settleOutput(db, { dir: o.dir, repo: repo.path, id: s.ticket, run: o.run, now: o.now }); } catch {}
     journal(db, { ticket: s.ticket, session: s.id, kind: "lead-idle", text: `${s.stage} agent silent for ${cfg.idle_minutes}+ minutes (last tokens ${last})`, ref: `session:${s.id}`, at: o.now });
     emit(db, { ticket: s.ticket, session: s.id, kind: "run-idle", text: `${s.stage} agent silent for ${cfg.idle_minutes}+ minutes`, ref: `session:${s.id}`, at: o.now });
     const tr = ticketRepos(db, s.ticket)[0];
