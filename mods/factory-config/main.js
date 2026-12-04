@@ -33,6 +33,7 @@ export default class FactoryConfig extends View {
     // `factory config get V2_UI --json`: undefined until asked; `herdr-app check` draws it off.
     this.newUI = checking() ? { account: false, factory: null, repo: null } : undefined;
     this.newSidebar = checking() ? { account: false, factory: null, repo: null } : undefined;
+    this.lead = undefined; // `factory config get ticket_lead --json`: the lead repo's ticket_lead block
     this.editors = undefined; // `factory config editors --json`; undefined until asked
     this.switchBusy = {};
     this.handle = cx.focus_handle();
@@ -89,6 +90,8 @@ export default class FactoryConfig extends View {
       const [ui, sidebar] = await Promise.all([one("V2_UI"), one("V2_SIDEBAR")]);
       this.newUI = ui;
       this.newSidebar = sidebar;
+      const ld = await this.account(["config", "get", "ticket_lead", "--json"]).catch(() => null);
+      try { this.lead = ld?.code === 0 ? JSON.parse(ld.stdout.trim().split("\n").pop()) : null; } catch { this.lead = null; }
       const ed = await this.account(["config", "editors", "--json"]).catch(() => null);
       try { this.editors = ed?.code === 0 ? JSON.parse(ed.stdout.trim().split("\n").pop()) : null; } catch { this.editors = null; }
       cx.notify();
@@ -149,6 +152,24 @@ export default class FactoryConfig extends View {
           .when(Boolean(sideRow.note), (el) => el.child(div().id("new-sidebar-note").text_size(11.5).text_color(t.blocked).child(sideRow.note))))
         .child(div().flex_none().text_size(11.5).text_color(sideRow.on ? t.foreground : t.muted).child(sideState))
         .child(this.pill(t, "new-sidebar-switch", sideKnown && sideRow.on, this.switchBusy.V2_SIDEBAR, sideClick)));
+  }
+
+  // Ticket leads: the lead repo's factory.yaml ticket_lead.enabled, then a read-only Store line.
+  leadCard(t) {
+    const l = this.lead, known = l != null;
+    const state = l === undefined ? "checking…" : l === null ? "no lead repo" : this.switchBusy["ticket_lead.enabled"] ? "saving…" : l.enabled ? "On" : "Off";
+    const click = (_e, cx) => known && this.setSwitch("ticket_lead.enabled", l.enabled ? "off" : "on", cx);
+    return v_flex().id("ticket-leads").flex_none().gap(6).px(14).py(8).rounded(10).bg(t.surface).border(1).border_color(t.border)
+      .child(h_flex().gap(12).items_center()
+        .child(v_flex().flex_1().min_w_0().gap(2)
+          .child(h_flex().gap(8).items_baseline()
+            .child(div().font_semibold().text_color(t.foreground).child("Ticket leads"))
+            .child(div().text_size(11).text_color(t.dim).child("ticket_lead.enabled in the lead repo's .factory/factory.yaml")))
+          .child(div().text_size(12).text_color(t.muted).child("A lead unsticks a ticket whose agent went idle. Off by default."))
+          .when(known, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`idle_minutes ${l.idle_minutes} · escalate ${l.escalate.join(", ")} · lead_cap ${Math.round(l.lead_cap * 100)}% · edit them in Repo config (⌘O)`))))
+        .child(div().flex_none().text_size(12).text_color(known && l.enabled ? t.foreground : t.muted).child(state))
+        .child(this.pill(t, "ticket-lead-switch", known && l.enabled, this.switchBusy["ticket_lead.enabled"], click)))
+      .child(div().id("store-line").text_size(11.5).text_color(t.dim).child("Store: SQLite (WAL), ~/.factory/<factory>/factory.db. There is no PostgreSQL backend; see docs/setup.md, Database."));
   }
 
   refreshDaemon(cx) {
@@ -380,7 +401,7 @@ export default class FactoryConfig extends View {
     // neither the file list nor the file view grows past the window. overflow_y_scroll, not
     // _scrollbar: the scrollbar kind fills its max_h (or a parent's height) instead of its
     // content, which left an empty band under a lone Claude card.
-    return v_flex().size_full().min_h(0).gap(8).text_size(13).child(this.daemonBar(t)).child(this.updatesBar(t)).child(this.newUICard(t)).when(Boolean(this.editors), (c) => c.child(this.editorsCard(t)))
+    return v_flex().size_full().min_h(0).gap(8).text_size(13).child(this.daemonBar(t)).child(this.updatesBar(t)).child(this.newUICard(t)).child(this.leadCard(t)).when(Boolean(this.editors), (c) => c.child(this.editorsCard(t)))
       .when(cards, (el) => el.child(v_flex().id("config-cards").flex_none().max_h(260).gap(8).overflow_y_scroll()
         .when(Boolean(status()?.claude?.found?.length), (c) => c.child(this.claudeCard(t, status().claude)))
         .when(notes.length > 0, (c) => c.child(this.pendingCard(t, notes)))

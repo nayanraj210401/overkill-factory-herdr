@@ -3,7 +3,7 @@
 // `factory run`, the daemon. Every change is checked against the status.json
 // contract inside its transaction, so a bad write never lands.
 import { daemonLog } from "./log.ts";
-import { leadTick } from "./lead.ts";
+import { leadConfig, leadTick, setLeadEnabled } from "./lead.ts";
 import { recover, recoveryConfig } from "./recover.ts";
 import { claudeChoice } from "./claude-bin.ts";
 import { homedir } from "node:os";
@@ -197,7 +197,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   validate [dir] [--json]            check .factory/ files (default ./.factory)
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
   config editors [--json] | editor default <ide> | editor command <ide> <command…>  the IDEs for open (Config > Editors)
-  config set V2_UI|V2_SIDEBAR true|false  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
+  config set V2_UI|V2_SIDEBAR true|false  (or ticket_lead.enabled on|off, in the lead repo's factory.yaml)  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
   refresh [id]                       read usage, check agents and watched PRs now, rewrite status and ticket files
   status                             write status.json and print a summary
   run [--interval seconds] [--all] [--force]  the daemon: keep status.json fresh (--all: every factory); refuses while the service runs it
@@ -380,8 +380,9 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   // The account's on/off switches (account.ts SWITCHES), for the Config page's New UI row.
   if (cmd === "config") {
     const key = rest[0];
+    const needLeadPath = () => { const db = open(p.db); try { return needLead(db).path; } finally { db.close(); } };
     if (sub === "set") {
-      const r = setSwitch(key, rest[1]);
+      const r = key === "ticket_lead.enabled" ? setLeadEnabled(needLeadPath(), rest[1]) : setSwitch(key, rest[1]);
       // Every factory reads the account file: rewrite each status.json now, so a window switches at once.
       const done: string[] = [];
       for (const n of factories()) {
@@ -389,6 +390,10 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         try { writeStatus(db, paths(n).status); done.push(n); } catch (e) { log(`factory ${n}: ${(e as Error).message}`); } finally { db.close(); }
       }
       return log(`${key}: ${r.value} in ${r.file}${r.changed ? "" : " (already)"}${done.length ? `; status rewritten for ${done.join(", ")}` : ""}`);
+    }
+    if (sub === "get" && key === "ticket_lead") { // Config > Ticket leads: the lead repo's ticket_lead block
+      const v = { ...leadConfig(needLeadPath()), file: join(needLeadPath(), ".factory", "factory.yaml") };
+      return log(json ? JSON.stringify(v) : `ticket_lead: ${v.enabled ? "on" : "off"} (idle_minutes ${v.idle_minutes}, escalate ${v.escalate.join("/")}, lead_cap ${v.lead_cap * 100}%) in ${v.file}`);
     }
     if (sub === "get") {
       if (!(SWITCHES as readonly string[]).includes(key)) throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json]`);
@@ -408,7 +413,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       return log(json ? JSON.stringify(v) : `default: ${v.default ?? "none"}\n${Object.entries(v.commands).map(([k, c]) => `${k}: ${c}`).join("\n")}`);
     }
     if (sub === "editor") { setEditor(rest[0], rest.slice(1)); return log("saved"); }
-    throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json] | factory config editors [--json] | factory config editor default <ide> | command <ide> <command…> | factory config set ${SWITCHES.join("|")} true|false`);
+    throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json] | factory config editors [--json] | factory config editor default <ide> | command <ide> <command…> | factory config set ${SWITCHES.join("|")} true|false | factory config get ticket_lead [--json] | factory config set ticket_lead.enabled on|off`);
   }
   if (cmd === "validate") {
     // An account config (~/.factory/config.yaml, or a copy of it) is checked as one.
