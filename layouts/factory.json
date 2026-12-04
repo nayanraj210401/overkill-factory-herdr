@@ -54,7 +54,7 @@
           "id": "sidebar-menu",
           "type": "block",
           "size": {
-            "px": 370
+            "px": 340
           },
           "content": {
             "mod": "factory-menu"
@@ -171,13 +171,6 @@
               "type": "block",
               "content": {
                 "mod": "factory-metrics"
-              }
-            },
-            {
-              "id": "repo-config",
-              "type": "block",
-              "content": {
-                "mod": "factory-repo-config"
               }
             },
             {

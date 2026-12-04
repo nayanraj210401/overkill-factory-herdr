@@ -69,7 +69,7 @@ factory setup           # run it until every line shows ✓
 
 1. Start Herdr and open a space on the repo's folder. The folder name is how the window finds the factory.
 2. Press ⌘⇧F to switch to factory mode. ⌘⇧F again goes back to Herdr.
-3. Open Config (⌘8). The daemon dot is green when the service runs.
+3. Open Settings (⌘9, Global scope). The daemon dot is green when the service runs.
 4. Press `n` and give a small goal, or an issue number, for a first ticket.
 
 ## What runs without you
@@ -90,7 +90,7 @@ ticket_lead:
   lead_cap: 10%      # the lead's share of budget.per_ticket (default 10%)
 ```
 
-Or flip `enabled` from the Config page (⌘8, **Ticket leads**), or run `factory config set ticket_lead.enabled on|off`. It edits that one line in place and keeps your comments. `factory config get ticket_lead` shows the effective values. The other three keys are edited in Repo config (⌘O) or by hand; `factory validate` checks all four.
+Or flip `enabled` from the Settings page (⌘9, Global scope, **Ticket leads**), or run `factory config set ticket_lead.enabled on|off`. It edits that one line in place and keeps your comments. `factory config get ticket_lead` shows the effective values. The other three keys are edited in Settings, repo scope (Files tab, ⌘O) or by hand; `factory validate` checks all four.
 
 ## Database
 

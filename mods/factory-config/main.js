@@ -1,20 +1,32 @@
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { theme, exec, run, updates, watchFolder, checking, notify, home, appHome } from "herdr";
+import { h_flex, v_flex, InputState, Input } from "gpui-base";
+import { theme, exec, run, updates, watchFolder, checking, notify, home, appHome, shared, setShared } from "herdr";
 import { daemonView, pendingNotes } from "./lib/model.js";
-import { globalFiles, globalPrecedence, fileBadge, checkoutOf, maintainerAsk, newUIRow, GLOBAL_TOP } from "./lib/configfiles.js";
-import { FileView, listFiles, badgesFor, badgedRow, viewerLabels, viewerDetail, maintainerLine } from "./lib/fileview.js";
+import { globalFiles, globalPrecedence, fileBadge, checkoutOf, maintainerAsk, newUIRow, schemaLine, GLOBAL_TOP } from "./lib/configfiles.js";
+import { FileView, listFiles, badgesFor, badgedRow, viewerLabels, viewerDetail, setOpenTarget } from "./lib/fileview.js";
+import { SETTINGS, visibleSections, navItems, editorOptions, claudeOptions, noteStatus } from "./lib/settings.js";
 import { cliCommand } from "./lib/actions.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
-import { root, status, act, ask } from "./lib/store.js";
+import { root, status, act, ask, allOn } from "./lib/store.js";
+import { RepoScope } from "./lib/repoconfig.js";
+import { pickOne } from "./lib/pickone.js";
 import { keyAction, clamp } from "./lib/keys.js";
 import { NO_UPDATES, parseCheck, factoryState, herdrState, herdrNotes, summary, checkLabel, installedRows, behindCommits, UPDATE_ASK } from "./lib/updates.js";
 
-// The Config page, the factory's global settings: the daemon's service controls, then the files in
-// ~/.factory every repo shares (factory agents, skills, shared steps, the account's files), the
-// selected one read-only, ⌘O to edit it in your own editor. Each repo's own .factory/ is on Repo config.
-// The Updates bar under the daemon bar checks the factory and Herdr for updates (lib/updates.js).
-// One setting is a switch here, not a file edit: New UI (V2_UI in config.yaml).
+// The Settings page, one entry in the menu, two scopes behind a switch under its header. Global
+// (~/.factory): the Daemon and Updates cards, then three tabs. Settings draws lib/settings.js's
+// schema (switches, editors, Claude Code binaries); Files is the ~/.factory viewer (agents, skills,
+// shared steps, the account's files), the selected one read-only, ⌘O to edit it in your own editor;
+// Pending notes is what agents queued for each other. Repo (the shown repo's .factory/): lib/repoconfig.js's
+// Overview and Files. The scope is remembered per session (SCOPE_KEY); with nothing chosen it is the repo's
+// while a factory is shown, global under All factories.
+// The switches are not file edits: New UI and New sidebar (V2_UI, V2_SIDEBAR in config.yaml), Ticket leads.
+const SWITCH_ID = { V2_UI: "new-ui", V2_SIDEBAR: "new-sidebar", "ticket_lead.enabled": "ticket-lead" };
+const switchId = (key) => SWITCH_ID[key] ?? key;
+const SCOPE_KEY = "factory.settings-scope"; // "global" | "repo", set by a click on the switch
+const PAGE_MAX = 1040; // the page's centered column, as the prototype's
+const mono = () => theme().typography?.mono ?? "Menlo";
+
 export default class FactoryConfig extends View {
   // ~/.factory. `herdr-app check` has none: it shows the sample repo's folder, so the list draws rows.
   get dir() {
@@ -23,6 +35,8 @@ export default class FactoryConfig extends View {
 
   init(_props, cx) {
     this.view = new FileView("config");
+    this.repo = new RepoScope(CLI);
+    this.repo.start(cx);
     this.error = null;
     this.badges = {};
     this.checks = {};
@@ -36,6 +50,13 @@ export default class FactoryConfig extends View {
     this.lead = undefined; // `factory config get ticket_lead --json`: the lead repo's ticket_lead block
     this.editors = undefined; // `factory config editors --json`; undefined until asked
     this.switchBusy = {};
+    this.tab = "settings"; // settings | files | notes
+    this.sec = "all"; // the Settings nav: all, or a section id
+    this.query = "";
+    this.schema = SETTINGS;
+    this.vals = {}; // seg and radio rows with no backing config (only a schema that adds some has them)
+    this.input = InputState.new({ placeholder: "Search settings" });
+    this.input.on("change", (_e, cx) => { this.query = this.input.value(); cx.notify(); });
     this.handle = cx.focus_handle();
     this.checkBusy = false; // the factory check is out
     this.checkResult = null; // its answer: the check, or { error }
@@ -114,62 +135,10 @@ export default class FactoryConfig extends View {
 
   // The on/off pill a switch row ends with.
   pill(t, id, on, busy, click) {
-    return h_flex().id(id).flex_none().w(34).h(20).p(2).rounded_full().cursor_pointer()
+    return h_flex().id(id).flex_none().w(40).h(22).p(3).items_center().rounded_full().cursor_pointer()
       .bg(!busy && on ? t.accent : t.border).when(on, (el) => el.justify_end())
       .on_click(click)
-      .child(div().size(16).rounded_full().bg(t.background));
-  }
-
-  // The New UI card and, nested under it, the New sidebar sub-section: its own switch
-  // (V2_SIDEBAR), which turns the v2 sidebar on without touching the pages.
-  newUICard(t) {
-    const ui = this.newUI;
-    const row = newUIRow(ui);
-    const known = ui != null;
-    const click = (_e, cx) => known && this.setSwitch("V2_UI", !row.on, cx);
-    const state = ui === undefined ? "checking…" : ui === null ? "couldn't read config.yaml" : this.switchBusy.V2_UI ? "saving…" : row.on ? "On" : "Off";
-    const side = this.newSidebar;
-    const sideRow = newUIRow(side);
-    const sideKnown = side != null;
-    const sideClick = (_e, cx) => sideKnown && this.setSwitch("V2_SIDEBAR", !sideRow.on, cx);
-    const sideState = side === undefined ? "checking…" : side === null ? "couldn't read config.yaml" : this.switchBusy.V2_SIDEBAR ? "saving…" : sideRow.on ? "On" : "Off";
-    return v_flex().id("new-ui").flex_none().gap(6).px(14).py(8).rounded(10).bg(t.surface).border(1).border_color(t.border)
-      .child(h_flex().gap(12).items_center()
-        .child(v_flex().flex_1().min_w_0().gap(2)
-          .child(h_flex().gap(8).items_baseline()
-            .child(div().font_semibold().text_color(t.foreground).child("New UI"))
-            .child(div().text_size(11).text_color(t.dim).child("V2_UI in ~/.factory/config.yaml")))
-          .child(div().text_size(12).text_color(t.muted).child("The new Ticket, Blueprint and Chat pages. Off keeps the current pages."))
-          .when(Boolean(row.note), (el) => el.child(div().id("new-ui-note").text_size(12).text_color(t.blocked).child(row.note))))
-        .child(div().flex_none().text_size(12).text_color(row.on ? t.foreground : t.muted).child(state))
-        .child(this.pill(t, "new-ui-switch", known && row.on, this.switchBusy.V2_UI, click)))
-      .child(h_flex().id("new-sidebar").flex_none().gap(12).items_center().px(10).py(6).rounded(8).bg(t.background)
-        .child(v_flex().flex_1().min_w_0().gap(1)
-          .child(h_flex().gap(8).items_baseline()
-            .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child("New sidebar"))
-            .child(div().text_size(11).text_color(t.dim).child("V2_SIDEBAR")))
-          .child(div().text_size(11.5).text_color(t.muted).child("The v2 sidebar: Working and Settled pinned to the bottom and foldable, stage bars, CI dots. Off keeps the current sidebar."))
-          .when(Boolean(sideRow.note), (el) => el.child(div().id("new-sidebar-note").text_size(11.5).text_color(t.blocked).child(sideRow.note))))
-        .child(div().flex_none().text_size(11.5).text_color(sideRow.on ? t.foreground : t.muted).child(sideState))
-        .child(this.pill(t, "new-sidebar-switch", sideKnown && sideRow.on, this.switchBusy.V2_SIDEBAR, sideClick)));
-  }
-
-  // Ticket leads: the lead repo's factory.yaml ticket_lead.enabled, then a read-only Store line.
-  leadCard(t) {
-    const l = this.lead, known = l != null;
-    const state = l === undefined ? "checking…" : l === null ? "no lead repo" : this.switchBusy["ticket_lead.enabled"] ? "saving…" : l.enabled ? "On" : "Off";
-    const click = (_e, cx) => known && this.setSwitch("ticket_lead.enabled", l.enabled ? "off" : "on", cx);
-    return v_flex().id("ticket-leads").flex_none().gap(6).px(14).py(8).rounded(10).bg(t.surface).border(1).border_color(t.border)
-      .child(h_flex().gap(12).items_center()
-        .child(v_flex().flex_1().min_w_0().gap(2)
-          .child(h_flex().gap(8).items_baseline()
-            .child(div().font_semibold().text_color(t.foreground).child("Ticket leads"))
-            .child(div().text_size(11).text_color(t.dim).child("ticket_lead.enabled in the lead repo's .factory/factory.yaml")))
-          .child(div().text_size(12).text_color(t.muted).child("A lead unsticks a ticket whose agent went idle. Off by default."))
-          .when(known, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`idle_minutes ${l.idle_minutes} · escalate ${l.escalate.join(", ")} · lead_cap ${Math.round(l.lead_cap * 100)}% · edit them in Repo config (⌘O)`))))
-        .child(div().flex_none().text_size(12).text_color(known && l.enabled ? t.foreground : t.muted).child(state))
-        .child(this.pill(t, "ticket-lead-switch", known && l.enabled, this.switchBusy["ticket_lead.enabled"], click)))
-      .child(div().id("store-line").text_size(11.5).text_color(t.dim).child("Store: SQLite (WAL), ~/.factory/<factory>/factory.db. There is no PostgreSQL backend; see docs/setup.md, Database."));
+      .child(div().size(16).rounded_full().bg("#ffffff"));
   }
 
   refreshDaemon(cx) {
@@ -200,33 +169,6 @@ export default class FactoryConfig extends View {
     });
   }
 
-  daemonBar(t) {
-    const v = this.daemon === undefined ? { text: "Checking…", tone: "dim", actions: [] } : daemonView(this.daemon, this.daemonError);
-    const LABEL = { install: "Install", start: "Start", restart: "Restart", uninstall: "Uninstall", logs: "Logs", "login on": "Turning on start at login", "login off": "Turning off start at login" };
-    return h_flex().id("daemon").h(40).flex_none().px(14).gap(10).items_center().rounded(10).bg(t.surface).border(1).border_color(t.border)
-      .child(div().size(8).rounded_full().bg(t[v.tone]))
-      .child(div().font_semibold().text_color(t.foreground).child("Daemon"))
-      .child(div().flex_1().min_w_0().truncate().text_color(t.muted).child(this.busy ? `${LABEL[this.busy]}…` : v.text))
-      .when(v.atLogin != null || v.actions.includes("install"), (el) => {
-        // Installed: the box is the service's setting, and a click changes it. Not yet: it's
-        // what Install will do.
-        const on = v.atLogin ?? this.loginWanted;
-        const click = (_e, cx) => {
-          if (this.busy) return;
-          if (v.atLogin == null) { this.loginWanted = !this.loginWanted; cx.notify(); }
-          else this.act(on ? "login off" : "login on", cx);
-        };
-        return el.child(h_flex().id("d-login").gap(6).items_center().cursor_pointer().text_size(12).text_color(t.muted)
-          .hover((s) => s.text_color(t.foreground)).on_click(click)
-          .child(div().size(14).rounded(3).border(1).border_color(on ? t.accent : t.border).bg(on ? t.accent : t.surface)
-            .flex().items_center().justify_center().text_size(10).text_color(t.background).child(on ? "✓" : ""))
-          .child("Start at login"));
-      })
-      .children(v.actions.map((a) => div().id(`d-${a}`).px(10).py(3).rounded(6).border(1).cursor_pointer().text_size(12)
-        .border_color(a === "install" ? t.accent : t.border).text_color(a === "install" ? t.accent : t.muted)
-        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.busy || this.act(a, cx)).child(LABEL[a])));
-  }
-
   // One button, both checks: the CLI looks at the checkout the daemon runs from, Herdr does its
   // own look (app.check_updates) and the timer repaints as it goes.
   checkUpdates(cx) {
@@ -246,44 +188,99 @@ export default class FactoryConfig extends View {
     });
   }
 
-  barButton(t, id, label, click, primary) {
-    return div().id(id).px(10).py(3).rounded(6).border(1).cursor_pointer().text_size(12)
-      .border_color(primary ? t.accent : t.border).text_color(primary ? t.accent : t.muted)
+  card(t, id) {
+    return v_flex().id(id).flex_1().min_w_0().gap(12).px(18).py(16).rounded(12).bg(t.surface).border(1).border_color(t.border);
+  }
+
+  // A 8px state dot, the card headers'.
+  dot(color) {
+    return div().size(8).flex_none().rounded_full().bg(color);
+  }
+
+  button(t, id, label, click, kind = "plain") {
+    const color = kind === "primary" ? t.accent : kind === "danger" ? t.ansi1 : t.foreground;
+    return div().id(id).px(12).py(6).rounded(7).border(1).cursor_pointer().text_size(12.5)
+      .border_color(kind === "plain" ? t.border : color).text_color(color)
+      .when(kind === "plain", (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover)).on_click(click).child(label);
   }
 
-  // The Updates bar: the factory's checkout and Herdr, one check for both, and an Update factory
-  // button (behind the same confirm as ever) when the checkout is behind. Details: INSTALLED and
-  // the commits it lacks.
-  updatesBar(t) {
+  // The Daemon card: state and pid, Start at login, then the service's buttons for that state.
+  daemonCard(t) {
+    const green = (tone) => (tone === "done" ? t.ansi2 : t[tone]); // the running word and its dot are green
+    const v = this.daemon === undefined ? { text: "Checking…", tone: "dim", actions: [] } : daemonView(this.daemon, this.daemonError);
+    const LABEL = { install: "Install", start: "Start", restart: "Restart", uninstall: "Uninstall", logs: "Logs", "login on": "Turning on start at login", "login off": "Turning off start at login" };
+    const kind = (a) => (a === "install" ? "primary" : a === "uninstall" ? "danger" : "plain");
+    const button = (a) => this.button(t, `d-${a}`, LABEL[a], (_e, cx) => this.busy || this.act(a, cx), kind(a));
+    const rest = v.actions.filter((a) => a !== "uninstall");
+    // "Running · pid 123 · starts at login": the word in its tone, the pid on the right; the login part is the checkbox's.
+    const parts = v.text.split(" · ");
+    const pid = parts.find((p) => /^pid \d+/.test(p));
+    const word = this.busy ? `${LABEL[this.busy]}…` : [parts[0], ...parts.slice(1).filter((p) => p !== pid && p !== "starts at login")].join(" · ");
+    return this.card(t, "daemon")
+      .child(h_flex().gap(8).items_center()
+        .child(this.dot(green(v.tone)))
+        .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Daemon"))
+        .child(div().min_w_0().truncate().text_size(12).text_color(this.busy ? t.muted : green(v.tone)).child(word))
+        .child(div().flex_1())
+        .when(Boolean(pid) && !this.busy, (el) => el.child(div().flex_none().font_family(mono()).text_size(12).text_color(t.dim).child(pid))))
+      .when(v.atLogin != null || v.actions.includes("install"), (el) => {
+        // Installed: the box is the service's setting, and a click changes it. Not yet: it's
+        // what Install will do.
+        const on = v.atLogin ?? this.loginWanted;
+        const click = (_e, cx) => {
+          if (this.busy) return;
+          if (v.atLogin == null) { this.loginWanted = !this.loginWanted; cx.notify(); }
+          else this.act(on ? "login off" : "login on", cx);
+        };
+        return el.child(h_flex().id("d-login").gap(8).items_center().cursor_pointer().text_color(t.foreground)
+          .hover((s) => s.text_color(t.muted)).on_click(click)
+          .child(div().size(16).rounded(4).border(1).border_color(on ? t.accent : t.dim).bg(on ? t.accent : t.surface)
+            .flex().items_center().justify_center().text_size(11).text_color(t.background).child(on ? "✓" : ""))
+          .child("Start at login"));
+      })
+      .child(h_flex().gap(8).children(rest.map(button)).child(div().flex_1()).children(v.actions.includes("uninstall") ? [button("uninstall")] : []));
+  }
+
+  // The Updates card: the factory's checkout and Herdr, one check for both, an Update factory
+  // button (behind the same confirm as ever) when the checkout is behind, and Details: INSTALLED
+  // and the commits it lacks.
+  updatesCard(t) {
     const u = updates() ?? NO_UPDATES;
     const f = status()?.factory ?? null;
     const fs = factoryState({ f, result: this.checkResult, busy: this.checkBusy });
     const hs = herdrState(u);
     const busy = fs.busy || hs.checking;
     const tone = fs.error || this.herdrError || fs.behind > 0 ? "blocked" : "done"; // blocked is the attention amber
-    const bar = h_flex().id("updates").h(40).flex_none().px(14).gap(10).items_center().rounded(10).bg(t.surface).border(1).border_color(t.border)
-      .child(busy ? svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.muted).spin(900) : div().size(8).rounded_full().bg(t[tone]))
-      .child(div().font_semibold().text_color(t.foreground).child("Updates"))
-      .child(div().flex_1().min_w_0().truncate().text_color(fs.error ? t.blocked : t.muted).child(summary(fs, hs)))
-      .when(fs.behind > 0, (el) => el.child(this.barButton(t, "u-update", "Update factory", () => ask(UPDATE_ASK), true)))
-      .child(busy ? div().text_size(12).text_color(t.dim).child("Checking…") : this.barButton(t, "u-check", checkLabel(fs, hs), (_e, cx) => this.checkUpdates(cx)))
-      .child(this.barButton(t, "u-details", `${this.detailsOpen ? "▾" : "▸"} Details`, (_e, cx) => { this.detailsOpen = !this.detailsOpen; cx.notify(); }));
-    if (!this.detailsOpen) return bar;
-    const kv = (label, line) => h_flex().gap(8).items_start()
+    const line = (name, id, state, bad) => h_flex().gap(6).items_baseline()
+      .child(div().flex_none().text_color(t.muted).child(name))
+      .child(div().flex_none().font_family(mono()).text_size(12).text_color(t.foreground).child(id ?? ""))
+      .child(div().flex_1().min_w_0().truncate().text_right().text_color(bad ? t.blocked : state === "up to date" ? t.ansi2 : t.dim).child(state));
+    const card = this.card(t, "updates")
+      .child(h_flex().gap(8).items_center()
+        .child(busy ? svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.muted).spin(900) : this.dot(t[tone]))
+        .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Updates"))
+        .child(div().flex_1())
+        .when(fs.behind > 0, (el) => el.child(this.button(t, "u-update", "Update factory", () => ask(UPDATE_ASK), "primary")))
+        .child(busy ? div().text_size(12).text_color(t.dim).child("Checking…") : this.button(t, "u-check", checkLabel(fs, hs), (_e, cx) => this.checkUpdates(cx))))
+      .child(v_flex().gap(6).flex_1()
+        .child(line("Factory", fs.commit, fs.text, fs.error))
+        .child(line("Herdr", hs.version, hs.text, false)))
+      .child(div().id("u-details").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => { this.detailsOpen = !this.detailsOpen; cx.notify(); }).child(`Details ${this.detailsOpen ? "▾" : "▸"}`));
+    if (!this.detailsOpen) return card;
+    const kv = (label, text) => h_flex().gap(8).items_start()
       .child(div().w(74).flex_none().text_size(11.5).text_color(t.muted).child(label))
-      .child(div().flex_1().min_w_0().truncate().text_size(11.5).text_color(t.foreground).child(line));
+      .child(div().flex_1().min_w_0().truncate().text_size(11.5).text_color(t.foreground).child(text));
     const section = (title) => div().pt(6).pb(2).text_size(11).font_semibold().text_color(t.dim).child(title);
     const commits = behindCommits(this.checkResult);
     const notes = herdrNotes(u);
-    return v_flex().id("updates-wrap").flex_none().gap(8)
-      .child(bar)
-      .child(v_flex().id("updates-details").flex_none().px(14).py(8).gap(2).rounded(10).bg(t.surface).border(1).border_color(t.border)
-        .child(section("INSTALLED"))
-        .children(installedRows(f, u).map(([label, line]) => kv(label, line)))
-        .when(Boolean(this.herdrError), (el) => el.child(div().truncate().text_size(11.5).text_color(t.blocked).child(this.herdrError)))
-        .when(notes.length > 0, (el) => el.child(section("HERDR")).children(notes.map((n) => div().truncate().text_size(11.5).text_color(t.muted).child(`• ${n}`))))
-        .when(commits.length > 0, (el) => el.child(section("FACTORY IS BEHIND")).children(commits.map((c) => div().truncate().text_size(11.5).text_color(t.muted).child(c)))));
+    return card.child(v_flex().id("updates-details").gap(2)
+      .child(section("INSTALLED"))
+      .children(installedRows(f, u).map(([label, text]) => kv(label, text)))
+      .when(Boolean(this.herdrError), (el) => el.child(div().truncate().text_size(11.5).text_color(t.blocked).child(this.herdrError)))
+      .when(notes.length > 0, (el) => el.child(section("HERDR")).children(notes.map((n) => div().truncate().text_size(11.5).text_color(t.muted).child(`• ${n}`))))
+      .when(commits.length > 0, (el) => el.child(section("FACTORY IS BEHIND")).children(commits.map((c) => div().truncate().text_size(11.5).text_color(t.muted).child(c)))));
   }
 
   // Tuned settings (learn overrides): each next to the file's value; z undoes the selected one.
@@ -291,50 +288,140 @@ export default class FactoryConfig extends View {
     return status()?.overrides ?? [];
   }
 
-  // Requests for the maintainer (each comes back as a PR) and the notes agents left each other,
-  // each with who asked whom: "from the learner to the maintainer".
-  pendingCard(t, notes) {
-    return v_flex().id("pending").flex_none().p(8).gap(2).rounded(10).bg(t.surface).border(1).border_color(t.border)
-      .child(div().px(8).pb(4).text_size(11).text_color(t.dim).child("PENDING CHANGES"))
-      .children(notes.map((a) => h_flex().h(26).px(8).gap(10).items_center()
-        .child(div().w(56).flex_none().text_color(t.dim).child(`note ${a.id}`))
-        .child(div().flex_1().min_w_0().truncate().text_color(t.foreground).child(a.text))
-        .child(div().flex_none().text_size(12).text_color(t.dim).child(a.route))
-        .child(div().flex_none().text_size(12).text_color(t.muted).child(a.ticket ? `about #${a.ticket}` : a.delivered ? "delivered" : "waiting"))));
+  // The 11px pill: default, in use, needs restart, a note's status. `width` makes it a fixed, centered cell.
+  chip(t, text, color, width = null) {
+    return div().flex_none().px(9).py(1).rounded_full().border(1).border_color(color).text_size(11).text_color(color)
+      .when(width != null, (el) => el.w(width).flex().justify_center()).child(text);
   }
 
-  // Config > Editors: the IDEs `factory open` and the Open in IDE menus use, each with its command;
-  // a click makes one the default. Commands change with `factory config editor command <ide> <cmd>`.
-  editorsCard(t) {
-    const e = this.editors;
-    if (!e) return null;
-    const pick = (name) => (_e, cx) => cx.spawn(async (cx) => {
+  // One switch's state: whether config says, what to print beside the pill, and the click.
+  // The switches here are config.yaml's V2_UI and V2_SIDEBAR and the lead repo's ticket_lead.enabled.
+  switchState(key) {
+    const lead = key === "ticket_lead.enabled";
+    const v = { V2_UI: this.newUI, V2_SIDEBAR: this.newSidebar, "ticket_lead.enabled": this.lead }[key];
+    const row = lead ? { on: v?.enabled === true, note: null } : newUIRow(v);
+    const word = v === undefined ? "checking…" : v === null ? (lead ? "no lead repo" : "couldn't read config.yaml") : this.switchBusy[key] ? "saving…" : row.on ? "On" : "Off";
+    const detail = lead && v ? `idle_minutes ${v.idle_minutes} · escalate ${v.escalate.join(", ")} · lead_cap ${Math.round(v.lead_cap * 100)}% · edit them in the repo's Files tab (⌘O)` : null;
+    return { on: row.on, known: v != null, word, note: row.note, detail, flip: (cx) => this.setSwitch(key, lead ? (row.on ? "off" : "on") : !row.on, cx) };
+  }
+
+  setDefaultEditor(name, cx) {
+    cx.spawn(async (cx) => {
       const r = await this.account(["config", "editor", "default", name]).catch((x) => ({ code: 1, stderr: String(x) }));
       if (r.code !== 0) notify({ title: "Default IDE: the change failed", body: (r.stderr || r.stdout).trim(), level: "error" });
       this.loadNewUI(cx);
     });
-    return v_flex().id("editors").flex_none().p(8).gap(2).rounded(10).bg(t.surface).border(1).border_color(t.border)
-      .child(h_flex().px(8).pb(4).gap(8).child(div().text_size(11).text_color(t.dim).child("EDITORS"))
-        .child(div().text_size(11).text_color(t.muted).child(`Open in IDE · click one to make it the default${e.default ? "" : " (none yet)"} · edit a command: factory config editor command <ide> <cmd>`)))
-      .children(Object.entries(e.commands).map(([name, cmd]) => h_flex().id(`editor-${name}`).h(24).px(8).gap(10).items_center().cursor_pointer().on_click(pick(name))
-        .child(div().w(14).flex_none().text_color(t.done).child(name === e.default ? "▸" : ""))
-        .child(div().w(70).flex_none().text_color(name === e.default ? t.foreground : t.muted).child(name))
-        .child(div().flex_1().min_w_0().truncate().text_size(12).text_color(t.dim).child(cmd))));
   }
 
-  // Which claude every factory session runs (claude.path in config.yaml, else the newest
-  // found), and the others on this machine. Changing it goes through Overwatch like any config.
-  claudeCard(t, c) {
-    const why = c.why === "configured" ? "claude.path in config.yaml" : "the newest found";
-    return v_flex().id("claude").flex_none().p(8).gap(2).rounded(10).bg(t.surface).border(1).border_color(t.border)
-      .child(h_flex().px(8).pb(4).gap(8).child(div().text_size(11).text_color(t.dim).child("CLAUDE CODE"))
-        .child(div().text_size(11).text_color(t.muted).child(`every session runs this one · ${why}${c.found.length > 1 ? " · ask Overwatch to use another" : ""}`)))
-      .children(c.found.map((f) => h_flex().h(24).px(8).gap(10).items_center()
-        .child(div().w(14).flex_none().text_color(t.done).child(f.path === c.path ? "▸" : ""))
-        .child(div().flex_1().min_w_0().truncate().text_color(f.path === c.path ? t.foreground : t.muted).child(f.path))
-        .child(div().flex_none().text_size(12).text_color(t.dim).child(f.version ?? "?"))));
+  // A radio / paths / seg row's options: the schema's own, or the ones the page loaded.
+  optionsOf(row) {
+    if (row.options) return row.options;
+    if (row.key === "editors") return editorOptions(this.editors);
+    if (row.key === "claude") return claudeOptions(status()?.claude);
+    return [];
   }
 
+  // The control a row ends with (switch, seg) or carries under its text (radio, paths).
+  switchControl(t, row) {
+    const s = this.switchState(row.key);
+    const click = (_e, cx) => s.known && s.flip(cx);
+    return h_flex().flex_none().gap(10).items_center()
+      .child(div().text_size(12).text_color(t.muted).child(s.word))
+      .child(this.pill(t, `${switchId(row.key)}-switch`, s.known && s.on, this.switchBusy[row.key], click));
+  }
+
+  segControl(t, row) {
+    const at = this.vals[row.key] ?? row.options[0];
+    return h_flex().flex_none().p(2).rounded(8).bg(t.background).border(1).border_color(t.border)
+      .children(row.options.map((o) => div().id(`${row.key}-${o}`).px(12).py(5).rounded(6).cursor_pointer().text_size(12.5)
+        .when(o === at, (el) => el.bg(t.selected)).text_color(o === at ? t.foreground : t.muted)
+        .on_click((_e, cx) => { this.vals[row.key] = o; cx.notify(); }).child(o)));
+  }
+
+  // radio: click makes one the default. paths: read-only. Either way the `on` one gets a chip.
+  optionList(t, row) {
+    const radio = row.type === "radio";
+    const opts = this.optionsOf(row);
+    if (!opts.length) return div().pt(8).text_size(12).text_color(t.dim).child(radio ? "checking…" : "none found");
+    const pick = (o) => (_e, cx) => (row.key === "editors" ? this.setDefaultEditor(o.value, cx) : (this.vals[row.key] = o.value, cx.notify()));
+    return v_flex().mt(10).rounded(8).border(1).border_color(t.border).overflow_hidden()
+      .children(opts.map((o, i) => h_flex().id(`${row.key}-${o.value ?? o.label}`).px(14).py(9).gap(12).items_center().bg(radio && o.on ? t.selected : t.surface)
+        .when(i > 0, (el) => el.border_t(1).border_color(t.border))
+        .when(radio, (el) => el.cursor_pointer().on_click(pick(o)))
+        .when(radio, (el) => el.child(div().size(14).flex_none().rounded_full().border(o.on ? 4 : 1).border_color(o.on ? t.accent : t.dim)))
+        .when(radio, (el) => el.child(div().w(70).flex_none().truncate().font_medium().text_color(t.foreground).child(o.label))
+          .child(div().flex_1().min_w_0().truncate().font_family(mono()).text_size(12).text_color(t.muted).child(o.sub)))
+        .when(!radio, (el) => el.child(div().flex_1().min_w_0().truncate().font_family(mono()).text_size(12.5).text_color(t.foreground).child(o.label)))
+        .when(o.on, (el) => el.child(this.chip(t, radio ? "default" : "in use", radio ? t.accent : t.ansi2)))
+        .when(!radio, (el) => el.child(div().flex_none().font_family(mono()).text_size(12).text_color(t.muted).child(o.sub)))));
+  }
+
+  settingRow(t, row, first) {
+    const note = row.type === "switch" ? this.switchState(row.key) : null;
+    return h_flex().id(switchId(row.key)).gap(16).items_center().pr(18).py(14).pl(row.child ? 38 : 18)
+      .when(!first, (el) => el.border_t(1).border_color(t.border))
+      .child(v_flex().flex_1().min_w_0().gap(2)
+        .child(h_flex().gap(8).items_center()
+          .child(div().font_medium().text_color(t.foreground).child(row.title))
+          .child(div().font_family(mono()).text_size(11).text_color(t.dim).child(row.key))
+          .when(Boolean(row.restart), (el) => el.child(this.chip(t, "needs restart", t.ansi3))))
+        .child(div().text_size(12.5).text_color(t.muted).child(row.desc))
+        .when(Boolean(note?.detail), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(note.detail)))
+        .when(Boolean(note?.note), (el) => el.child(div().id(`${switchId(row.key)}-note`).text_size(12).text_color(t.blocked).child(note.note)))
+        .when(row.type === "radio" || row.type === "paths", (el) => el.child(this.optionList(t, row))))
+      .when(row.type === "switch", (el) => el.child(this.switchControl(t, row)))
+      .when(row.type === "seg", (el) => el.child(this.segControl(t, row)));
+  }
+
+  navButton(t, n) {
+    const on = this.sec === n.id;
+    return h_flex().id(`nav-${n.id}`).px(10).py(7).gap(8).items_center().rounded(8).cursor_pointer().text_size(13)
+      .when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(on ? t.selected : t.hover))
+      .on_click((_e, cx) => { this.sec = n.id; cx.notify(); })
+      .child(div().flex_1().min_w_0().truncate().child(n.title))
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(String(n.count)));
+  }
+
+  // The Settings tab: search and a section nav on the left, the schema's sections as cards on the right.
+  settingsTab(t) {
+    const q = this.query;
+    const sections = visibleSections(this.schema, { sec: this.sec, query: q });
+    const overrides = this.overrides();
+    this.at = clamp(this.at, overrides.length);
+    const tuned = overrides.length > 0 && this.sec === "all" && !q.trim();
+    return h_flex().id("settings").flex_1().min_h(0).w_full().gap(28).items_start()
+      .child(v_flex().w(190).flex_none().gap(2)
+        .child(h_flex().id("search").px(10).py(8).mb(10).rounded(8).border(1).border_color(t.border).bg(t.surface)
+          .child(Input.new(this.input).flex_1().text_size(13).text_color(t.foreground)))
+        .children(navItems(this.schema, q).map((n) => this.navButton(t, n))))
+      .child(v_flex().id("settings-rows").flex_1().min_w_0().h_full().min_h(0).gap(24).pb(8).overflow_y_scroll()
+        .children(sections.map((s) => v_flex().id(`section-${s.id}`).flex_none().gap(8)
+          .child(h_flex().gap(10).items_baseline()
+            .child(div().font_semibold().text_size(15).text_color(t.foreground).child(s.title))
+            .child(div().text_size(12).text_color(t.dim).child(s.hint)))
+          .child(v_flex().rounded(12).bg(t.surface).border(1).border_color(t.border).overflow_hidden()
+            .children(s.rows.map((r, i) => this.settingRow(t, r, i === 0))))
+          .when(Boolean(s.foot), (el) => el.child(div().id("store-line").text_size(11.5).text_color(t.dim).child(s.foot)))))
+        .when(tuned, (el) => el.child(this.overridesCard(t, overrides)))
+        .when(sections.length === 0, (el) => el.child(div().p(24).text_center().text_color(t.muted).child("No setting matches that search."))));
+  }
+
+  // Requests for the maintainer (each comes back as a PR) and the notes agents left each other,
+  // each with who asked whom: "from the learner to the maintainer".
+  notesTab(t, notes) {
+    return v_flex().id("pending").flex_1().min_h(0).rounded(12).bg(t.surface).border(1).border_color(t.border).overflow_y_scroll()
+      .child(div().px(18).py(12).flex_none().text_size(12.5).text_color(t.muted).border_b(1).border_color(t.border).child("Notes agents and the maintainer queued for each other. Delivered ones are kept for the record."))
+      .children(notes.map((a) => {
+        const s = noteStatus(a);
+        return h_flex().id(`note-${a.id}`).flex_none().gap(16).px(18).py(12).items_start().border_b(1).border_color(t.border)
+          .child(div().w(64).flex_none().font_family(mono()).text_size(12).text_color(t.dim).child(`note ${a.id}`))
+          .child(v_flex().flex_1().min_w_0().gap(3)
+            .child(div().text_color(t.foreground).child(a.text))
+            .child(div().text_size(11.5).text_color(t.muted).child(a.route)))
+          .child(this.chip(t, s.text, s.open ? t.ansi3 : t.dim, 150));
+      }))
+      .when(notes.length === 0, (el) => el.child(div().p(24).text_color(t.muted).child("Nothing pending.")));
+  }
   overridesCard(t, rows) {
     const focused = this.handle.is_focused();
     const show = (v) => (v == null ? "not set" : String(v));
@@ -389,27 +476,84 @@ export default class FactoryConfig extends View {
     });
   }
 
-  render() {
-    const t = theme();
+  // The scope shown: the one picked this session, else the repo's when a factory is shown.
+  scope() {
+    const picked = shared(SCOPE_KEY);
+    if (picked === "global" || picked === "repo") return picked;
+    return allOn() || !this.repo.shown() ? "global" : "repo";
+  }
+
+  // Global ~/.factory | <repo> .factory
+  scopeSwitch(t, scope) {
+    const r = this.repo.shown();
+    const seg = (id, name, dir) => h_flex().id(`scope-${id}`).px(14).py(6).gap(8).items_baseline().rounded(8).cursor_pointer().text_size(13)
+      .when(scope === id, (el) => el.bg(t.selected)).text_color(scope === id ? t.foreground : t.muted)
+      .on_click((_e, cx) => { setShared(SCOPE_KEY, id); cx.notify(); })
+      .child(name).child(div().font_family(mono()).text_size(11.5).text_color(scope === id ? t.accent : t.dim).child(dir));
+    const line = schemaLine(this.repo.checks, scope === "repo" && !this.repo.error);
+    return h_flex().id("scope-switch").flex_none().gap(14).items_center()
+      .child(h_flex().p(3).rounded(10).bg(t.surface).border(1).border_color(t.border)
+        .child(seg("global", "Global", "~/.factory"))
+        .child(seg("repo", r ? r.slug.split("/").pop() : "This repo", ".factory")))
+      .when(Boolean(line), (el) => el.child(div().id("schema-line").text_size(12).text_color(t[line.tone]).child(line.text)));
+  }
+
+  tabBar(t, id, tabs, current, pick) {
+    return h_flex().id(id).flex_none().gap(4).border_b(1).border_color(t.border)
+      .children(tabs.map(([tab, label, count]) => h_flex().id(`tab-${tab}`).px(14).py(9).gap(7).items_baseline().cursor_pointer().border_b(2).text_size(13.5)
+        .border_color(current === tab ? t.accent : t.background).text_color(current === tab ? t.foreground : t.muted)
+        .on_click((_e, cx) => { pick(tab); cx.notify(); })
+        .child(label).when(count != null, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(String(count))))));
+  }
+
+  // The global scope under the switch: the cards and tabs keep their height; the tab's content takes
+  // what is left (min_h 0), so the file list and viewer never grow past the window and the other tabs
+  // scroll inside it.
+  globalBody(t) {
     const v = this.view;
     const sel = v.selected?.path;
-    const overrides = this.overrides();
-    this.at = clamp(this.at, overrides.length);
     const notes = pendingNotes(status()?.asks);
-    const cards = [status()?.claude?.found?.length, notes.length, overrides.length].some(Boolean);
-    // The cards scroll in their own capped area and the files row takes what's left (min_h 0), so
-    // neither the file list nor the file view grows past the window. overflow_y_scroll, not
-    // _scrollbar: the scrollbar kind fills its max_h (or a parent's height) instead of its
-    // content, which left an empty band under a lone Claude card.
-    return v_flex().size_full().min_h(0).gap(8).text_size(13).child(this.daemonBar(t)).child(this.updatesBar(t)).child(this.newUICard(t)).child(this.leadCard(t)).when(Boolean(this.editors), (c) => c.child(this.editorsCard(t)))
-      .when(cards, (el) => el.child(v_flex().id("config-cards").flex_none().max_h(260).gap(8).overflow_y_scroll()
-        .when(Boolean(status()?.claude?.found?.length), (c) => c.child(this.claudeCard(t, status().claude)))
-        .when(notes.length > 0, (c) => c.child(this.pendingCard(t, notes)))
-        .when(overrides.length > 0, (c) => c.child(this.overridesCard(t, overrides)))))
-      .child(maintainerLine(t, "Global: ~/.factory, shared by every factory and repo. The maintainer makes every change here; apart from the New UI switch, this view is read-only.", () => ask(maintainerAsk())))
-      .child(h_flex().flex_1().min_h(0).w_full().gap(8)
+    const tabs = [["settings", "Settings", null], ["files", "Files", v.files.length], ["notes", "Pending notes", notes.length]];
+    const body = {
+      settings: () => this.settingsTab(t),
+      files: () => h_flex().flex_1().min_h(0).w_full().gap(8)
         .child(v.list(t, "~/.FACTORY", v.files.map((f) => badgedRow(v, t, f, this.badges[f.path], this.checks[f.path])),
           this.error ? div().px(8).text_color(t.blocked).child(this.error) : null))
-        .child(v.pane(t, viewerLabels(t, this.badges[sel], this.checks[sel]), viewerDetail(t, this.badges[sel], this.checks[sel]))));
+        .child(v.pane(t, viewerLabels(t, this.badges[sel], this.checks[sel]), viewerDetail(t, this.badges[sel], this.checks[sel]))),
+      notes: () => this.notesTab(t, notes),
+    }[this.tab];
+    return [
+      h_flex().flex_none().gap(14).items_stretch().child(this.daemonCard(t)).child(this.updatesCard(t)),
+      this.tabBar(t, "config-tabs", tabs, this.tab, (id) => { this.tab = id; }),
+      body(),
+    ];
+  }
+
+  repoBody(t) {
+    if (allOn()) return [pickOne("Repo settings")];
+    return [this.tabBar(t, "repo-tabs", this.repo.tabs(), this.repo.tab, (id) => { this.repo.tab = id; }), this.repo.body(t)];
+  }
+
+  render() {
+    const t = theme();
+    const scope = this.scope();
+    this.repo.moved();
+    // ⌘O (the header's) opens the selected file of whichever Files tab shows, and nothing elsewhere.
+    setOpenTarget("config", scope === "global" ? (this.tab === "files" ? this.view.file : null) : (this.repo.tab === "files" && !allOn() ? this.repo.view.file : null));
+    const r = this.repo.shown();
+    const subtitle = scope === "global"
+      ? "Global settings in ~/.factory, shared by every factory and repo. The maintainer makes every change; only the switches here are editable."
+      : `${r ? `${r.slug}'s` : "This repo's"} own settings in .factory/. Local to this machine, never pushed. The maintainer makes every change.`;
+    const request = maintainerAsk(scope === "repo" && r && !r.lead ? r.slug : null);
+    return h_flex().size_full().min_h(0).justify_center()
+      .child(v_flex().size_full().min_h(0).max_w(PAGE_MAX).px(32).pt(28).pb(24).gap(22).text_size(13)
+        .child(h_flex().flex_none().gap(16).items_end()
+          .child(v_flex().flex_1().min_w_0().gap(4)
+            .child(div().text_size(24).font_semibold().text_color(t.foreground).child("Settings"))
+            .child(div().text_color(t.muted).child(subtitle)))
+          .child(div().id("ask-maintainer").flex_none().px(14).py(8).rounded(8).border(1).border_color(t.accent).text_color(t.accent).cursor_pointer()
+            .hover((s) => s.bg(t.hover)).on_click(() => ask(request)).child("Ask maintainer")))
+        .child(this.scopeSwitch(t, scope))
+        .children(scope === "global" ? this.globalBody(t) : this.repoBody(t)));
   }
 }
