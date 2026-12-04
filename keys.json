@@ -71,13 +71,6 @@
         "child": "metrics"
       }
     },
-    "cmd-8": {
-      "command": "layout.select",
-      "args": {
-        "stack": "pages",
-        "child": "repo-config"
-      }
-    },
     "cmd-9": {
       "command": "layout.select",
       "args": {

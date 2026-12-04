@@ -195,7 +195,7 @@ export default class FactoryTickets extends View {
         .child(div().absolute().bottom(-3).right(-3).size(9).rounded_full().border_2().border_color(t.raised).bg(it.daemon ? t.done : t.dim))))
       .child(div().id("rail-add").size(34).flex_none().rounded(9).border_1().border_dashed().border_color(t.border).cursor_pointer().flex().items_center().justify_center().text_color(t.dim)
         .hover((st) => st.bg(t.hover)).tooltip("Switch or add a factory (⌘K)").on_click(openPicker).child("+"));
-    // A factory with more than one repo: one repo filter under its name; it drives this list, Tickets and Repo config.
+    // A factory with more than one repo: one repo filter under its name; it drives this list, Tickets and Settings' repo scope.
     const repos = rail.all.on ? [] : repoChoices(factoryRepos(s));
     const subs = h_flex().id("repo-filter").flex_wrap().gap(4).pt(5)
       .children([null, ...repos].map((slug) => {
