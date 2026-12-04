@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { backfillJournal } from "./journal.ts";
+import { backfillPrTimes } from "./prtimes.ts";
 
 // A column a migration adds unless it is there already: an abandoned branch's migration added
 // some (tickets.resume_at) to live databases without the repo knowing.
@@ -419,6 +420,13 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      ticket INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL,
      PRIMARY KEY (ticket, kind, target));`,
   addColumn("tool_calls", "pr", "TEXT"),
+  // PR times (prtimes.ts): GitHub's createdAt/mergedAt/closedAt per PR, which the Metrics page counts
+  // from; history is filled from the decision strings (no gh call here).
+  `CREATE TABLE IF NOT EXISTS pr_times (
+     repo TEXT NOT NULL, number INTEGER NOT NULL, ticket INTEGER, created_at TEXT, merged_at TEXT, closed_at TEXT,
+     PRIMARY KEY (repo, number));
+   CREATE INDEX IF NOT EXISTS pr_times_ticket ON pr_times(ticket);`,
+  (db: Database) => { backfillPrTimes(db); },
 ];
 
 export function open(path: string): Database {
