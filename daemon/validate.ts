@@ -5,8 +5,11 @@ import { dirname, join, relative } from "node:path";
 import { whyNotTunable } from "./learn.ts";
 import { PLACEHOLDERS, templateErrors } from "./prompts.ts";
 import { featureErrors } from "./features.ts";
-import { exampleFile, FACTORY_AGENTS, isFactoryAgent } from "./agents.ts";
+import { exampleFile, FACTORY_AGENTS, isFactoryAgent, loadAgent } from "./agents.ts";
 import { skillErrors, skillFileErrors } from "./skills.ts";
+import { applySteps } from "./steps.ts";
+import { formatErrors } from "./review-format.ts";
+import { leadErrors } from "./lead.ts";
 
 type Rule =
   | "string" | "number" | "boolean" | "strings" | "any"
@@ -24,17 +27,24 @@ const AWAY: Rule = { object: { blueprints: strs, budget: str, review_rounds: num
 // cloud: in factory.yaml and in the account's config.yaml (daemon/sleep.ts).
 const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
-export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md"];
+export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];
 const ARTIFACTS: Rule = { object: { as: { enum: ["artifact", "doc", "off"] }, publish: { list: { enum: PUBLISHABLE } } } };
+// review.levels: what a PR at each risk level gets (daemon/review-post.ts).
+const LEVEL: Rule = { object: { output: { enum: ["pending", "submit"] } } };
+const REVIEW_LEVELS: Rule = { object: { low: LEVEL, medium: LEVEL, high: LEVEL } };
 const TICKET_SOURCE = { enum: ["github", "linear", "local"] };
-const LEARN_TARGETS = ["cost_per_pr", "time_to_pr", "interactions_per_pr", "review_rounds_per_pr"];
+const LEARN_TARGETS = ["cost_per_pr", "time_to_pr", "interactions_per_pr", "review_rounds_per_pr", "tool_calls_per_pr", "ci_pass_rate"];
 
-const STAGE: Rule = {
-  object: {
-    agent: str, prompt: str, check: { enum: ["evidence", "tests", "lint", "factory"] }, output: str, next: strs, on_fail: str,
-    max_retries: num, per: { enum: ["ticket", "slice"] }, requires: str, template: str, gate, stages: "any",
-  },
-};
+// What a stage runs. A shared step (steps/<name>.yaml, daemon/steps.ts) holds the same fields
+// and a description; a stage naming it with `step:` keeps the graph and may override any field.
+const WORK = {
+  agent: str, prompt: str, check: { enum: ["evidence", "tests", "lint", "factory"] }, output: str,
+  max_retries: num, per: { enum: ["ticket", "slice"] }, requires: str, template: str, gate,
+} satisfies Record<string, Rule>;
+const SPAWN: Rule = { enum: ["allow", "deny"] }; // may an agent at this stage run factory new --from
+// `parallel`: a group stage. Its branches (stages of their own) run at once; the group's next
+// and on_fail apply once every branch is over (runner.ts startGroup).
+const STAGE: Rule = { object: { step: str, ...WORK, spawn: SPAWN, next: strs, on_fail: str, parallel: strs, stages: "any" } };
 
 export const KINDS: Record<string, Rule> = {
   factory: {
@@ -43,17 +53,21 @@ export const KINDS: Record<string, Rule> = {
       name: str, repos: strs, cross_check: str, tickets: { either: [TICKET_SOURCE, { object: { source: TICKET_SOURCE, split: gate } }] },
       queue: { object: { github_project: str, column: str, assignee: str } },
       grooming: { object: { agent: str, blueprints: strs, questions: strs, product_owner: str } },
-      max_running: num, defaults: { object: { harness: str, model: str, effort: str } },
-      budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str } }, plan: { object: { pause_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any" }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
-      verify: { object: { features: str } },
-      ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, secrets: { map: "any" }, mcp: "any",
+      max_running: num, max_spawned: num, defaults: { object: { harness: str, model: str, effort: str } },
+      budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str } }, plan: { object: { pause_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
+      attention: { object: { review_minutes_per_day: num } }, // the Reviews tab's line: your review minutes a day
+      verify: { object: { features: str } }, memory: { object: { chunk_days: num } },
+      ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, pr: { object: { draft: "boolean" } }, ticket_lead: { object: { enabled: "any", idle_minutes: num, escalate: "any", lead_cap: "any" } }, recovery: { object: { enabled: "any", idle_minutes: num, max_attempts: num, actions: strs, budget: { object: { done_percent: num, factor: num, ceiling: "any" } } } }, secrets: { map: "any" }, mcp: "any",
+      V2_UI: "boolean", // the V2 UI gate (account.ts v2UI), over the account's
+      V2_SIDEBAR: "boolean", // the v2 sidebar gate (account.ts v2Sidebar), over the account's
     },
   },
-  blueprint: { required: ["name", "start", "stages"], object: { name: str, orchestrator: str, start: str, stages: { map: STAGE } } },
+  blueprint: { required: ["name", "start", "stages"], object: { name: str, description: str, orchestrator: str, spawn: SPAWN, start: str, stages: { map: STAGE } } },
+  step: { required: ["description"], object: { description: str, ...WORK } },
   agent: {
     object: {
       // overwatch, babysit, maintain and learn are the factory agents' roles (agents.ts).
-      role: { enum: ["orchestrator", "triage", "spec", "plan", "build", "review", "verify", "scorer", "maintain", "overwatch", "babysit", "learn"] },
+      role: { enum: ["orchestrator", "triage", "spec", "plan", "build", "review", "verify", "scorer", "peer-review", "maintain", "overwatch", "babysit", "learn"] },
       territory: str, // one line: what only this agent acts on, for every brief's neighbour map
       harness: str, model: str, effort: str, from: str, tools: strs, mcp: strs, skills: strs, context: strs,
     },
@@ -84,6 +98,9 @@ export const ACCOUNT: Rule = {
     artifacts: ARTIFACTS,
     profile: { object: { taste: strs, rules: strs } },
     claude: { object: { path: str } }, // which claude every session runs (claude-bin.ts)
+    editors: { object: { default: str, commands: { map: str } } }, // Open in IDE (editors.ts)
+    V2_UI: "boolean", // the V2 UI gate, for every factory unless its factory.yaml says otherwise
+    V2_SIDEBAR: "boolean", // the v2 sidebar gate, the same shape
   },
 };
 
@@ -121,11 +138,13 @@ const AGENT_KEYS = Object.keys((KINDS.agent as { object: object }).object);
 const kindOf = (path: string) =>
   path === "factory.yaml" ? "factory"
   : path === "blueprint.yaml" || /^blueprints\/[^/]+\.ya?ml$/.test(path) ? "blueprint"
+  : /^steps\/[^/]+\.ya?ml$/.test(path) ? "step"
   : /^agents\/[^/]+\.md$/.test(path) ? "agent"
   : /^prompts\/[^/]+\.md$/.test(path) ? "prompt"
   : /^triggers\/[^/]+\.ya?ml$/.test(path) ? "trigger"
   : /^benchmarks\/[^/]+\.ya?ml$/.test(path) ? "benchmark"
   : /^features\/[^/]+\.md$/.test(path) ? "feature"
+  : path === "review-format.md" ? "review-format"
   : /^skills\/[^/]+\/SKILL\.md$/.test(path) ? "skill"
   : /^skills\/[^/]+\/./.test(path) ? "skill-file" // a skill's scripts and references: Claude Code's to read
   : null;
@@ -155,13 +174,41 @@ function check(v: unknown, rule: Rule, at: string, errors: string[]) {
   }
 }
 
-// A blueprint's stages must name each other: start, next and on_fail.
+// A blueprint's stages must name each other: start, next and on_fail. A stage id is
+// lowercase: the ticket keeps the stage it is in lowercased (enterStage), and the runner
+// looks the stage up by that, so `writeSpec` would leave its ticket stuck after the stage.
 function blueprintRefs(b: any, errors: string[]) {
   const ids = new Set(Object.keys(b?.stages ?? {}));
+  for (const id of ids) if (id !== id.toLowerCase()) errors.push(`stages.${id}: a stage id is lowercase (${id.toLowerCase()})`);
   if (b?.start && !ids.has(b.start)) errors.push(`start: no stage "${b.start}"`);
   for (const [id, s] of Object.entries<any>(b?.stages ?? {})) {
     for (const n of s?.next ?? []) if (n !== "end" && !ids.has(n)) errors.push(`stages.${id}.next: no stage "${n}"`);
     if (s?.on_fail && !ids.has(s.on_fail)) errors.push(`stages.${id}.on_fail: no stage "${s.on_fail}"`);
+  }
+  parallelRefs(b?.stages ?? {}, ids, errors);
+}
+
+// A group runs its branches and does no work itself; a branch is one stage of work whose way
+// on is the group's: the runner never follows a branch's own next or on_fail.
+function parallelRefs(stages: Record<string, any>, ids: Set<string>, errors: string[]) {
+  const owner = new Map<string, string>();
+  for (const [id, s] of Object.entries<any>(stages)) {
+    if (!Array.isArray(s?.parallel)) continue;
+    const at = `stages.${id}.parallel`;
+    if (s.parallel.length < 2) errors.push(`${at}: a group runs two or more branches`);
+    const work = Object.keys(WORK).filter((k) => s[k] != null);
+    if (s.step || work.length) errors.push(`stages.${id}: a group runs its branches and does no work itself (remove ${[...(s.step ? ["step"] : []), ...work].join(", ")})`);
+    if (!s.next?.length) errors.push(`stages.${id}.next: a group says where the ticket goes once every branch passes`);
+    for (const n of s.parallel) {
+      if (n === "end" || n === id || !ids.has(n)) { errors.push(`${at}: no stage "${n}"`); continue; }
+      if (owner.has(n)) errors.push(`${at}: ${n} is a branch of ${owner.get(n)} already`);
+      owner.set(n, id);
+      const br = stages[n];
+      if (Array.isArray(br?.parallel)) errors.push(`${at}: ${n} is a group; a branch is one stage`);
+      else if (!br?.agent && !br?.check && !br?.step) errors.push(`stages.${n}: a branch runs an agent or a check (agent, check or step)`);
+      for (const k of ["next", "on_fail", "gate", "requires"]) if (br?.[k] != null) errors.push(`stages.${n}.${k}: ${n} is a branch of ${id}; ${k === "next" || k === "on_fail" ? `the group's ${k} applies` : `a branch can't have a ${k}`}`);
+      if (br?.per === "slice") errors.push(`stages.${n}.per: a branch runs once; slices run one at a time`);
+    }
   }
 }
 
@@ -184,9 +231,10 @@ export function duplicateKeys(text: string): string[] {
 
 export function validateFile(path: string, text: string): string[] {
   const kind = kindOf(path);
-  if (!kind) return [`not a .factory file kind (factory.yaml, blueprints/, agents/, prompts/, triggers/, benchmarks/, features/, skills/<name>/SKILL.md)`];
+  if (!kind) return [`not a .factory file kind (factory.yaml, blueprints/, steps/, agents/, prompts/, triggers/, benchmarks/, features/, skills/<name>/SKILL.md)`];
   if (kind === "skill") return skillFileErrors(text);
   if (kind === "skill-file") return [];
+  if (kind === "review-format") return formatErrors(text);
   // flow-stack's feature map, copied by the migration (daemon/features.ts).
   if (kind === "feature") return featureErrors(text, path.slice("features/".length));
   if (kind === "prompt") {
@@ -228,11 +276,13 @@ export function validateFile(path: string, text: string): string[] {
     if (fl !== undefined && !/^\s*\d+(\.\d+)?\s*%?\s*$/.test(String(fl)))
       errors.push("budget.floor: a share of budget.per_ticket, like 50% or 0.5");
     awayRange(doc, errors);
+    errors.push(...leadErrors(doc), ...recoveryErrors(doc));
   }
   if (kind === "trigger") {
     const t = doc as any;
     if (t?.on === "schedule" && parseEvery(t.every) === null) errors.push("every: a schedule trigger needs every: 30m, 6h or 1d");
-    if (t?.on !== "schedule" && t?.every !== undefined) errors.push("every: only a schedule trigger has it");
+    if (t?.on === "manual" && t?.every !== undefined) errors.push("every: a manual trigger doesn't poll");
+    if (t?.on !== "schedule" && t?.on !== "manual" && t?.every !== undefined && parseEvery(t.every) === null) errors.push("every: how often it polls GitHub, in whole minutes or more: 2m, 5m or 1h");
     if (t?.run === "health" && !["schedule", "manual"].includes(t?.on)) errors.push("run: health runs on: schedule (or on: manual, by factory health only)");
     if (t?.run !== "health" && t?.setup !== undefined) errors.push("setup: only a run: health trigger has it");
   }
@@ -286,12 +336,24 @@ function danglingNames(dir: string, paths: string[]): Record<string, string[]> {
     if (kindOf(p) === "blueprint") {
       const b = parse(p);
       if (typeof b?.orchestrator === "string" && !agents.has(b.orchestrator)) add(p, `orchestrator: ${noAgent(b.orchestrator)}`);
-      for (const [id, s] of Object.entries<any>(b?.stages && typeof b.stages === "object" ? b.stages : {}))
-        if (typeof s?.agent === "string" && !agents.has(s.agent)) add(p, `stages.${id}.agent: ${noAgent(s.agent)}`);
-      for (const [id, s] of Object.entries<any>(b?.stages && typeof b.stages === "object" ? b.stages : {}))
+      // A stage's shared step: the repo's steps/, then the account's (steps.ts). Its fields count as the stage's.
+      const raw = b?.stages && typeof b.stages === "object" ? b.stages : {};
+      const stages = applySteps(raw, dirname(dir), (id, e) => add(p, `stages.${id}.step: ${e}`));
+      const from = (id: string, k: string) => typeof raw[id]?.step === "string" && raw[id]?.[k] === undefined ? ` (from step ${raw[id].step})` : "";
+      for (const [id, s] of Object.entries<any>(stages))
+        if (typeof s?.agent === "string" && !agents.has(s.agent)) add(p, `stages.${id}.agent: ${noAgent(s.agent)}${from(id, "agent")}`);
+      // An agent stage with an output file: its agent must be able to Write it and Bash `factory stage-done`.
+      for (const [id, s] of Object.entries<any>(stages)) {
+        if (typeof s?.agent !== "string" || typeof s?.output !== "string") continue;
+        let tools: unknown;
+        try { const m = readFileSync(join(dir, `agents/${s.agent}.md`), "utf8").match(/^---\n([\s\S]*?)\n---\n/); tools = m ? Bun.YAML.parse(m[1])?.tools : undefined; } catch {}
+        const miss = Array.isArray(tools) ? ["Write", "Bash"].filter((t) => !tools.includes(t)) : [];
+        if (miss.length) add(p, `stages.${id}.agent: ${s.agent} lists tools without ${miss.join(" and ")}, so it can't save ${s.output} and run factory stage-done`);
+      }
+      for (const [id, s] of Object.entries<any>(stages))
         if (typeof s?.prompt !== "string") continue;
-        else if (s.prompt !== "stage" && s.prompt in PLACEHOLDERS) add(p, `stages.${id}.prompt: ${s.prompt} is not a stage template (it is for ${s.prompt === "groom" ? "grooming" : s.prompt === "handoff" ? "handoffs" : "overwatch"})`);
-        else if (!prompts.has(s.prompt)) add(p, `stages.${id}.prompt: no file prompts/${s.prompt}.md`);
+        else if (s.prompt !== "stage" && s.prompt in PLACEHOLDERS) add(p, `stages.${id}.prompt: ${s.prompt} is not a stage template (it is for ${s.prompt === "groom" ? "grooming" : s.prompt === "handoff" ? "handoffs" : "overwatch"})${from(id, "prompt")}`);
+        else if (!prompts.has(s.prompt)) add(p, `stages.${id}.prompt: no file prompts/${s.prompt}.md${from(id, "prompt")}`);
     } else if (p === "factory.yaml") {
       const g = parse(p)?.grooming;
       if (typeof g?.agent === "string" && !agents.has(g.agent)) add(p, `grooming.agent: ${noAgent(g.agent)}`);
@@ -342,15 +404,41 @@ export function gateWarnings(path: string, file: string): string[] {
   if (kind !== "blueprint" && kind !== "factory") return [];
   let doc: any;
   try { doc = Bun.YAML.parse(readFileSync(file, "utf8")); } catch { return []; }
-  if (kind === "factory") return doc?.maintainer?.gate === "auto" ? ["maintainer.gate is auto: the maintainer's PRs merge themselves, and the account config and factory agents change on that merge, with nobody looking. Check the revert rate on Home"] : [];
-  const stages = doc?.stages && typeof doc.stages === "object" ? doc.stages : {};
-  return Object.entries<any>(stages).filter(([, s]) => s?.gate === "auto")
-    .map(([id]) => `stages.${id}.gate is auto: this stage passes without you${(stages[id].next ?? []).every((n: string) => n === "end") ? ", and ready PRs of this blueprint merge themselves" : ""}. Check this blueprint's revert rate on Home`);
+  if (kind === "factory") return doc?.maintainer?.gate != null ? ["maintainer.gate is ignored: the maintainer edits the factory's files in place, with backups, and has no PR to gate. Remove it"] : [];
+  // A gate set by a shared step counts too; the repo is the folder above .factory/ (steps.ts).
+  const repo = dirname(file.endsWith(path) ? file.slice(0, -path.length - 1) : dirname(file));
+  const stages = applySteps(doc?.stages && typeof doc.stages === "object" ? doc.stages : {}, repo, () => {});
+  return [...Object.entries<any>(stages).filter(([, s]) => s?.gate === "auto")
+    .map(([id]) => `stages.${id}.gate is auto: this stage passes without you${(stages[id].next ?? []).every((n: string) => n === "end") ? ", and ready PRs of this blueprint merge themselves" : ""}. Check this blueprint's revert rate on Home`),
+    ...parallelWarnings(stages, repo)];
 }
 
-// Files that pass but do nothing: a repo's copy of a factory agent, or of Overwatch's template, is never read.
+// Branches share the ticket's one worktree: two that build can edit the same files at once.
+function parallelWarnings(stages: Record<string, any>, repo: string) {
+  const role = (agent?: string) => { try { return agent ? loadAgent([repo], agent)?.role : undefined; } catch { return undefined; } };
+  return Object.entries<any>(stages).flatMap(([id, s]) => {
+    const builders = (Array.isArray(s?.parallel) ? s.parallel : []).filter((n: string) => role(stages[n]?.agent) === "build");
+    return builders.length > 1 ? [`stages.${id}: ${builders.join(" and ")} build in parallel in the same worktree and can overwrite each other's edits; keep one builder per group`] : [];
+  });
+}
+
+// Files that pass but do nothing: a repo's copy of a factory agent, of a global agent's template, or of the retired maintainer blueprint.
 function warningOf(path: string) {
-  if (path === "prompts/overwatch.md") return "ignored: Overwatch is one for every repo and uses the built-in template; change ~/.factory/agents/overwatch.md instead (through the maintainer)";
+  if (path === "blueprints/factory.yaml") return "ignored: requests to the maintainer no longer run as tickets on this blueprint; delete the file";
+  const global = path.match(/^prompts\/(overwatch|maintainer)\.md$/)?.[1];
+  if (global) return `ignored: ${global === "overwatch" ? "Overwatch" : "the maintainer"} is one for every repo and uses the built-in template; change ~/.factory/agents/${global}.md instead (through the maintainer)`;
   const name = path.match(/^agents\/([^/]+)\.md$/)?.[1];
   return name && isFactoryAgent(name) ? `ignored: ${name} is a factory agent, one for every repo; change ~/.factory/agents/${name}.md instead (through the maintainer)` : null;
+}
+
+// For factory validate: the recovery errors the shape rules can't say.
+export function recoveryErrors(doc: any): string[] {
+  const c = doc?.recovery;
+  if (!c || typeof c !== "object") return [];
+  const errors: string[] = [];
+  if (c.enabled !== undefined && ![true, false, "on", "off"].includes(c.enabled)) errors.push("recovery.enabled: on or off");
+  if (c.idle_minutes !== undefined && !(typeof c.idle_minutes === "number" && c.idle_minutes > 0)) errors.push("recovery.idle_minutes: minutes, more than 0");
+  if (c.max_attempts !== undefined && !(Number.isInteger(c.max_attempts) && c.max_attempts > 0)) errors.push("recovery.max_attempts: a whole number, 1 or more");
+  if (c.actions !== undefined && !(Array.isArray(c.actions) && c.actions.every((a: unknown) => typeof a === "string"))) errors.push("recovery.actions: a list of strings");
+  return errors;
 }

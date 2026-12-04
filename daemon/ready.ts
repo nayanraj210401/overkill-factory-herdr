@@ -7,10 +7,23 @@ import type { Run } from "./runner.ts";
 import { needLead } from "./db.ts";
 import { LOCAL_IDS } from "./intake.ts";
 import { repairFor } from "./broken.ts";
+import { journal } from "./journal.ts";
 
 // "broken": a check the rule counts can't run (broken.ts). It doesn't block the PR, which
 // says so; gate: auto won't merge it.
-export type Rule = { rule: string; result: "pass" | "fail" | "skipped" | "broken"; detail: string };
+export type Rule = { rule: string; result: "pass" | "fail" | "skipped" | "broken"; detail: string; fix?: string };
+
+// What to do about a red rule, in a few words. Shown by `factory ready` and `factory stage-done`.
+const FIX: Record<string, (d: string) => string> = {
+  evidence: (d) => d.startsWith("failing") ? "fix the failing checks, then run them again" : "run the checks again",
+  quality_floor: () => "fix the failing check, then run the checks again",
+  budget: () => "raise the budget or drop the ticket",
+  template: () => "fix PR.md",
+  holdout: (d) => d.startsWith("hidden checks fail") ? "fix what the hidden checks found" : "ask the verify agent for a fresh verdict",
+  review: (d) => d.includes("block") ? "fix the blockers the reviewers named" : "ask the review agent for a fresh verdict",
+  cross_check: () => "run the checks again",
+};
+export const ruleLine = (r: Rule) => `${r.rule}: ${r.detail}${r.fix ? `: ${r.fix}` : ""}`;
 
 // PRD 6.3: one plain sentence first, then the fields a reviewer needs.
 const PR_FIELDS = ["What changed", "Why", "How it was verified", "Risk"];
@@ -29,12 +42,17 @@ export const VERDICT_OF_ROLE: Record<string, VerdictKind> = { verify: "holdout",
 
 // `factory verdict`: a checker or reviewer agent reports. The vote is the open
 // session's agent's unless --by names another voter.
-export function recordVerdict(db: Database, o: { id: number; kind: VerdictKind; result: "PASS" | "FAIL"; detail: string | null; by?: string | null; now: string }) {
+// `stage`: the session's own stage (FACTORY_STAGE), so a verdict from one branch of a parallel
+// group goes on that branch's session, not on whichever sibling started last.
+export function recordVerdict(db: Database, o: { id: number; kind: VerdictKind; result: "PASS" | "FAIL"; detail: string | null; by?: string | null; now: string; stage?: string }) {
   if (!db.query("SELECT 1 FROM ticket_lead WHERE id = ?").get(o.id)) throw new Error(`no ticket ${o.id}`);
-  const s = db.query("SELECT id, agent FROM sessions WHERE ticket = ? AND ended_at IS NULL ORDER BY id DESC LIMIT 1").get(o.id) as { id: number; agent: string | null } | null;
+  const latest = (stage: string | null) => db.query(`SELECT id, agent FROM sessions WHERE ticket = ? AND ended_at IS NULL${stage ? " AND stage = ?" : ""} ORDER BY id DESC LIMIT 1`)
+    .get(...(stage ? [o.id, stage] : [o.id])) as { id: number; agent: string | null } | null;
+  const s = (o.stage ? latest(o.stage) : null) ?? latest(null);
   const voter = o.by ?? s?.agent ?? "you";
   db.query("INSERT INTO verdicts (ticket, session, kind, voter, result, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(o.id, s?.id ?? null, o.kind, voter, o.result, o.detail, o.now);
+  journal(db, { ticket: o.id, session: s?.id ?? null, kind: "verdict", text: `${o.kind} ${o.result} from ${voter}${o.detail ? `: ${o.detail}` : ""}`, at: o.now });
   return voter;
 }
 
@@ -77,7 +95,7 @@ export function readyRules(db: Database, o: { id: number; dir: string; worktrees
       const broken = brokenOf(latest);
       out.push(!latest.length ? { rule, result: "fail", detail: "no checks recorded" }
         : failing.length ? { rule, result: "fail", detail: `failing: ${failing.join(", ")}` }
-        : stale.length ? { rule, result: "fail", detail: `older than the last commit: ${stale.join(", ")}` }
+        : stale.length ? { rule, result: "fail", detail: "older than the last commit" }
         : broken.length ? { rule, result: "broken", detail: `${latest.length - broken.length} checks pass after the last commit; check broken: ${broken.join(", ")}` }
         : { rule, result: "pass", detail: `${latest.length} checks pass after the last commit` });
     } else if (rule === "quality_floor") {
@@ -109,16 +127,22 @@ export function readyRules(db: Database, o: { id: number; dir: string; worktrees
       out.push({ rule, result: "skipped", detail: "not a rule the factory knows" });
     }
   }
+  for (const r of out) if (r.result === "fail") r.fix = FIX[r.rule]?.(r.detail);
   return out;
 }
 
 export const rulesPass = (rules: Rule[]) => rules.every((r) => r.result !== "fail");
 
-// PR.md, then what the maintainer's work left: the migration's report, the blueprint dry run, the diffs of files no repo holds, a cleanup's list.
-export function prText(dir: string, id: number) {
-  const folder = join(dir, "tickets", String(id));
-  const extra = ["MIGRATION.md", "DRYRUN.md", "ACCOUNT-CONFIG.md", "FACTORY-AGENTS.md", "EXAMPLES.md", "CLEANUP.md"].map((f) => join(folder, f)).filter((f) => existsSync(f));
-  return [readFileSync(join(folder, "PR.md"), "utf8"), ...extra.map((f) => readFileSync(f, "utf8"))].map((s) => s.trim()).join("\n\n");
+// A ticket's PR body text: its PR.md.
+export const prText = (dir: string, id: number) => readFileSync(join(dir, "tickets", String(id), "PR.md"), "utf8").trim();
+
+// The PR title: PR.md's `<!-- title: ... -->` line (removed from the body), else the ticket title.
+// GitHub rejects titles over 256 chars, so the fallback is cut with an ellipsis.
+export function prTitle(md: string, ticketTitle: string) {
+  const m = md.match(/^[ \t]*<!--\s*title:\s*(.*?)\s*-->[ \t]*\r?\n?/m);
+  const body = m ? md.replace(m[0], "").trim() : md;
+  const title = m?.[1] || ticketTitle;
+  return { title: title.length > 256 ? `${title.slice(0, 255)}…` : title, body };
 }
 
 export const RULE_MARK: Record<Rule["result"], string> = { pass: "✓", skipped: "–", broken: "⚠", fail: "✗" };
@@ -141,11 +165,12 @@ export function closesIssue(db: Database, id: number, repo: { lead: number }, cr
   return cross ? `Closes ${needLead(db).slug}#${id}` : `Closes #${id}`;
 }
 
-// All rules pass: push the ticket's branch and open the PR from PR.md, ready for review
-// (every ready rule has passed, so it isn't a draft), with the rule results appended. Agents can't push; only the daemon does (plan: Hard stops).
-export function openPr(db: Database, o: { id: number; dir: string; worktree: string; branch: string; rules: Rule[]; run: Run; existing?: number | null; others?: { repo: string; pr: number | null }[]; closes?: string | null; base?: string }) {
+// All rules pass: push the ticket's branch and open the PR from PR.md as a draft, with the
+// rule results appended. You asked for drafts: a PR turns ready for review only when it merges
+// (mergeOnGithub runs `gh pr ready` before `gh pr merge`, for `m` and for the auto gate alike). Agents can't push; only the daemon does (plan: Hard stops).
+export function openPr(db: Database, o: { id: number; dir: string; worktree: string; branch: string; rules: Rule[]; run: Run; existing?: number | null; others?: { repo: string; pr: number | null }[]; closes?: string | null; base?: string; draft?: boolean }) {
   const t = db.query("SELECT title FROM ticket_lead WHERE id = ?").get(o.id) as { title: string };
-  const md = prText(o.dir, o.id);
+  const { title, body: md } = prTitle(prText(o.dir, o.id), t.title);
   const bodyFile = join(o.dir, "tickets", String(o.id), ".pr-body.md");
   mkdirSync(join(o.dir, "tickets", String(o.id)), { recursive: true });
   writeFileSync(bodyFile, prBody(md, o.rules, o.others, o.closes));
@@ -154,14 +179,16 @@ export function openPr(db: Database, o: { id: number; dir: string; worktree: str
   // A PR this branch already has: one a failed run opened before its rows rolled back.
   const found = o.existing ?? (Number(o.run(["gh", "pr", "list", "--head", o.branch, "--state", "open", "--json", "number", "-q", ".[0].number"], o.worktree).out) || null);
   // Sent back and fixed: the PR it already has gets the new commits and a fresh body.
+  // A PR a person opened on the branch is adopted as it is: its description stays theirs.
+  if (found != null && o.existing == null) return { number: found, adopted: true };
   if (found != null) {
     const edit = o.run(["gh", "pr", "edit", String(found), "--body-file", bodyFile], o.worktree);
     if (edit.code !== 0) throw new Error(`gh pr edit failed: ${edit.out}`);
-    return found;
+    return { number: found, adopted: false };
   }
-  const pr = o.run(["gh", "pr", "create", "--head", o.branch, ...(o.base ? ["--base", o.base] : []), "--title", t.title, "--body-file", bodyFile], o.worktree);
+  const pr = o.run(["gh", "pr", "create", ...(o.draft === false ? [] : ["--draft"]), "--head", o.branch, ...(o.base ? ["--base", o.base] : []), "--title", title, "--body-file", bodyFile], o.worktree);
   if (pr.code !== 0) throw new Error(`gh pr create failed: ${pr.out}`);
   const number = Number(pr.out.match(/\/pull\/(\d+)/)?.[1]);
   if (!number) throw new Error(`gh pr create printed no PR link: ${pr.out}`);
-  return number;
+  return { number, adopted: false };
 }

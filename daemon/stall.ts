@@ -1,0 +1,84 @@
+// A ticket never idles or parks without a path forward. Each tick: a silent agent is restarted, a
+// running ticket with no session is started again, a "failed N times" park is retried after a
+// backoff. All of them are capped (RECOVER_CAP per stage); past the cap the ticket parks with the
+// command that unblocks it. Deliberate parks (budget, hard stop, away.never, review rounds) are left alone.
+import type { Database } from "bun:sqlite";
+import { listRepos } from "./db.ts";
+import { endSessions, journal } from "./journal.ts";
+import { leadConfig, isIdle } from "./lead.ts";
+import { liveTerminals } from "./live.ts";
+import { advance, loadBlueprint, restartStage, type Run } from "./runner.ts";
+
+export const RECOVER_CAP = 2;
+const FAILED = "% failed % times:%";
+
+type O = { dir: string; repo: string; now: string; run: Run; log: (s: string) => void; start: (id: number, stage: string) => void };
+
+export function recoverTick(db: Database, o: O) {
+  const lead = listRepos(db).find((r) => r.lead);
+  if (!lead) return;
+  const idle = leadConfig(lead.path).idle_minutes;
+  const tries = (id: number, stage: string, kind: string) =>
+    (db.query("SELECT COUNT(*) AS n FROM ticket_events WHERE ticket = ? AND kind = ? AND ref = ?").get(id, kind, `stage:${stage}`) as { n: number }).n;
+  const act = (id: number, kind: string, stage: string, text: string) => {
+    db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'factory', ?, ?, ?)").run(id, kind, text, o.now);
+    journal(db, { ticket: id, kind, text, ref: `stage:${stage}`, at: o.now });
+    o.log(`factory: #${id}: ${text}`);
+  };
+  const giveUp = (id: number, text: string) => {
+    db.query("UPDATE tickets SET state = 'parked', needs_kind = 'parked', needs_text = ?, updated_at = ? WHERE id = ?").run(`${text}. Next: factory talk ${id}`, o.now, id);
+    db.query("UPDATE stages SET ended_at = ? WHERE ticket = ? AND ended_at IS NULL").run(o.now, id);
+    journal(db, { ticket: id, kind: "parked", text, at: o.now });
+  };
+  const restart = (id: number, stage: string, why: string) => {
+    if (tries(id, stage, "recover-restart") >= RECOVER_CAP) return giveUp(id, `${stage} stalled and ${RECOVER_CAP} automatic restarts didn't help (${why})`);
+    act(id, "recover-restart", stage, `restarted ${stage}: ${why}`);
+    db.query("UPDATE tickets SET updated_at = ? WHERE id = ?").run(o.now, id);
+    o.start(id, stage);
+  };
+  const stageOf = (t: { blueprint: string; stage: string }) => restartStage(loadBlueprint(o.repo, t.blueprint), t.stage);
+
+  // 1. A silent agent: not working, no tokens for twice idle_minutes (the first is the lead's).
+  const live = liveTerminals(o.run);
+  const open = db.query(`SELECT s.id, s.ticket, s.terminal, s.started_at, t.stage, t.blueprint,
+      (SELECT MAX(u.at) FROM usage u WHERE u.ticket = s.ticket) AS last_usage
+    FROM sessions s JOIN tickets t ON t.id = s.ticket
+    WHERE s.ended_at IS NULL AND s.terminal IS NOT NULL AND s.stage != 'chat' AND COALESCE(s.agent, '') != 'lead'
+      AND t.state = 'running' AND t.needs_kind IS NULL AND t.location != 'cloud'`).all() as any[];
+  for (const s of open) {
+    const term = live?.get(s.terminal);
+    if (!term || term.status === "blocked") continue; // gone: watchSessions ends it; blocked: it asks the person
+    const last = [s.started_at, s.last_usage].filter(Boolean).sort().pop()!;
+    if (!isIdle({ status: term.status, lastTokenAt: last, now: o.now, idleMinutes: idle * 2 })) continue;
+    o.run(["hc", "kill", s.terminal]);
+    endSessions(db, { ticket: s.ticket, at: o.now, why: `silent for ${idle * 2}+ minutes` });
+    restart(s.ticket, stageOf(s), `silent for ${idle * 2}+ minutes`);
+  }
+
+  // 2. Running with no session for idle_minutes: an agent stage starts again, the daemon's own stage runs again.
+  const stalled = db.query(`SELECT id, blueprint, stage FROM ticket_lead t WHERE state = 'running' AND stage IS NOT NULL AND worktree IS NOT NULL
+      AND location != 'cloud' AND resume_at IS NULL AND needs_kind IS NULL AND updated_at <= ?
+      AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.ticket = t.id AND s.ended_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM tickets c WHERE c.parent = t.id)`).all(new Date(Date.parse(o.now) - idle * 60_000).toISOString()) as any[];
+  for (const t of stalled) {
+    const st = loadBlueprint(o.repo, t.blueprint).stages[t.stage];
+    if (!st || st.requires === "ready") continue; // the pr stage has its own retry each tick
+    if (st.agent) restart(t.id, t.stage, `no session for ${idle}+ minutes`);
+    else {
+      if (tries(t.id, t.stage, "recover-restart") >= RECOVER_CAP) { giveUp(t.id, `${t.stage} waited and ${RECOVER_CAP} automatic retries didn't help`); continue; }
+      act(t.id, "recover-restart", t.stage, `ran ${t.stage} again: it waited ${idle}+ minutes`);
+      db.query("UPDATE tickets SET updated_at = ? WHERE id = ?").run(o.now, t.id);
+      advance(db, { dir: o.dir, repo: o.repo, id: t.id, run: o.run, now: o.now });
+    }
+  }
+
+  // 3. A "failed N times" park retries after idle_minutes, doubling each time.
+  const parked = db.query(`SELECT id, blueprint, stage, updated_at FROM ticket_lead WHERE state = 'parked' AND needs_text LIKE ? AND stage IS NOT NULL AND worktree IS NOT NULL AND location != 'cloud'`).all(FAILED) as any[];
+  for (const t of parked) {
+    const n = tries(t.id, t.stage, "recover-retry");
+    if (n >= RECOVER_CAP || Date.parse(o.now) - Date.parse(t.updated_at) < idle * 60_000 * 2 ** n) continue;
+    act(t.id, "recover-retry", t.stage, `retried ${t.stage} after it failed (try ${n + 1} of ${RECOVER_CAP})`);
+    db.query("UPDATE tickets SET state = 'running', needs_kind = NULL, needs_text = NULL, retries = 0, updated_at = ? WHERE id = ?").run(o.now, t.id);
+    o.start(t.id, stageOf(t));
+  }
+}

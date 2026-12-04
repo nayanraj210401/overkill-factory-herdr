@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SHIPPED_SKILLS, installSkills, sessionPlugin, skillFileErrors, withAccess } from "./skills.ts";
+import { SHIPPED_SKILLS, installSkills, sessionPlugin, skillDir, skillFileErrors, withAccess } from "./skills.ts";
 import { validateDir, validateFile } from "./validate.ts";
 import { main } from "./cli.ts";
 import { open, setRepo } from "./db.ts";
@@ -72,7 +72,7 @@ test("factory init installs the skills, and factory validate lists them and chec
   const out: string[] = [];
   const cwd = process.cwd();
   main(["init", "--repo", "acme/api", "--path", r, "--name", "sk"], (s) => out.push(s));
-  expect(out.join("\n")).toContain("the factory skills (commit-message)");
+  expect(out.join("\n")).toMatch(/the factory skills \(commit-message, [a-z-, ]+\)/);
   try {
     process.chdir(r);
     out.length = 0;
@@ -102,7 +102,7 @@ test("a session's plugin holds exactly the listed skills, and is rewritten when 
   expect(readdirSync(join(at, "skills"))).toEqual(["a"]);
   expect(sessionPlugin(at, [], [r])).toBeNull();
   expect(existsSync(at)).toBe(false);
-  expect(() => sessionPlugin(at, ["ghost"], [r])).toThrow('no skill "ghost"');
+  expect(sessionPlugin(at, ["ghost"], [r])).toBeNull(); // a missing skill is skipped, not an error (problems.ts records it)
 });
 
 test("the claude flags: --plugin-dir for skills, --tools for tools (with Skill when it has skills), nothing when neither", () => {
@@ -112,6 +112,15 @@ test("the claude flags: --plugin-dir for skills, --tools for tools (with Skill w
   expect(withAccess(argv, { skills: ["a"], tools: ["Read"] }, "/p")).toEqual(["claude", "--plugin-dir=/p", "--tools=Read,Skill", "--model", "m", "the brief"]);
   expect(withAccess(argv, { skills: ["a"] }, "/p")).toEqual(["claude", "--plugin-dir=/p", "--model", "m", "the brief"]);
   expect(withAccess(["codex", "x"], { tools: ["Read"] }, null)).toEqual(["codex", "x"]);
+});
+
+test("a listed shipped skill resolves from the examples before setup installed it", () => {
+  process.env.FACTORY_HOME = mkdtempSync(join(tmpdir(), "skills-empty-"));
+  expect(skillDir([], "commit-message")).toBe(join(SHIPPED_SKILLS, "commit-message"));
+  expect(skillDir([], "ghost")).toBeNull();
+  // The shipped examples all pass the SKILL.md check.
+  for (const n of readdirSync(SHIPPED_SKILLS).filter((x) => existsSync(join(SHIPPED_SKILLS, x, "SKILL.md"))))
+    expect([n, skillFileErrors(readFileSync(join(SHIPPED_SKILLS, n, "SKILL.md"), "utf8"))]).toEqual([n, []]);
 });
 
 const git = (dir: string) => {
@@ -141,7 +150,7 @@ test("a stage session gets exactly its agent's skills and tools, from a folder o
   const { r, dir, argv } = stageArgv(agentText("skills: [tour, deslop]\ntools: [Read, Grep, Bash]\n"));
   const plugin = join(dir, "tickets/1/.skills/spec-writer");
   expect(argv).toContain(`--plugin-dir=${plugin}`);
-  expect(argv).toContain("--tools=Read,Grep,Bash,Skill");
+  expect(argv).toContain("--tools=Read,Grep,Bash,Write,Skill");
   expect(readdirSync(join(plugin, "skills")).sort()).toEqual(["deslop", "tour"]);
   expect(argv.at(-1)).toContain("Your skills: factory:tour, factory:deslop.");
   // Nothing written into the repo checkout or the user's Claude folder.

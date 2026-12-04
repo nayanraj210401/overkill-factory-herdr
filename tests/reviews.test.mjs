@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateReviews, parseReviews, shapeReviews, splitFindings, reviewCount, riskLevel, findingsTally, age, approveAsk, label, key } from "../lib/reviews.js";
+import { validateReviews, parseOutcome, parseReviews, shapeReviews, splitFindings, reviewCount, riskLevel, findingsTally, age, approveAsk, startAsk, label, key, fitText } from "../lib/reviews.js";
 import { keyAction } from "../lib/keys.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/acme-api/reviews.json", import.meta.url), "utf8"));
@@ -96,4 +96,56 @@ test("the Reviews keys: a approves, o and s open on GitHub, h shows noise", () =
   assert.equal(k("s").kind, "github");
   assert.equal(k("h").kind, "noise");
   assert.equal(k("j").delta, 1);
+});
+
+test("a reviewer's file becomes findings, a verdict, a story and a cost; a bad one is refused", () => {
+  const good = { verdict: "request-changes", summary: "Double charge.", evidence: "verified", cost: { tokens: 90000, usd: 1.2 },
+    findings: [{ severity: "blocker", text: "no idempotency key", file: "retry.ts", line: 42, evidence: "not reproduced", vote: "split", preexisting: false }, { severity: "nit", text: "tries" }],
+    story: [{ title: "retry.ts", tier: "read", why: "the core change" }] };
+  const { out, error } = parseOutcome(JSON.stringify(good));
+  assert.equal(error, undefined);
+  assert.deepEqual(out.findings.map((f) => f.kind), ["must-fix", "noise"]);
+  const d = copy();
+  Object.assign(d.prs[0], out);
+  assert.deepEqual(validateReviews(d), []);
+  assert.match(parseOutcome(JSON.stringify({ ...good, verdict: "ship it" })).error, /verdict/);
+  assert.match(parseOutcome(JSON.stringify({ ...good, findings: [{ severity: "huge", text: "x" }] })).error, /findings\[0\]/);
+});
+
+import { reviewTab, verdictText } from "../lib/reviews.js";
+test("a review's tabs read from the PR: findings with votes, story, checks, and honest empty tabs", () => {
+  const p = copy().prs[0];
+  p.verdict = "request-changes";
+  p.story = [{ title: "Core change", tier: "read", why: "PR body" }];
+  p.findings = [{ kind: "must-fix", severity: "blocker", text: "breaks", file: "a.js", line: 3, evidence: "not reproduced", vote: "split", preexisting: false }, { kind: "noise", severity: "nit", text: "n" }];
+  assert.equal(verdictText(p), "Request changes");
+  const f = reviewTab(p, "1");
+  assert.match(f, /blocker.*a\.js:3`? breaks/); assert.match(f, /split ✓✗/); assert.match(f, /new/); assert.match(f, /1 nit hidden/);
+  assert.match(reviewTab(p, "1", true), /\*\*nit\*\* n/);
+  assert.match(reviewTab(p, "2"), /\*\*read\*\* Core change: PR body/);
+  assert.match(reviewTab(p, "3"), /Evidence|evidence/);
+  assert.match(reviewTab(p, "5"), /First round/);
+});
+
+test("a budget is checked, and a PR that doesn't fit reads '⚠ may not fit' with by how much and against what", () => {
+  const doc = copy();
+  const p = doc.prs.find((x) => x.number === 95);
+  assert.equal(fitText(p), "⚠ may not fit: 31k over the 5-hour window");
+  assert.equal(fitText(doc.prs.find((x) => x.number === 88)), null);
+  assert.equal(fitText({ ...p, budget: undefined }), null);
+  p.budget.fits = "no";
+  assert.match(validateReviews(doc)[0], /budget/);
+});
+
+test("start review: runs when it fits; may-not-fit offers anyway, story only and wait", () => {
+  const p = { ...structuredClone(fixture.prs[0]), ticket: null, budget: undefined };
+  assert.deepEqual(startAsk(p).args, ["review", "run", "acme/api#88"]);
+  assert.match(startAsk(p, "wait").error, /fits/);
+  const tight = { ...p, budget: { used: 9, limit: 10, estimate: 5, fits: false, short_by: 4, over: "the 5h window" } };
+  assert.deepEqual(startAsk(tight).args, ["review", "run", "acme/api#88", "--anyway"]);
+  assert.deepEqual(startAsk(tight, "story").args, ["review", "run", "acme/api#88", "--story-only", "--anyway"]);
+  assert.equal(startAsk(tight, "wait").wait, true);
+  assert.equal(startAsk(tight, "wait").args, undefined);
+  assert.match(startAsk({ ...p, ticket: 10080 }).error, /already started/);
+  assert.match(startAsk(undefined).error, /No PR/);
 });

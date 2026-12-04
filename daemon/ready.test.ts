@@ -4,8 +4,8 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setMeta, setRepo } from "./db.ts";
-import { advance, answer, fixStage, loadBlueprint, mergeTicket, pause, restartStage, ticketDiff, resume, sendBack, sh, startTicket, tryPr, type Run } from "./runner.ts";
-import { readyRules, recordVerdict, templateProblems } from "./ready.ts";
+import { acceptGate, advance, answer, fixStage, loadBlueprint, mergeTicket, pause, restartStage, ticketDiff, resume, sendBack, sh, startTicket, tryPr, type Run } from "./runner.ts";
+import { openPr, prTitle, readyRules, recordVerdict, templateProblems } from "./ready.ts";
 
 const GOOD_PR = "Rate-limits login per user; nothing else changes.\n\n**What changed:** middleware.\n**Why:** brute force.\n**How it was verified:** 14 tests.\n**Risk:** low.\n";
 
@@ -46,14 +46,14 @@ test("the template rule wants one plain sentence, then the reviewer's fields", (
 test("the pr stage waits while a rule fails, then pushes the branch and opens the PR ready for review", () => {
   const { db, dir, repo, origin, run, gh, prFile, ticket } = setup();
   expect(advance(db, { dir, repo, id: 7, run })).toMatchObject({ stage: "pr", waiting: true }); // implement → verify → pr
-  expect(ticket().detail).toBe("4 of 5 ready rules · template: PR.md is missing");
+  expect(ticket().detail).toBe("4 of 5 ready rules · template: PR.md is missing; try 1 of 3, then back to verify");
   writeFileSync(prFile, GOOD_PR);
   const r = tryPr(db, { dir, repo, id: 7, run });
   expect(r).toMatchObject({ pr: 42, ready: true, stage: "merge" });
   expect(ticket()).toMatchObject({ state: "ready", pr_number: 42, pr_watched: 1, stage: "merge" });
   expect(sh(["git", "-C", origin, "branch", "--list", "factory/7-rate-limit-login"]).out).toContain("factory/7-rate-limit-login");
   expect(gh.map((a) => a.slice(0, 3))).toEqual([["gh", "pr", "list"], ["gh", "pr", "create"]]); // no PR on the branch yet, so one opens
-  expect(gh[1].slice(0, 4)).toEqual(["gh", "pr", "create", "--head"]); // ready for review, not a draft
+  expect(gh[1].slice(0, 4)).toEqual(["gh", "pr", "create", "--draft"]); // a draft; merging marks it ready
   const body = readFileSync(gh[1][gh[1].indexOf("--body-file") + 1], "utf8");
   expect(body).toStartWith("Rate-limits login per user");
   expect(body).toContain("- ✓ evidence: 1 checks pass after the last commit");
@@ -80,7 +80,7 @@ test("evidence older than the last commit doesn't count, and an overrun budget b
   const { db, dir, run, ticket } = setup();
   db.query("INSERT INTO evidence (ticket, check_name, result, at) VALUES (7, 'C1', 'PASS', '2000-01-01T00:00:00Z')").run();
   const rules = (o = {}) => readyRules(db, { id: 7, dir, worktrees: [ticket().worktree], rules: ["evidence", "budget"], run, ...o });
-  expect(rules()[0]).toMatchObject({ result: "fail", detail: "older than the last commit: C1" });
+  expect(rules()[0]).toMatchObject({ result: "fail", detail: "older than the last commit" });
   db.query("UPDATE tickets SET tokens_in = 9000000 WHERE id = 7").run();
   expect(rules()[1]).toMatchObject({ rule: "budget", result: "fail" });
 });
@@ -238,4 +238,63 @@ test("merge_method in factory.yaml picks how the PR merges", () => {
   mergeTicket(db, { repo, id: 7, run });
   expect(gh[1]).toEqual(["gh", "pr", "merge", "42", "--rebase"]);
   expect((db.query("SELECT why FROM decisions ORDER BY id DESC").get() as any).why).toBe("rebase");
+});
+
+test("pr: { draft: false } opens the PR ready for review; the default stays a draft", () => {
+  const { db, dir, repo, run, gh, prFile } = setup();
+  writeFileSync(prFile, GOOD_PR);
+  const wt = (db.query("SELECT worktree, branch FROM ticket_lead WHERE id = 7").get() as any);
+  const open = (draft?: boolean) => { gh.length = 0; openPr(db, { id: 7, dir, worktree: wt.worktree, branch: wt.branch, rules: [], run, draft }); return gh.find((a) => a[2] === "create")!; };
+  expect(open(false)).not.toContain("--draft");
+  expect(open(true)).toContain("--draft");
+  expect(open()).toContain("--draft");
+});
+
+test("PR title: PR.md's title comment, else the ticket title cut at 256", () => {
+  const a = prTitle("<!-- title: feat(x): add y -->\n\nBody.\n", "ticket");
+  expect(a).toEqual({ title: "feat(x): add y", body: "Body." });
+  expect(prTitle("Body.", "ticket")).toEqual({ title: "ticket", body: "Body." });
+  const long = prTitle("Body.", "a".repeat(300)).title;
+  expect(long).toBe("a".repeat(255) + "…");
+  expect(prTitle("Body.", "a".repeat(256)).title).toHaveLength(256);
+});
+
+test("a research ticket at its human gate: accept finishes it, send-back reruns research with the note", () => {
+  const { db, dir, repo, run, ticket } = setup();
+  writeFileSync(join(repo, ".factory/blueprints/research.yaml"), "name: research\norchestrator: foreman\nstart: research\nstages:\n  research: { agent: researcher, output: RESEARCH.md, next: [review] }\n  review: { gate: human, on_fail: research, next: [end] }\n");
+  db.query("INSERT INTO tickets (id, title, blueprint, updated_at) VALUES (8, 'Which queue?', 'research', '2026-11-21T10:00:00Z')").run();
+  startTicket(db, { dir, repo, id: 8, run });
+  expect(() => acceptGate(db, { repo, id: 8, run })).toThrow("accept is for a ticket waiting");
+  expect(advance(db, { dir, repo, id: 8, run })).toMatchObject({ ready: true, stage: "review" });
+  const t8 = () => db.query("SELECT * FROM ticket_lead WHERE id = 8").get() as any;
+  expect(t8()).toMatchObject({ state: "ready", stage: "review", pr_number: null });
+  expect(sendBack(db, { dir, repo, id: 8, note: "Compare SQS too.", run })).toEqual({ stage: "research", terminal: "t1" });
+  expect(t8()).toMatchObject({ state: "running", stage: "research" });
+  expect(readFileSync(join(dir, "tickets/8/REVIEW.md"), "utf8")).toContain("Compare SQS too.");
+  advance(db, { dir, repo, id: 8, run });
+  expect(acceptGate(db, { repo, id: 8, run })).toEqual({ stage: "review" });
+  expect(t8().state).toBe("merged");
+  expect(() => sendBack(db, { dir, repo, id: 7, note: "x", run })).toThrow("only a ready PR goes back");
+  expect(ticket().state).toBe("running");
+});
+
+test("a PR a person opened on the ticket's branch is adopted, not duplicated", () => {
+  const { db, dir, repo, run: base, gh, prFile, ticket } = setup();
+  const run: Run = (argv, cwd) => argv[0] === "gh" && argv[2] === "list" ? (gh.push(argv), { code: 0, out: "77\n" }) : base(argv, cwd);
+  advance(db, { dir, repo, id: 7, run });
+  writeFileSync(prFile, GOOD_PR);
+  expect(tryPr(db, { dir, repo, id: 7, run })).toMatchObject({ pr: 77, ready: true, stage: "merge" });
+  expect(ticket()).toMatchObject({ pr_number: 77, pr_watched: 1 });
+  expect(gh.some((a) => a[2] === "create" || a[2] === "edit")).toBe(false); // no second PR, and theirs keeps its description
+  expect((db.query("SELECT what FROM decisions").get() as any).what).toBe("adopted PR #77");
+});
+
+test("the pr stage stays red: it prints the rule and its fix, and the third try goes back to verify", () => {
+  const { db, dir, repo, run, ticket } = setup();
+  advance(db, { dir, repo, id: 7, run }); // waits at pr: PR.md is missing
+  expect(ticket().detail).toContain("template: PR.md is missing; try 1 of 3, then back to verify");
+  tryPr(db, { dir, repo, id: 7, run });
+  expect(ticket().detail).toContain("try 2 of 3");
+  tryPr(db, { dir, repo, id: 7, run });
+  expect((db.query("SELECT what FROM decisions ORDER BY id DESC").get() as any).what).toBe("pr stage red 3 times: back to verify");
 });

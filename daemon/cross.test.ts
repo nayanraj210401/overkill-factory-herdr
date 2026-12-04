@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, cpSync, readFileSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { open, setRepo, setWork } from "./db.ts";
-import { advance, finishPr, mergeTicket, setMergeOrder, sh, startTicket, ticketDiff, tryPr, type Run } from "./runner.ts";
+import { buildStatus } from "./status.ts";
+import { advance, finishPr, mergeTicket, sendBack, setMergeOrder, sh, startTicket, ticketDiff, tryPr, type Run } from "./runner.ts";
 import { chooseRepos, triageBrief } from "./groom.ts";
 import { toCloud, toLocal } from "./cloud.ts";
 import { watchPrs } from "./watch.ts";
@@ -146,7 +147,7 @@ test("a cross-repo ticket's tests check runs the cross check with every worktree
   expect(advance(db, { dir, repo: api, id: 7, run })).toMatchObject({ stage: "pr", waiting: true }); // implement → verify → pr
   const cross = db.query("SELECT result, detail FROM evidence WHERE check_name = 'cross_check'").get();
   expect(cross).toEqual({ result: "PASS", detail: "passed across acme/api, acme/web" });
-  expect(ticket().detail).toBe("2 of 3 ready rules · template: PR.md is missing"); // evidence, template, cross_check
+  expect(ticket().detail).toBe("2 of 3 ready rules · template: PR.md is missing; try 1 of 3, then back to verify"); // evidence, template, cross_check
 
   const bad = crossFactory("false");
   expect(advance(bad.db, { dir: bad.dir, repo: bad.api, id: 7, run: bad.run })).toMatchObject({ stage: "implement" }); // on_fail
@@ -222,13 +223,13 @@ test("the watcher reads every repo's PR: one merged on GitHub is noted, comments
   expect(ticket().state).toBe("merged");
 });
 
-test("⇧C pushes every repo's branch and CLOUD.md names the others; ⇧L fast-forwards each", () => {
+test("⇧C pushes every repo's branch and the cloud brief names the others; ⇧L fast-forwards each", () => {
   const { db, dir, api, web, origins, run, rows } = crossFactory();
   const [wtApi, wtWeb] = rows().map((r) => r.worktree);
   writeFileSync(join(wtWeb, "web.txt"), "local work\n");
-  toCloud(db, { dir, repo: api, id: 7, run, now: "2026-11-21T10:20:00Z" });
+  const moved = toCloud(db, { dir, repo: api, id: 7, run, now: "2026-11-21T10:20:00Z" });
   expect(sh(["git", "-C", origins.web, "log", "-1", "--format=%s", "factory/7-wire-it"]).out).toBe("factory: hand #7 to a cloud session at implement");
-  expect(readFileSync(join(wtApi, ".factory-run/7/CLOUD.md"), "utf8")).toContain("This ticket changes 2 repos, each on the same branch `factory/7-wire-it`, already pushed: this one and `acme/web`.");
+  expect(moved.brief).toContain("This ticket changes 2 repos, each on the same branch `factory/7-wire-it`, already pushed: this one and `acme/web`.");
   // The cloud session pushes to web's branch.
   const elsewhere = mkdtempSync(join(tmpdir(), "cloud-"));
   sh(["git", "clone", "-q", "-b", "factory/7-wire-it", origins.web, elsewhere]);
@@ -250,4 +251,42 @@ test("d shows every repo's changes, each path under its repo's name", () => {
   const diff = ticketDiff(db, { repo: api, id: 7, run });
   expect(diff).toContain("diff --git a/api/api.txt b/api/api.txt");
   expect(diff).toContain("diff --git a/web/README.md b/web/README.md");
+});
+
+test("--pr merges just that PR, leaves the ticket ready; send-back and diff take --pr too; status lists every PR with a rollup", () => {
+  const { db, dir, api, gh, run, rows, ticket } = crossFactory();
+  advance(db, { dir, repo: api, id: 7, run });
+  writeFileSync(join(dir, "tickets/7/PR.md"), GOOD_PR);
+  tryPr(db, { dir, repo: api, id: 7, run });
+  const t0 = buildStatus(db).tickets.find((t: any) => t.id === 7) as any;
+  expect(t0.prs.map((p: any) => [p.repo, p.number, p.merge, p.ready])).toEqual([["acme/web", 6, 1, true], ["acme/api", 5, 2, true]]);
+  expect(t0.pr_rollup).toMatchObject({ state: "ready", merged: 0, total: 2 });
+  expect(() => mergeTicket(db, { repo: api, id: 7, run, pr: 99 })).toThrow("#7 has no PR #99: #5, #6");
+  gh.length = 0;
+  expect(mergeTicket(db, { repo: api, id: 7, run, pr: 6, now: "2026-11-21T11:00:00Z" })).toMatchObject({ merged: ["acme/web#6"], partial: true });
+  expect(gh.map((g) => `${g.repo} ${g.argv[2]}`)).toEqual(["web ready", "web merge"]);
+  expect(ticket().state).toBe("ready");
+  expect((buildStatus(db).tickets.find((t: any) => t.id === 7) as any).pr_rollup).toMatchObject({ state: "partial", text: "partial (1/2)" });
+  expect(ticketDiff(db, { repo: api, id: 7, run, pr: 5 })).not.toContain("b/web/");
+  expect(() => sendBack(db, { dir, repo: api, id: 7, note: "fix", run, pr: 99 })).toThrow("has no PR #99");
+  expect(mergeTicket(db, { repo: api, id: 7, run, now: "2026-11-21T11:05:00Z" })).toMatchObject({ merged: ["acme/api#5"] });
+  expect(ticket().state).toBe("merged");
+  expect(rows().every((x) => x.merged_at)).toBe(true);
+});
+
+test("a cross-repo ticket that ends with one PR merged and one closed: it closes, the merged one stays merged, none stays watched", () => {
+  for (const [merged, closed] of [["web", "api"], ["api", "web"]] as const) {
+    const { db, dir, api, views, run, ticket } = crossFactory();
+    advance(db, { dir, repo: api, id: 7, run });
+    writeFileSync(join(dir, "tickets/7/PR.md"), GOOD_PR);
+    tryPr(db, { dir, repo: api, id: 7, run });
+    views[merged] = { state: "MERGED", comments: [], reviews: [] };
+    views[closed] = { state: "CLOSED", comments: [], reviews: [] };
+    expect(watchPrs(db, { dir, repo: api, me: "pat", run, now: "2026-11-21T11:10:00Z" })).toEqual([{ id: 7, event: "closed" }]);
+    expect(ticket().state).toBe("closed");
+    expect(db.query("SELECT repo, merged_at, pr_watched FROM ticket_repos WHERE ticket = 7 ORDER BY repo").all()).toEqual([
+      { repo: "acme/api", merged_at: merged === "api" ? "2026-11-21T11:10:00Z" : null, pr_watched: 0 },
+      { repo: "acme/web", merged_at: merged === "web" ? "2026-11-21T11:10:00Z" : null, pr_watched: 0 },
+    ]);
+  }
 });

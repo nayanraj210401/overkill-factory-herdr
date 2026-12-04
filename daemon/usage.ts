@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { parseToolCalls, recordToolCalls } from "./toolcalls.ts";
 
 // $ per million tokens (claude-api reference, checked 2026-11-21). Cache writes are
 // 1.25x input (5-minute TTL) and 2x (1-hour). Haiku 5.5's cache-read rate isn't
@@ -132,7 +133,21 @@ export function recordUsage(db: Database, log: (s: string) => void = () => {}) {
       if (seen.get(file) === stamp) continue;
       seen.set(file, stamp);
       changed = true;
-      for (const u of parseTranscript(readFileSync(file, "utf8"))) record(t.id, u);
+      const text = readFileSync(file, "utf8");
+      for (const u of parseTranscript(text)) record(t.id, u);
+      const calls = parseToolCalls(text);
+      recordToolCalls(db, t.id, calls, (at) => (sessionAt.get(t.id, at) as { id: number } | null)?.id ?? null);
+      for (const c of calls) {
+        const found = c.absent;
+        if (!found) continue;
+        const sid = (sessionAt.get(t.id, c.at) as { id: number } | null)?.id;
+        const agent = (sid && (db.query("SELECT agent FROM sessions WHERE id = ?").get(sid) as { agent: string | null } | null)?.agent) || "agent";
+        // Once per call: a call's row already there means an earlier scan saw it.
+        if (!db.query("SELECT 1 FROM factory_problem_calls WHERE id = ?").get(c.id)) {
+          db.query("INSERT INTO factory_problem_calls (id) VALUES (?)").run(c.id);
+          require("./problems.ts").recordProblem(db, { kind: found.kind, agent, item: found.kind === "login" ? "claude" : c.tool, detail: `Seen at runtime: ${found.text}`, ticket: t.id, needsPerson: found.needsPerson, now: c.at });
+        }
+      }
     }
     if (changed) touched.add(t.id);
   }
@@ -159,7 +174,7 @@ export function recordUsage(db: Database, log: (s: string) => void = () => {}) {
 
 // "Tokens in" is what the budget limits: fresh input plus cache writes. Cache reads
 // are the session re-reading its own context; they count in dollars only.
-function totals(db: Database, id: number) {
+export function totals(db: Database, id: number) {
   const sum = "SUM(input + cache_write_5m + cache_write_1h) AS i, SUM(output) AS o";
   for (const s of db.query(`SELECT session, ${sum} FROM usage WHERE ticket = ? AND session IS NOT NULL GROUP BY session`).all(id) as any[])
     db.query("UPDATE sessions SET tokens_in = ?, tokens_out = ? WHERE id = ?").run(s.i, s.o, s.session);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setRepo, ticketRepos } from "./db.ts";
 import { sh, startTicket, type Run } from "./runner.ts";
-import { acceptance, blockedBy, cosmetic, dropTicket, followIssues, reportBlocked, scopeQuestions } from "./lifecycle.ts";
+import { acceptance, blockedBy, cosmetic, dropEffects, dropped, dropTicket, followIssues, reportBlocked, scopeQuestions } from "./lifecycle.ts";
 
 const T0 = "2026-11-21T10:00:00Z";
 const T1 = "2026-11-21T10:06:00Z";
@@ -23,11 +23,14 @@ function setup(queue = "") {
   const dir = mkdtempSync(join(tmpdir(), "factory-"));
   const db = open(join(dir, "factory.db"));
   setRepo(db, { slug: "acme/api", path: repo, lead: true });
+  let watch = false;
   const issues: Record<number, { state?: string; body?: string; assignees?: string[] }> = {};
   let items: object[] = [];
   const gh: string[][] = [];
   const hc: string[][] = [];
+  const lockedRuns: string[] = []; // external commands that ran while this process held the write lock
   const run: Run = (argv, cwd) => {
+    if (watch && db.inTransaction) lockedRuns.push(argv.slice(0, 3).join(" "));
     if (argv[0] === "hc") return hc.push(argv), { code: 0, out: '{"address":"t1"}' };
     if (argv[0] !== "gh") return sh(argv, cwd);
     gh.push(argv);
@@ -47,7 +50,7 @@ function setup(queue = "") {
   const row = (id: number) => db.query("SELECT * FROM ticket_lead WHERE id = ?").get(id) as any;
   const decisions = (id: number) => (db.query("SELECT who, what, why FROM decisions WHERE ticket = ? ORDER BY id").all(id) as any[]).map((d) => `${d.who}: ${d.what}`);
   const intent = (id: number, text: string) => { mkdirSync(join(dir, "tickets", String(id)), { recursive: true }); writeFileSync(join(dir, "tickets", String(id), "INTENT.md"), text); };
-  return { db, dir, repo, run, issues, setItems: (i: object[]) => { items = i; }, gh, hc, add, start, follow, row, decisions, intent };
+  return { db, dir, repo, run, lockedRuns, watchLock: () => { watch = true; }, issues, setItems: (i: object[]) => { items = i; }, gh, hc, add, start, follow, row, decisions, intent };
 }
 
 test("a blocked-by link finds the blocker in the issue body", () => {
@@ -247,6 +250,24 @@ test("drop removes the worktrees and closes the ticket; the branch and the .md f
   expect(sh(["git", "-C", path, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).code).toBe(0);
   expect(existsSync(join(s.dir, "tickets/412/INTENT.md"))).toBe(true);
   expect(() => dropTicket(s.db, { id: 412, run: s.run, now: T1 })).toThrow("closed already");
+});
+
+// "database is locked" (#10013): a command that ran gh, git or hc inside its write transaction held
+// the lock for seconds, and any other writer waiting on it past busy_timeout failed.
+test("drop and the issue follower run no external command while holding the write lock", () => {
+  const s = setup();
+  s.add(412);
+  s.add(413);
+  s.start(412);
+  s.issues[412] = { body: BODY };
+  s.issues[413] = { body: BODY };
+  s.watchLock();
+  s.follow(T0, true);
+  const c = s.db.transaction(() => dropped(s.db, { id: 412, now: T1 }))();
+  dropEffects(s.db, { id: 412, run: s.run, now: T1 }, c);
+  expect(s.row(412).state).toBe("closed");
+  expect(s.gh.length).toBeGreaterThan(0);
+  expect(s.lockedRuns).toEqual([]);
 });
 
 test("keeping a paused-while-queued ticket puts it back in the queue", async () => {

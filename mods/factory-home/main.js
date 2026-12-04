@@ -1,11 +1,11 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, setShared, props, exec, notify, home } from "herdr";
-import { needsYou, overwatchNotes, ago, compact, repoBadge, warnMark, holdText, localRunning, healthLine } from "./lib/model.js";
+import { needsYou, overwatchNotes, ago, compact, repoBadge, warnMark, holdText, localRunning, healthLine, problemLine } from "./lib/model.js";
 import { STACK } from "./lib/pages.js";
 import { keyAction, clamp } from "./lib/keys.js";
-import { status, state, act, sampleOn, showSample, peekAgent } from "./lib/store.js";
-import { cliCommand } from "./lib/actions.js";
+import { status, state, act, sampleOn, showSample, peekAgent, pickTicket } from "./lib/store.js";
+import { cliCommand, talkable } from "./lib/actions.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 import { SETUP_SAMPLE, setupProgress } from "./lib/setup.js";
 
@@ -13,7 +13,7 @@ import { SETUP_SAMPLE, setupProgress } from "./lib/setup.js";
 const clock = (iso) => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 const open = (id) => {
-  setShared("factory.ticket", id);
+  pickTicket(id);
   run("layout.select", { stack: STACK, child: "ticket" });
 };
 // A ticket whose agent waits on you opens straight into that agent's live terminal.
@@ -41,14 +41,14 @@ export default class FactoryHome extends View {
   card(t, s, { ticket, kind }, now, on) {
     const badge = repoBadge(s, ticket);
     const color = kind === "merge" ? t.done : t.blocked;
-    const tag = kind === "attention" ? "waiting on you in its terminal · click to answer" : kind === "question" ? "grooming · waiting on you" : kind === "parked" ? "parked"
+    const tag = kind === "attention" ? "needs your attention · e" : kind === "question" ? "grooming · waiting on you" : kind === "parked" ? (talkable(ticket) ? "asks you · u talks it through" : "parked")
       : ticket.pr?.watched && ticket.pr.checked_at ? `watching · checked ${ago(ticket.pr.checked_at, now)}` : "ready to merge";
     return h_flex().id(`n-${ticket.id}`).rounded(8).bg(t.surface).border(1).border_color(on ? t.accent : t.border).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click(() => visit(ticket))
       .child(div().w(3).h_full().rounded_l(8).bg(color))
-      .child(v_flex().flex_1().px(14).py(10).gap(3)
+      .child(v_flex().flex_1().min_w_0().px(14).py(10).gap(3)
         .child(h_flex().gap(8)
-          .child(div().flex_1().font_semibold().text_color(t.foreground).child(`#${ticket.id} ${ticket.title}`))
+          .child(div().id(`nt-${ticket.id}`).flex_1().min_w_0().truncate().font_semibold().text_color(t.foreground).tooltip(`#${ticket.id} ${ticket.title}`).child(`#${ticket.id} ${ticket.title}`))
           .when(!!badge, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(badge)))
           .child(div().text_size(12).text_color(color).child(tag)))
         .child(div().text_color(t.muted).child(ticket.needs?.text ?? ticket.detail ?? "")));
@@ -155,11 +155,15 @@ export default class FactoryHome extends View {
             .child(div().w(44).text_color(t.dim).child(clock(e.at)))
             .child(div().w(52).text_color(t.muted).child(e.ticket != null ? `#${e.ticket}` : ""))
             .child(div().w(70).text_color(t.dim).truncate().child(e.who))
-            .child(div().flex_1().text_color(t.foreground).truncate().child(e.what))))
+            .child(div().flex_1().min_w_0().text_color(t.foreground).truncate().child(e.what))))
           .when(!s.away.events.length, (el) => el.child(div().text_color(t.dim).child("Nothing happened.")))))
       .when(Boolean(holdText(s)), (el) => el.child(v_flex().id("hold").mt(8).p(10).gap(2).rounded(8).bg(t.surface).border(1).border_color(t.blocked)
         .child(div().font_semibold().text_color(t.blocked).child(holdText(s)))
         .child(div().text_color(t.muted).child("Tickets already running carry on; queued ones wait."))))
+      .children((s.tracked_factory ?? []).map((x) => v_flex().id(`tracked-${x.repo}`).mt(8).p(10).gap(2).rounded(8).bg(t.surface).border(1).border_color(t.blocked)
+        .child(div().font_semibold().text_color(t.blocked).child(`${x.repo} tracks .factory/ in git (${x.files} file${x.files === 1 ? "" : "s"}); it should stay on this machine`))
+        .child(div().text_color(t.muted).child("Its PRs never carry it. To stop tracking it, run this yourself in the repo:"))
+        .child(div().text_color(t.accent).child(x.fix))))
       .child(section("Needs you"))
       .children(overwatchNotes(s.asks).map((a) => this.noteCard(t, a)))
       .children(needs.map((n, i) => this.card(t, s, n, now, focused && i === this.at)))
@@ -168,7 +172,7 @@ export default class FactoryHome extends View {
         .when(focused && needs.length + i === this.at, (el) => el.bg(t.selected))
         .hover((st) => st.bg(t.hover)).on_click(() => open(x.id))
         .child(div().size(7).rounded_full().bg(t.working))
-        .child(div().flex_1().min_w_0().text_color(t.foreground).truncate().child(`#${x.id} ${x.title}`))
+        .child(div().id(`rt-${x.id}`).flex_1().min_w_0().text_color(t.foreground).truncate().tooltip(`#${x.id} ${x.title}`).child(`#${x.id} ${x.title}`))
         .when(!!warnMark(x), (el) => el.child(div().flex_none().px(6).rounded(8).text_size(11).border(1).border_color(t.blocked).text_color(t.blocked).child(warnMark(x))))
         .when(!!repoBadge(s, x), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(repoBadge(s, x))))
         .child(div().w(200).text_color(x.where === "cloud" ? t.accent : t.muted).truncate()
@@ -187,7 +191,18 @@ export default class FactoryHome extends View {
         .child(tile("Revert rate", `${Math.round(d.revert_rate * 100)}%`)))
       .children((s.auto_gates ?? []).map((g) => div().id(`auto-${g.blueprint}`).pt(6).text_size(12).text_color(g.reverted ? t.blocked : t.muted)
         .child(`${g.blueprint} merges itself (gate: auto) · ${g.reverted} of ${g.merged} merged in 30 days reverted (${Math.round(g.revert_rate * 100)}%)`)))
-      .when((s.health ?? []).length > 0, (el) => el.child(section("Repo health")).children(s.health.map((h) => this.healthRow(t, h, now))));
+      .when((s.health ?? []).length > 0, (el) => el.child(section("Repo health")).children(s.health.map((h) => this.healthRow(t, h, now))))
+      .when((s.factory_health ?? []).length > 0, (el) => el.child(section("Factory health")).children(s.factory_health.map((p) => this.problemRow(t, p, now))));
+  }
+
+  // One distinct agent problem, once, with its count; the ones only you can fix are red.
+  problemRow(t, p, now) {
+    const l = problemLine(p, now);
+    return h_flex().id(`problem-${p.kind}-${p.agent}-${p.item}`).gap(10).px(4).py(4).items_start().rounded(6)
+      .child(div().mt(5).size(7).rounded_full().bg(l.tone === "fail" ? t.blocked : t.dim))
+      .child(v_flex().flex_1().min_w_0().gap(2)
+        .child(div().text_color(t.foreground).truncate().child(l.text))
+        .when(!!l.detail, (el) => el.child(div().text_size(12).text_color(t.dim).truncate().child(l.detail))));
   }
 
   // One repo's last scheduled full-suite run; a failure opens the ticket it filed.

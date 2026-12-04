@@ -42,11 +42,14 @@ export const skillFiles = (home?: string) => skillNames(skillsDir(home)).map((n)
 export const badSkillName = (name: string) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || name.includes("..");
 
 // Where the skill `name` is for an agent of `repos` (the repo the agent loads from first): each
-// repo's .factory/skills/<name>/, then <FACTORY_HOME>/skills/<name>/. A factory agent passes no repo.
+// repo's .factory/skills/<name>/, then <FACTORY_HOME>/skills/<name>/, then the shipped examples
+// (what `factory setup` installs, so a listed shipped skill works before that ran).
+// A factory agent passes no repo.
 export function skillDir(repos: (string | null | undefined)[], name: string): string | null {
   for (const repo of repos) if (repo && isSkill(join(repo, ".factory", "skills", name))) return join(repo, ".factory", "skills", name);
   const own = join(skillsDir(), name);
-  return isSkill(own) ? own : null;
+  if (isSkill(own)) return own;
+  return isSkill(join(SHIPPED_SKILLS, name)) ? join(SHIPPED_SKILLS, name) : null;
 }
 
 export const missingSkill = (name: string, repo: boolean) =>
@@ -76,13 +79,13 @@ export type Access = { skills?: unknown; tools?: unknown };
 
 // The session's own plugin folder at `at`, holding exactly the listed skills; null when the agent
 // lists none. Rewritten whole each time, so a skill dropped from the list is gone from the session.
-export function sessionPlugin(at: string, skills: string[], repos: (string | null | undefined)[]): string | null {
+export function sessionPlugin(at: string, all: string[], repos: (string | null | undefined)[]): string | null {
+  // A missing skill is skipped, not an error: the session starts without it (problems.ts records it).
+  const skills = all.filter((s) => !badSkillName(s) && skillDir(repos, s));
   if (!skills.length) {
     rmSync(at, { recursive: true, force: true });
     return null;
   }
-  const errors = skillErrors(skills, repos);
-  if (errors.length) throw new Error(errors[0]);
   const tmp = `${at}.${process.pid}-${Date.now()}`;
   mkdirSync(join(tmp, ".claude-plugin"), { recursive: true });
   writeFileSync(join(tmp, ".claude-plugin", "plugin.json"), JSON.stringify({ name: PLUGIN, description: "The skills this factory agent's frontmatter lists", version: "0.0.0" }, null, 2) + "\n");

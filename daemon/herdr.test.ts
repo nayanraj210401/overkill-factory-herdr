@@ -89,6 +89,7 @@ test("with Herdr running, a ticket's agents are tabs in its worktree space, and 
   tick(); // the shell is in front, the agent not seen yet: still starting
   expect(stage()).toBe("spec");
   fg = 2; tick(); // the agent is in front
+  writeFileSync(join(dir, "tickets/7/INTENT.md"), "intent\n");
   fg = 1; tick(); // the shell is back: spec is over, plan opens as a tab in sp9
   expect(stage()).toBe("plan");
   expect(calls.filter((c) => c[0] === "herdr-app").at(-1)!.slice(2, 3)).toEqual(["tab.new"]);

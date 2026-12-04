@@ -9,7 +9,7 @@
   "background": "canvas",
   "theme": {
     "light": "paper",
-    "dark": "factory"
+    "dark": "atom-one-dark"
   },
   "divider": {
     "width": 1,
@@ -32,7 +32,7 @@
           "id": "brand",
           "type": "block",
           "size": {
-            "px": 84
+            "px": 34
           },
           "window_drag": true,
           "content": {
@@ -54,7 +54,7 @@
           "id": "sidebar-menu",
           "type": "block",
           "size": {
-            "px": 250
+            "px": 370
           },
           "content": {
             "mod": "factory-menu"
@@ -112,6 +112,20 @@
               }
             },
             {
+              "id": "prs",
+              "type": "block",
+              "content": {
+                "mod": "factory-prs"
+              }
+            },
+            {
+              "id": "issues",
+              "type": "block",
+              "content": {
+                "mod": "factory-issues"
+              }
+            },
+            {
               "id": "reviews",
               "type": "block",
               "content": {
@@ -160,10 +174,24 @@
               }
             },
             {
+              "id": "repo-config",
+              "type": "block",
+              "content": {
+                "mod": "factory-repo-config"
+              }
+            },
+            {
               "id": "config",
               "type": "block",
               "content": {
                 "mod": "factory-config"
+              }
+            },
+            {
+              "id": "inbox",
+              "type": "block",
+              "content": {
+                "mod": "factory-inbox"
               }
             },
             {

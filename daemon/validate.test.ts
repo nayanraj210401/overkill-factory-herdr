@@ -13,7 +13,7 @@ test("the sample .factory/ from plan.md is valid", () => {
 test("unknown keys, wrong types and bad enums are named, one line each", () => {
   const errors = validateFile("factory.yaml", "name: x\nmax_runing: 3\nmerge: sometimes\nrepos: acme/api\n");
   expect(errors).toEqual([
-    "max_runing: unknown key (allowed: name, repos, cross_check, tickets, queue, grooming, max_running, defaults, budget, plan, learn, review, away, cloud, artifacts, maintainer, verify, ready, quality_floor, hard_stops, merge, merge_method, secrets, mcp)",
+    "max_runing: unknown key (allowed: name, repos, cross_check, tickets, queue, grooming, max_running, max_spawned, defaults, budget, plan, learn, review, away, cloud, artifacts, maintainer, attention, verify, memory, ready, quality_floor, hard_stops, merge, merge_method, pr, ticket_lead, recovery, secrets, mcp, V2_UI, V2_SIDEBAR)",
     'merge: "sometimes" is not one of human, auto',
     "repos: expected a list of text, got string",
   ]);
@@ -27,6 +27,12 @@ test("blueprint stages must reference each other", () => {
     'stages.spec.next: no stage "plan"',
     'stages.verify.on_fail: no stage "build"',
   ]);
+});
+
+test("a stage id is lowercase: the ticket keeps its stage lowercased, so writeSpec would strand it", () => {
+  const yaml = "name: b\nstart: writeSpec\nstages:\n  writeSpec: { agent: w, next: [build] }\n  build: { agent: b, next: [end] }\n";
+  expect(validateFile("blueprints/b.yaml", yaml)).toEqual(["stages.writeSpec: a stage id is lowercase (writespec)"]);
+  expect(validateFile("blueprints/b.yaml", yaml.replaceAll("writeSpec", "write-spec"))).toEqual([]);
 });
 
 test("agents need a header with a role and a prompt; bad YAML and stray files are reported", () => {
@@ -68,6 +74,17 @@ function namesCheck() {
     "stages.c.agent: no file agents/ghost.md",
   ]);
 }
+
+test("an agent stage with an output file needs an agent that lists Write and Bash", () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-tools-"));
+  const put = (p: string, text: string) => { mkdirSync(join(dir, p, ".."), { recursive: true }); writeFileSync(join(dir, p), text); };
+  put("blueprints/r.yaml", "name: r\nstart: a\nstages:\n  a: { agent: researcher, output: RESEARCH.md, next: [end] }\n");
+  put("agents/researcher.md", "---\nrole: spec\ntools: [Read, Grep]\n---\nx\n");
+  const errs = () => validateDir(dir).find((f) => f.path === "blueprints/r.yaml")?.errors ?? [];
+  expect(errs()).toEqual(["stages.a.agent: researcher lists tools without Write and Bash, so it can't save RESEARCH.md and run factory stage-done"]);
+  put("agents/researcher.md", "---\nrole: spec\ntools: [Read, Write, Bash]\n---\nx\n");
+  expect(errs()).toEqual([]);
+});
 
 test("the default .factory/ that setup and init copy names only files it has", () => {
   const errors = validateDir(join(import.meta.dir, "../fixtures/acme-api/.factory")).flatMap((f) => f.errors.map((e) => `${f.path}: ${e}`));

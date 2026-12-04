@@ -45,7 +45,7 @@ test("the validator accepts a learn block, and refuses a tunable key that steers
   expect(validateFile("factory.yaml", "name: x\nlearn:\n  target: cost_per_pr\n  tunable: [agents.builder.model, budget.handoff_at_context]\n  warmup_tickets: 20\n  pause_above: 70%\n  promote_after: 30\n")).toEqual([]);
   const bad = validateFile("factory.yaml", "name: x\nlearn:\n  target: vibes\n  tunable: [ready, agents.reviewer.prompt, hard_stops, blueprints.feature.max_retries, merge, Bad Key]\n  speed: 3\n");
   expect(bad.filter((e) => e.startsWith("learn.tunable"))).toHaveLength(6);
-  expect(bad).toContain('learn.target: "vibes" is not one of cost_per_pr, time_to_pr, interactions_per_pr, review_rounds_per_pr');
+  expect(bad).toContain('learn.target: "vibes" is not one of cost_per_pr, time_to_pr, interactions_per_pr, review_rounds_per_pr, tool_calls_per_pr, ci_pass_rate');
   expect(bad.some((e) => e.startsWith("learn.speed: unknown key"))).toBe(true);
 });
 

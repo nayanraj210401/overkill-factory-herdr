@@ -25,7 +25,8 @@
 // the benchmarks' runs.
 import type { Database } from "bun:sqlite";
 import { activeOverrides, fileValue, setOverride, undoOverride, type Lesson } from "./learn.ts";
-import { learnerHold, learningCap, learningSpent, ticketMetric, WARMUP_TICKETS } from "./learner.ts";
+import { learnerHold, learningCap, learningSpent, ticketCi, ticketMetric, WARMUP_TICKETS } from "./learner.ts";
+import { higherIsBetter } from "../lib/metrics.js";
 import { loadAgent } from "./agents.ts";
 import { readFactory } from "./runner.ts";
 import { getMeta } from "./db.ts";
@@ -55,7 +56,9 @@ const norm = (key: string, v: Value) => (/(^|\.)model$/.test(key) && typeof v ==
 const same = (a: Value, b: Value) => JSON.stringify(a) === JSON.stringify(b);
 const uniq = (vs: Value[]) => vs.filter((v, i) => vs.findIndex((w) => same(v, w)) === i);
 
-type Learn = { target?: string; tunable?: string[]; warmup_tickets?: number; arms?: Record<string, unknown> };
+type Learn = { target?: string; tunable?: string[]; warmup_tickets?: number; arms?: Record<string, unknown>; quality_floor?: QualityFloor };
+// learn.quality_floor: bars every arm must clear besides the baseline's own record; unset = not enforced.
+export type QualityFloor = { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number };
 const learnOf = (repo: string) => (readFactory(repo).learn ?? {}) as Learn;
 
 // The value in force for a key (the active override, else the file's) and the file's own.
@@ -86,12 +89,12 @@ const perTicketIn = (repo: string) => {
 
 // ---- the statistics -----------------------------------------------------------------
 
-export type ArmStats = { value: Value; pulls: number; pending: number; n: number; mean: number | null; first_try: number | null; revert_rate: number | null };
+export type ArmStats = { value: Value; pulls: number; pending: number; n: number; mean: number | null; first_try: number | null; revert_rate: number | null; ci_pass: number | null };
 export type Floor = "ok" | "below" | "unknown";
 
 export function armStats(db: Database, key: string, context: string, target: string, arms: Value[]): ArmStats[] {
-  const rows = db.query(`SELECT p.value, p.outcome, p.target, p.metric, p.first_try, t.reverted_by FROM experiment_pulls p JOIN tickets t ON t.id = p.ticket
-    WHERE p.key = ? AND p.context = ?`).all(key, context) as { value: string; outcome: string | null; target: string | null; metric: number | null; first_try: number | null; reverted_by: number | null }[];
+  const rows = db.query(`SELECT p.ticket, p.value, p.outcome, p.target, p.metric, p.first_try, t.reverted_by FROM experiment_pulls p JOIN tickets t ON t.id = p.ticket
+    WHERE p.key = ? AND p.context = ?`).all(key, context) as { ticket: number; value: string; outcome: string | null; target: string | null; metric: number | null; first_try: number | null; reverted_by: number | null }[];
   const seen = uniq([...arms, ...rows.map((r) => JSON.parse(r.value))]);
   return seen.map((value) => {
     const mine = rows.filter((r) => same(JSON.parse(r.value), value));
@@ -102,27 +105,31 @@ export function armStats(db: Database, key: string, context: string, target: str
       mean: avg(merged.map((r) => r.metric!)),
       first_try: avg(merged.map((r) => r.first_try ?? 0)),
       revert_rate: avg(merged.map((r) => (r.reverted_by != null ? 1 : 0))),
+      ci_pass: avg(merged.map((r) => ticketCi(db, r.ticket)).filter((x): x is number => x != null)),
     };
   });
 }
 
-// The quality floor, against the baseline's own record.
-export function floorOf(a: ArmStats, base: ArmStats): Floor {
+// The quality floor: the baseline's own record, and learn.quality_floor's bars where set. CI is
+// judged only when there are tickets with checks to judge.
+export function floorOf(a: ArmStats, base: ArmStats, bars: QualityFloor = {}): Floor {
   if (same(a.value, base.value)) return "ok";
   if (a.n < MIN_TRIES || base.n < MIN_TRIES) return "unknown";
-  return a.first_try! < base.first_try! || a.revert_rate! > base.revert_rate! ? "below" : "ok";
+  const ci = a.ci_pass != null && ((base.ci_pass != null && a.ci_pass < base.ci_pass) || (bars.ci_pass_rate != null && a.ci_pass < bars.ci_pass_rate));
+  return ci || a.first_try! < Math.max(base.first_try!, bars.first_try ?? 0) || a.revert_rate! > Math.min(base.revert_rate!, bars.max_revert_rate ?? 1) ? "below" : "ok";
 }
 
 // The lowest mean among the arms above the floor, the baseline on a tie; null until each of them
 // (and the baseline) has MIN_TRIES outcomes.
-export function winnerOf(stats: ArmStats[], base: Value): { value: Value } | null {
+export function winnerOf(stats: ArmStats[], base: Value, o: { higher?: boolean; bars?: QualityFloor } = {}): { value: Value } | null {
   const b = stats.find((s) => same(s.value, base));
   if (!b || b.n < MIN_TRIES) return null;
-  const live = stats.filter((s) => floorOf(s, b) !== "below");
+  const live = stats.filter((s) => floorOf(s, b, o.bars) !== "below");
   if (live.some((s) => s.n < MIN_TRIES)) return null;
-  return { value: best(live, base) };
+  return { value: best(live, base, o.higher) };
 }
-const best = (live: ArmStats[], base: Value) => live.reduce((w, s) => (s.mean! < w.mean! ? s : w), live.find((s) => same(s.value, base)) ?? live[0]).value;
+// Lowest mean wins, or the highest for a target that is better higher (ci_pass_rate).
+const best = (live: ArmStats[], base: Value, higher = false) => live.reduce((w, s) => ((higher ? s.mean! > w.mean! : s.mean! < w.mean!) ? s : w), live.find((s) => same(s.value, base)) ?? live[0]).value;
 
 // ---- the choice ---------------------------------------------------------------------
 
@@ -143,16 +150,16 @@ export const seedOf = (ticket: number, key: string) => hash(`${ticket}:${key}`);
 export type Choice = { value: Value; mode: "try" | "explore" | "exploit"; epsilon: number | null };
 
 // One arm for one ticket. Pure: the stats, the baseline and a random source in, the arm out.
-export function chooseArm(stats: ArmStats[], base: Value, rng: () => number): Choice {
+export function chooseArm(stats: ArmStats[], base: Value, rng: () => number, o: { higher?: boolean; bars?: QualityFloor } = {}): Choice {
   const b = stats.find((s) => same(s.value, base)) ?? stats[0];
-  const live = stats.filter((s) => floorOf(s, b) !== "below");
+  const live = stats.filter((s) => floorOf(s, b, o.bars) !== "below");
   const short = live.filter((s) => s.n + s.pending < MIN_TRIES);
   if (short.length) return { value: short.reduce((m, s) => (s.n + s.pending < m.n + m.pending ? s : m)).value, mode: "try", epsilon: null };
   const n = live.reduce((t, s) => t + s.n, 0);
   const epsilon = +Math.max(EPS_MIN, 1 / Math.sqrt(Math.max(n, 1))).toFixed(3);
   const scored = live.filter((s) => s.mean != null);
   if (rng() < epsilon || !scored.length) return { value: live[Math.floor(rng() * live.length)].value, mode: "explore", epsilon };
-  return { value: best(scored, base), mode: "exploit", epsilon };
+  return { value: best(scored, base, o.higher), mode: "exploit", epsilon };
 }
 
 // ---- the holds and the learning budget ---------------------------------------------
@@ -187,7 +194,7 @@ export function startExperiments(db: Database, o: { repo: string; id: number; no
   for (const key of keys) {
     const { arms, base } = armsFor(db, o.repo, key);
     const stats = armStats(db, key, context, target, arms).filter((s) => arms.some((a) => same(a, s.value)));
-    const c = chooseArm(stats, base, o.rng?.(key) ?? seeded(seedOf(o.id, key)));
+    const c = chooseArm(stats, base, o.rng?.(key) ?? seeded(seedOf(o.id, key)), { higher: higherIsBetter(target), bars: learn.quality_floor });
     if (c.value == null) delete on[key]; else on[key] = c.value;
     db.query("INSERT INTO experiment_pulls (ticket, key, context, value, explored, chosen_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(o.id, key, context, JSON.stringify(c.value), same(c.value, base) ? 0 : 1, o.now);
@@ -219,7 +226,7 @@ export function maybeShift(db: Database, o: { repo: string; key: string; context
   if (top?.context !== o.context) return null;
   const { arms, base, file } = armsFor(db, o.repo, o.key);
   const stats = armStats(db, o.key, o.context, target, arms).filter((s) => arms.some((a) => same(a, s.value)));
-  const won = winnerOf(stats, base);
+  const won = winnerOf(stats, base, { higher: higherIsBetter(target), bars: learn.quality_floor });
   if (!won || same(won.value, base) || undoneByYou(db, o.key, won.value)) return null;
   const win = won.value;
   const w = stats.find((s) => same(s.value, win))!, b = stats.find((s) => same(s.value, base))!;
@@ -265,7 +272,10 @@ export type LearningMetrics = {
   lessons: { id: number; area: string; text: string; source: string; hits: number; since: string }[];
   // The daily lesson upkeep: its last run and what it did, and how many lessons sit merged or retired now.
   upkeep: { last: { at: string; merged: number; retired: number } | null; merged: number; retired: number };
+  // The learner's newest RUNS_SHOWN runs (learner_runs), newest first; whatever the Days selector says.
+  runs: { id: number; started_at: string; ended_at: string | null; model: string; status: string; why: string | null; merged: number; tokens_in: number; tokens_out: number; usd: number | null; proposals: number; filed: string | null }[];
 };
+const RUNS_SHOWN = 20;
 
 const tokens = (t: Tokens | null) => (t ? { input: Number.isFinite(t.input) ? Math.round(t.input) : 0, output: Number.isFinite(t.output) ? Math.round(t.output) : 0 } : null);
 
@@ -288,11 +298,12 @@ export function learningMetrics(db: Database, repo: string, now = new Date()): L
     const { arms, base, file } = armsFor(db, repo, key);
     const stats = armStats(db, key, context, target, arms);
     const bs = stats.find((s) => same(s.value, base)) ?? stats[0];
+    const how = { higher: higherIsBetter(target), bars: learn.quality_floor };
     const outcomes = stats.reduce((t, s) => t + s.n, 0);
     return {
-      key, context, current: base, file, winner: winnerOf(stats, base)?.value ?? null, decided: !!winnerOf(stats, base), outcomes,
+      key, context, current: base, file, winner: winnerOf(stats, base, how)?.value ?? null, decided: !!winnerOf(stats, base, how), outcomes,
       epsilon: outcomes ? +Math.max(EPS_MIN, 1 / Math.sqrt(outcomes)).toFixed(3) : null,
-      arms: stats.map((s) => ({ ...s, floor: floorOf(s, bs), in_force: same(s.value, base) })),
+      arms: stats.map((s) => ({ ...s, floor: floorOf(s, bs, learn.quality_floor), in_force: same(s.value, base) })),
     };
   });
   const overrides = (db.query("SELECT id, key, value, reason, created_at FROM overrides WHERE undone_at IS NULL ORDER BY id").all() as any[])
@@ -301,10 +312,11 @@ export function learningMetrics(db: Database, repo: string, now = new Date()): L
     .map((r) => ({ at: r.at, key: r.key, context: r.context, from: JSON.parse(r.from_value ?? "null"), to: JSON.parse(r.to_value), override: r.override, why: r.why }));
   const lessons = (db.query("SELECT * FROM lessons WHERE retired_at IS NULL AND dup_of IS NULL ORDER BY area, hits DESC, id").all() as Lesson[])
     .map((l) => ({ id: l.id, area: l.area, text: l.text, source: l.source, hits: l.hits, since: l.created_at }));
+  const runs = db.query("SELECT id, started_at, ended_at, model, status, why, merged, tokens_in, tokens_out, usd, proposals, filed FROM learner_runs ORDER BY id DESC LIMIT ?").all(RUNS_SHOWN) as LearningMetrics["runs"];
   return {
     target, hold: experimentHold(db, repo, now),
     warmup: { merged, needed: learn.warmup_tickets ?? WARMUP_TICKETS },
     budget: { spent: tokens(spent)!, cap: tokens(learningCap(repo)) },
-    experiments, overrides, shifts, lessons, upkeep: lessonUpkeep(db),
+    experiments, overrides, shifts, lessons, upkeep: lessonUpkeep(db), runs,
   };
 }

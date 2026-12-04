@@ -1,9 +1,10 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, exec, notify, checking, watchFolder } from "herdr";
-import { shapeReviews, splitFindings, findingsTally, riskLevel, label, key, sizeText, age, checksText, evidenceText, approveAsk, APPROVE_WIRED, lines } from "./lib/reviews.js";
+import { compact } from "./lib/model.js";
+import { shapeReviews, splitFindings, findingsTally, riskLevel, label, key, sizeText, age, checksText, evidenceText, approveAsk, startAsk, APPROVE_WIRED, lines, fitText } from "./lib/reviews.js";
 import { keyAction, clamp } from "./lib/keys.js";
-import { readReviews, ask, root } from "./lib/store.js";
+import { readReviews, ask, root, openReview, allOn, pickRail } from "./lib/store.js";
 
 const toast = (title, body) => notify({ title, body, level: "info", timeout: 3000 });
 
@@ -34,10 +35,28 @@ export default class FactoryReviews extends View {
     exec("open", [p.url]);
   }
 
+  // Under All factories a PR belongs to one factory, and approving or opening it acts on the
+  // shown one: switch to its factory (the rail's path) and let the person press again there.
+  elsewhere(p) {
+    if (!allOn() || !p?.factory) return false;
+    pickRail({ name: p.factory });
+    toast(`Switched to ${p.factory}`, `${label(p)} is its PR; do it again there.`);
+    return true;
+  }
+
   approve(p) {
+    if (this.elsewhere(p)) return;
     const a = approveAsk(p);
     if (a.error) return toast(a.error);
     if (!APPROVE_WIRED) return toast("Approving isn't wired yet", `${label(p)} stays as it is; approve it on GitHub (o) for now.`);
+    ask(a);
+  }
+
+  start(p, mode) {
+    if (this.elsewhere(p)) return;
+    const a = startAsk(p, mode);
+    if (a.error) return toast(a.error);
+    if (a.wait) return toast(a.done, "It starts by itself once it fits, if review.auto_start is on.");
     ask(a);
   }
 
@@ -46,8 +65,9 @@ export default class FactoryReviews extends View {
     if (!a) return;
     const p = all[this.at];
     if (a.kind === "move") this.at = clamp(this.at + a.delta, all.length);
-    else if (a.kind === "open") { if (p) { this.opened = key(p); this.noise = false; } }
+    else if (a.kind === "open") { if (p && !this.elsewhere(p)) openReview(key(p)); }
     else if (a.kind === "approve") this.approve(p);
+    else if (a.kind === "start") this.start(this.shown(all) ?? p, a.mode);
     else if (a.kind === "github") this.openOnGithub(this.shown(all) ?? p);
     else if (a.kind === "noise") this.noise = !this.noise;
     else return;
@@ -83,14 +103,19 @@ export default class FactoryReviews extends View {
         .child(fast
           ? div().size(8).flex_none().rounded_full().bg(t.done)
           : div().w(42).flex_none().py(1).rounded_full().border(1).border_color(LEVEL[lvl]).text_color(LEVEL[lvl]).text_size(11).text_center().child(lvl))
-        .child(div().flex_1().min_w_0().truncate().text_color(t.foreground).child(`${label(p)} ${p.title}`))
-        .child(div().w(330).flex_none().truncate().text_size(12).text_color(t.muted)
-          .child(fast ? `${p.author} · ${sizeText(p)} · ${checksText(p)}${p.evidence === "verified" ? " · evidence ✓" : ""}` : `${p.author} · ${sizeText(p)} · ${text(p)}`))
+        .child(div().id(`rv-${p.id ?? p.key ?? label(p)}`).flex_1().min_w_0().truncate().text_color(t.foreground).tooltip(`${label(p)} ${p.title}`).child(`${label(p)} ${p.title}`))
+        .when(!!p.factory, (el) => el.child(div().w(100).flex_none().truncate().text_size(12).text_color(t.muted).child(p.factory)))
+        .child(div().w(330).flex_none().truncate().text_size(12).text_color(fitText(p) ? t.blocked : t.muted)
+          .child(fitText(p) ? `${p.author} · ${fitText(p)}` : fast ? `${p.author} · ${sizeText(p)} · ${checksText(p)}${p.evidence === "verified" ? " · evidence ✓" : ""}` : `${p.author} · ${sizeText(p)} · ${text(p)}`))
         .child(fast
           ? div().id(`approve-${key(p)}`).w(64).flex_none().text_color(t.accent).text_size(12).text_right().hover((st) => st.text_color(t.foreground))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click((_e, cx) => { cx.stop_propagation(); this.approve(p); }).child("a approve")
-          : div().w(88).flex_none().text_size(12).text_right().text_color(t.muted).child(findingsTally(p)))
+          : p.ticket == null
+            ? div().id(`start-${key(p)}`).w(88).flex_none().text_color(t.accent).text_size(12).text_right().hover((st) => st.text_color(t.foreground))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => { cx.stop_propagation(); this.start(p, undefined); }).child(fitText(p) ? "v run anyway" : "v start")
+            : div().w(88).flex_none().text_size(12).text_right().text_color(t.muted).child(findingsTally(p)))
         .child(div().w(34).flex_none().text_size(12).text_right().text_color(t.dim).child(age(p.requested_at, now)));
     };
 
@@ -114,6 +139,7 @@ export default class FactoryReviews extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); this.openOnGithub(p); })
             .child(p.pending_review ? "Pending review on GitHub ↗  o" : "Open on GitHub ↗  o")))
         .child(div().text_size(12).text_color(t.dim).child(`${p.author} · ${lines(p)} lines (+${p.additions} −${p.deletions}) · asked ${age(p.requested_at, now)} ago · risk ${p.risk.score}: ${text(p)}`))
+        .when(!!fitText(p), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(`${fitText(p)} (estimate ${compact(p.budget.estimate)} tokens). Nothing starts on its own until it fits.`)))
         .when(!!p.summary, (el) => el.child(div().text_color(t.foreground).child(p.summary)))
         .child(v_flex().gap(6).pt(4)
           .children(mustFix.map((f) => finding(f, t.blocked, "must-fix")))
@@ -134,10 +160,10 @@ export default class FactoryReviews extends View {
     return v_flex().id("reviews").size_full().p(16).gap(6).bg(t.background).rounded(10).text_size(13).overflow_y_scroll()
       .track_focus(this.handle).on_mouse_down("left", () => this.handle.focus()).on_key_down((e, cx) => this.key(e, all, cx))
       .when(!!error, (el) => el.child(empty(error)))
-      .when(!doc && !error, (el) => el.child(empty("No reviews.json yet: the daemon writes it once it prepares reviews (M6).")))
+      .when(!doc && !error, (el) => el.child(empty("No reviews.json yet: the daemon writes it once it has polled the PRs waiting on you.")))
       .when(!!doc && !all.length, (el) => el.child(empty("Nothing waiting on you.")))
       .when(!!doc && !!all.length, (el) => el
-        .child(h_flex().gap(8).text_size(11.5).text_color(t.dim).child(div().flex_1()).child("j k · enter opens · a approve low-risk · o opens on GitHub"))
+        .child(h_flex().gap(8).text_size(11.5).text_color(t.dim).child(div().flex_1()).child("j k · enter opens · v start review · t story only · w wait · a approve low-risk · o opens on GitHub"))
         .when(fastLane.length > 0, (el2) => el2
           .child(section(`Low risk · gate: ${gate}`, gate === "auto" ? "the factory approves these as you" : "no pending comments, just approve"))
           .children(fastLane.map((p) => row(p, true))))

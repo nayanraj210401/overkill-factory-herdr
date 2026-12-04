@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setMeta, setRepo } from "./db.ts";
 import { advance, sh, startTicket, type Run } from "./runner.ts";
-import { watchPrs } from "./watch.ts";
+import { ciHistory, watchPrs } from "./watch.ts";
 import { judge } from "./comments.ts";
 import { setAway } from "./away.ts";
 
@@ -43,7 +43,7 @@ function setup() {
   advance(db, { dir, repo, id: 7, run, now: "2026-11-21T10:10:00Z" }); // implement → verify → pr: PR #42 opens, checked at 10:10
   const watch = (now: string, logs: string[] = []) => watchPrs(db, { dir, repo, me: "pat", run, now, log: (s) => logs.push(s) });
   const ticket = () => db.query("SELECT * FROM ticket_lead WHERE id = 7").get() as any;
-  return { db, dir, repo, gh, watch, ticket, set: (p: any, i: any[] = []) => { pr = p; inline = i; }, down: (v: boolean) => { fail = v; } };
+  return { db, dir, repo, gh, run, watch, ticket, set: (p: any, i: any[] = []) => { pr = p; inline = i; }, down: (v: boolean) => { fail = v; } };
 }
 
 test("new review comments go to REVIEW.md and send the PR back, yours included; the factory's own posts and ones already seen don't", () => {
@@ -160,4 +160,54 @@ test("watching records what GitHub says of the PR: open, draft, then merged", ()
   a.set({ state: "MERGED", comments: [], reviews: [] });
   a.watch("2026-11-21T10:33:00Z");
   expect(a.db.query("SELECT pr_state FROM ticket_repos WHERE ticket = 7").get()).toEqual({ pr_state: "merged" });
+});
+
+test("each poll keeps the PR's checks as history; factory ci reads them on demand and the same instant stores once", () => {
+  const { db, watch, ticket, set, run } = setup();
+  const checks = db.query("SELECT name, conclusion, at FROM ci_checks WHERE ticket = 7 ORDER BY id");
+  set({ state: "OPEN", comments: [], reviews: [], statusCheckRollup: [{ name: "build", conclusion: "SUCCESS" }, { name: "test", conclusion: "FAILURE" }] });
+  watch("2026-11-21T10:30:00Z");
+  watch("2026-11-21T10:40:00Z");
+  expect(checks.all()).toEqual([
+    { name: "build", conclusion: "pass", at: "2026-11-21T10:30:00Z" }, { name: "test", conclusion: "fail", at: "2026-11-21T10:30:00Z" },
+    { name: "build", conclusion: "pass", at: "2026-11-21T10:40:00Z" }, { name: "test", conclusion: "fail", at: "2026-11-21T10:40:00Z" },
+  ]);
+  expect(ticket()).toMatchObject({ pr_ci: "fail", pr_ci_fail: "test" });
+  set({ state: "OPEN", comments: [], reviews: [], statusCheckRollup: [{ name: "build", conclusion: "SUCCESS" }, { name: "test", conclusion: "SUCCESS" }] });
+  const got = ciHistory(db, { run, now: "2026-11-21T10:50:00Z", ticket: 7 });
+  expect(got).toMatchObject([{ ticket: 7, pr: 42, ci: "pass" }]);
+  ciHistory(db, { run, now: "2026-11-21T10:50:00Z" });
+  expect(checks.all().length).toBe(6);
+  expect(ticket()).toMatchObject({ pr_ci: "pass", pr_ci_fail: null });
+});
+
+test("a conflicting PR goes back to the fix stage with a rebase note; after three tries it parks", () => {
+  const { db, watch, ticket, set, dir } = setup();
+  set({ state: "OPEN", mergeable: "CONFLICTING", comments: [], reviews: [] });
+  expect(watch("2026-11-21T10:30:00Z")).toEqual([{ id: 7, event: "merge conflicts" }]);
+  expect(readFileSync(join(dir, "tickets/7/REVIEW.md"), "utf8")).toContain("Rebase this branch");
+  expect(ticket().state).not.toBe("ready");
+  // UNKNOWN (GitHub still computing) is not a conflict.
+  set({ state: "OPEN", mergeable: "UNKNOWN", comments: [], reviews: [] });
+  db.query("UPDATE tickets SET state = 'ready' WHERE id = 7").run();
+  expect(watch("2026-11-21T10:40:00Z")).toEqual([]);
+  set({ state: "OPEN", mergeable: "CONFLICTING", comments: [], reviews: [] });
+  for (const t of ["10:50", "11:00"]) { db.query("UPDATE tickets SET state = 'ready' WHERE id = 7").run(); watch(`2026-11-21T${t}:00Z`); }
+  db.query("UPDATE tickets SET state = 'ready' WHERE id = 7").run();
+  expect(watch("2026-11-21T11:10:00Z")).toEqual([{ id: 7, event: "merge conflicts, parked" }]);
+  expect(ticket().state).toBe("parked");
+});
+
+test("recovery on: a conflicting PR goes back with a merge note and its own cap, then parks with ONE note", () => {
+  const { db, watch, ticket, set, dir, repo } = setup();
+  writeFileSync(join(repo, ".factory/factory.yaml"), 'name: t\nquality_floor: ["true"]\nready: [template]\nrecovery:\n  enabled: on\n  max_attempts: 2\n');
+  set({ state: "OPEN", mergeable: "CONFLICTING", comments: [], reviews: [] });
+  expect(watch("2026-11-21T10:30:00Z")).toEqual([{ id: 7, event: "merge conflicts" }]);
+  expect(readFileSync(join(dir, "tickets/7/REVIEW.md"), "utf8")).toContain("git merge");
+  db.query("UPDATE tickets SET state = 'ready' WHERE id = 7").run();
+  watch("2026-11-21T10:40:00Z");
+  db.query("UPDATE tickets SET state = 'ready' WHERE id = 7").run();
+  expect(watch("2026-11-21T10:50:00Z")).toEqual([{ id: 7, event: "merge conflicts, parked" }]);
+  expect(ticket().state).toBe("parked");
+  expect(db.query("SELECT COUNT(*) AS n FROM asks WHERE to_agent = 'overwatch'").get()).toEqual({ n: 1 });
 });

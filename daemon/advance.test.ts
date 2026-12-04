@@ -1,9 +1,9 @@
 import { test, expect } from "bun:test";
-import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { open, setMeta, setRepo } from "./db.ts";
-import { advance, runCheck, sh, startTicket, type Run } from "./runner.ts";
+import { advance, settleOutput, runCheck, sh, startTicket, type Run } from "./runner.ts";
 import { watchSessions } from "./cli.ts";
 import { recordVerdict } from "./ready.ts";
 import { existsSync, readFileSync } from "node:fs";
@@ -104,7 +104,8 @@ test("the daemon advances a ticket whose agent's terminal exited", () => {
   const logs: string[] = [];
   const p = { dir, db: join(dir, "factory.db"), status: join(dir, "status.json") };
   let gets = 0;
-  const hc: Run = (argv) => argv[1] === "get" ? (gets++, { code: 0, out: '{"exit_code":0}' }) : argv[0] === "hc" && argv[1] === "read" ? { code: 0, out: "" } : argv[1] === "run" ? { code: 0, out: '{"address":"t9"}' } : argv[0] === "gh" ? { code: 0, out: "{\"state\":\"OPEN\",\"body\":\"\",\"assignees\":[]}" } : sh(argv);
+  const hc: Run = (argv) => argv[1] === "get" ? (gets++, { code: 0, out: '{"exit_code":0}' }) : argv[0] === "hc" && argv[1] === "read" ? { code: 0, out: "" } : argv[1] === "run" ? { code: 0, out: '{"address":"t9"}' } : argv[0] === "gh" ? (argv[2] === "list" ? { code: 0, out: "[]" } : argv[1] === "api" ? { code: 0, out: argv[2]?.startsWith("user/teams") ? "[]" : "you" } : { code: 0, out: "{\"state\":\"OPEN\",\"body\":\"\",\"assignees\":[]}" }) : sh(argv);
+  writeFileSync(join(dir, "tickets/7/INTENT.md"), "intent\n");
   watchSessions(db, p, hc, (s) => logs.push(s));
   expect(gets).toBe(1);
   expect(logs[0]).toBe("factory: #7's agent in t1 finished; advanced");
@@ -142,4 +143,46 @@ test("the evidence check runs the quality floor itself, and its own earlier fail
     { check_name: "bun test", result: "FAIL" }, { check_name: "evidence", result: "FAIL" },
     { check_name: "bun test", result: "PASS" }, { check_name: "evidence", result: "PASS" },
   ]);
+});
+
+test("an agent stage with no output file retries once, then goes on with a DEGRADED placeholder; nothing parks or asks the person", () => {
+  const { dir, repo, db, ticket, run, started } = setup();
+  const settle = () => settleOutput(db, { dir, repo, id: 7, run });
+  const intent = join(dir, "tickets", "7", "INTENT.md");
+  expect(ticket().stage).toBe("spec");
+  rmSync(intent, { force: true });
+  expect(settle()).toBe("retried");                       // a fresh session of the same stage
+  expect(started).toEqual(["spec", "spec"]);
+  expect(ticket()).toMatchObject({ state: "running", stage: "spec" });
+  expect(settle()).toBe("degraded");                      // still none: placeholder, go on
+  expect(readFileSync(intent, "utf8")).toContain("DEGRADED");
+  expect(settle()).toBe("ok");
+  const events = db.query("SELECT kind FROM ticket_events WHERE kind IN ('output-retry', 'output-degraded') ORDER BY id").all();
+  expect(events).toEqual([{ kind: "output-retry" }, { kind: "output-degraded" }]);
+  // one distinct problem, counted, filed once to the maintainer and the learner
+  expect(db.query("SELECT kind, count, routed_to FROM factory_problems").all()).toEqual([{ kind: "no-output", count: 2, routed_to: '["maintainer","learner"]' }]);
+  expect(db.query("SELECT to_agent FROM asks ORDER BY id").all()).toEqual([{ to_agent: "maintainer" }, { to_agent: "learner" }]);
+});
+
+test("a failed check says why it went back; a second stage-done on an ended stage changes nothing", () => {
+  const { step, evidence, verdict, db, dir, repo, run } = setup();
+  step(); step(); // plan, implement
+  evidence("C1", "FAIL");
+  expect(step().why).toBe("evidence check failed: 1 failing: fix it, then run stage-done");
+  evidence("C1", "PASS");
+  step(); verdict("holdout", "PASS"); step(); verdict("review", "PASS"); step(); // holdout, review, pr agent
+  expect(step()).toMatchObject({ stage: "pr", waiting: true }); // no PR.md: the pr stage waits
+  const rows = () => (db.query("SELECT COUNT(*) AS n FROM ticket_events").get() as any).n;
+  const before = rows();
+  expect(advance(db, { dir, repo, id: 7, run, again: true })).toMatchObject({ stage: "pr", waiting: true, why: expect.stringContaining("evidence: older than the last commit") });
+  expect(rows()).toBe(before);
+});
+
+test("a stage-done from an agent whose stage is over leaves the ticket's new stage alone", () => {
+  const { step, db, dir, repo, run } = setup();
+  step(); // plan -> implement
+  const before = db.query("SELECT stage FROM ticket_lead WHERE id = 7").get();
+  const r = advance(db, { dir, repo, id: 7, run, again: true, from: "nonesuch" });
+  expect(r).toMatchObject({ waiting: true, why: expect.stringContaining("nonesuch is already done") });
+  expect(db.query("SELECT stage FROM ticket_lead WHERE id = 7").get()).toEqual(before);
 });

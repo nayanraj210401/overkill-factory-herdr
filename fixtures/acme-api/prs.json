@@ -1,0 +1,255 @@
+{
+  "version": 1,
+  "generated_at": "2026-11-21T10:00:00Z",
+  "source": "fixture",
+  "prs": [
+    {
+      "repo": "acme/api",
+      "number": 58,
+      "title": "Migrate railway.json to config-as-code before 2026-12-01",
+      "state": "open",
+      "ci": "pass",
+      "author": "nayanraj210401",
+      "bot": false,
+      "group": "authored",
+      "ticket": 10000,
+      "labels": [
+        "factory"
+      ],
+      "created_at": "2026-11-21T08:50:00Z",
+      "updated_at": "2026-11-21T09:56:00Z",
+      "ready": {
+        "passed": 6,
+        "total": 6
+      },
+      "head": "factory/10000-railway-config",
+      "additions": 31,
+      "deletions": 18,
+      "files": 5,
+      "body": "Runs `railway config migrate` and keeps the healthcheck and restart settings the same.\n\n- `railway.json` is replaced by `railway.toml`.\n- A test reads the TOML and checks `/health`, the 30s timeout and 3 restarts.",
+      "timeline": [
+        {
+          "at": "2026-11-21T09:56:00Z",
+          "kind": "ok",
+          "text": "**PR opened** \u00b7 all 6 ready rules passed"
+        },
+        {
+          "at": "2026-11-21T09:51:00Z",
+          "kind": "info",
+          "text": "**checker** verified evidence"
+        },
+        {
+          "at": "2026-11-21T09:29:00Z",
+          "kind": "info",
+          "text": "**builder** finished slice 2 of 2"
+        },
+        {
+          "at": "2026-11-21T09:02:00Z",
+          "kind": "info",
+          "text": "**triage** groomed #10000 into 2 slices"
+        }
+      ],
+      "url": "https://github.com/acme/api/pull/58"
+    },
+    {
+      "repo": "acme/api",
+      "number": 52,
+      "title": "Bump deps",
+      "state": "open",
+      "ci": "pass",
+      "author": "nayanraj210401",
+      "bot": false,
+      "group": "authored",
+      "ticket": 409,
+      "labels": [
+        "factory",
+        "deps"
+      ],
+      "created_at": "2026-11-21T08:30:00Z",
+      "updated_at": "2026-11-21T09:00:00Z",
+      "ready": {
+        "passed": 6,
+        "total": 6
+      },
+      "head": "factory/409-bump-deps",
+      "additions": 14,
+      "deletions": 14,
+      "files": 2,
+      "body": "Bumps `hono` to 4.6.3 and `zod` to 3.24.1.",
+      "timeline": [
+        {
+          "at": "2026-11-21T09:00:00Z",
+          "kind": "ok",
+          "text": "**PR opened** \u00b7 all 6 ready rules passed"
+        }
+      ],
+      "url": "https://github.com/acme/api/pull/52"
+    },
+    {
+      "repo": "acme/api",
+      "number": 55,
+      "title": "Rate-limit login",
+      "state": "draft",
+      "ci": "running",
+      "author": "nayanraj210401",
+      "bot": false,
+      "group": "authored",
+      "ticket": 412,
+      "labels": [
+        "factory",
+        "wip"
+      ],
+      "created_at": "2026-11-21T09:10:00Z",
+      "updated_at": "2026-11-21T09:48:00Z",
+      "ready": {
+        "passed": 2,
+        "total": 6
+      },
+      "head": "factory/412-rate-limit",
+      "additions": 62,
+      "deletions": 3,
+      "files": 2,
+      "body": "Draft while the builder is on slice 2 of 3.",
+      "timeline": [
+        {
+          "at": "2026-11-21T09:48:00Z",
+          "kind": "info",
+          "text": "**builder** started slice 2 of 3"
+        },
+        {
+          "at": "2026-11-21T09:20:00Z",
+          "kind": "info",
+          "text": "**builder** finished slice 1"
+        }
+      ],
+      "url": "https://github.com/acme/api/pull/55"
+    },
+    {
+      "repo": "acme/api",
+      "number": 49,
+      "title": "Export API",
+      "state": "conflict",
+      "ci": "fail",
+      "author": "nayanraj210401",
+      "bot": false,
+      "group": "authored",
+      "ticket": 425,
+      "labels": [
+        "factory",
+        "parked"
+      ],
+      "created_at": "2026-11-21T05:00:00Z",
+      "updated_at": "2026-11-21T07:00:00Z",
+      "ready": {
+        "passed": 4,
+        "total": 6
+      },
+      "head": "factory/425-export-api",
+      "additions": 120,
+      "deletions": 2,
+      "files": 3,
+      "body": "Verify failed three times: exporting over 10k rows times out.",
+      "timeline": [
+        {
+          "at": "2026-11-21T07:00:00Z",
+          "kind": "bad",
+          "text": "**checker** verify failed, retries used up \u00b7 parked"
+        },
+        {
+          "at": "2026-11-21T06:00:00Z",
+          "kind": "info",
+          "text": "**builder** finished implement"
+        }
+      ],
+      "url": "https://github.com/acme/api/pull/49"
+    },
+    {
+      "repo": "acme/api",
+      "number": 47,
+      "title": "Fix typo in CONTRIBUTING",
+      "state": "open",
+      "ci": "pass",
+      "author": "nayanraj210401",
+      "bot": false,
+      "group": "authored",
+      "ticket": null,
+      "labels": [],
+      "created_at": "2026-11-19T09:40:00Z",
+      "updated_at": "2026-11-19T10:00:00Z",
+      "ready": null,
+      "head": "nayan/typo-contributing",
+      "additions": 1,
+      "deletions": 1,
+      "files": 1,
+      "body": null,
+      "timeline": [
+        {
+          "at": "2026-11-19T10:00:00Z",
+          "kind": "info",
+          "text": "**nayanraj210401** opened this PR"
+        }
+      ],
+      "url": "https://github.com/acme/api/pull/47"
+    },
+    {
+      "repo": "acme/api",
+      "number": 44,
+      "title": "Add retry with backoff to the booking client",
+      "state": "open",
+      "ci": "pass",
+      "author": "asha-dev",
+      "bot": false,
+      "group": "review",
+      "ticket": null,
+      "labels": [
+        "needs-review"
+      ],
+      "created_at": "2026-11-20T09:00:00Z",
+      "updated_at": "2026-11-20T10:00:00Z",
+      "ready": null,
+      "head": "asha/booking-retry",
+      "additions": 73,
+      "deletions": 9,
+      "files": 4,
+      "body": "Retries 5xx from the booking API three times with jittered backoff.",
+      "timeline": [
+        {
+          "at": "2026-11-20T10:00:00Z",
+          "kind": "info",
+          "text": "**asha-dev** requested your review"
+        }
+      ],
+      "url": "https://github.com/acme/api/pull/44"
+    },
+    {
+      "repo": "acme/api",
+      "number": 51,
+      "title": "chore(deps): bump undici from 6.19 to 6.21",
+      "state": "open",
+      "ci": "pass",
+      "author": "dependabot",
+      "bot": true,
+      "group": "other",
+      "ticket": null,
+      "labels": [
+        "dependencies"
+      ],
+      "created_at": "2026-11-16T08:20:00Z",
+      "updated_at": "2026-11-16T10:00:00Z",
+      "ready": null,
+      "head": "dependabot/undici-6.21",
+      "additions": 3,
+      "deletions": 3,
+      "files": 2,
+      "body": "Bumps undici.",
+      "timeline": [
+        {
+          "at": "2026-11-16T10:00:00Z",
+          "kind": "info",
+          "text": "**dependabot** opened this PR"
+        }
+      ],
+      "url": "https://github.com/acme/api/pull/51"
+    }
+  ]
+}

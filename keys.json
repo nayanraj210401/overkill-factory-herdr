@@ -4,11 +4,17 @@
   },
   "layout:factory": {
     "cmd-shift-f": "layout.switch:main",
-    "cmd-o": "factory-config.open",
+    "cmd-o": "factory-header.open",
     "cmd-alt-1": "factory-ticket.tab-1",
     "cmd-alt-2": "factory-ticket.tab-2",
     "cmd-alt-3": "factory-ticket.tab-3",
     "cmd-alt-4": "factory-ticket.tab-4",
+    "cmd-alt-5": "factory-ticket.tab-5",
+    "cmd-alt-6": "factory-ticket.tab-6",
+    "cmd-alt-7": "factory-ticket.view-overview",
+    "cmd-alt-8": "factory-ticket.view-chat",
+    "cmd-alt-9": "factory-ticket.view-diff",
+    "cmd-alt-0": "factory-ticket.chat-panel",
     "cmd-1": {
       "command": "layout.select",
       "args": {
@@ -27,36 +33,77 @@
       "command": "layout.select",
       "args": {
         "stack": "pages",
-        "child": "reviews"
+        "child": "prs"
+      }
+    },
+    "cmd--": {
+      "command": "layout.select",
+      "args": {
+        "stack": "pages",
+        "child": "issues"
       }
     },
     "cmd-4": {
       "command": "layout.select",
       "args": {
         "stack": "pages",
-        "child": "overwatch"
+        "child": "reviews"
       }
     },
     "cmd-5": {
       "command": "layout.select",
       "args": {
         "stack": "pages",
-        "child": "blueprint"
+        "child": "overwatch"
       }
     },
     "cmd-6": {
       "command": "layout.select",
       "args": {
         "stack": "pages",
-        "child": "metrics"
+        "child": "blueprint"
       }
     },
     "cmd-7": {
       "command": "layout.select",
       "args": {
         "stack": "pages",
+        "child": "metrics"
+      }
+    },
+    "cmd-8": {
+      "command": "layout.select",
+      "args": {
+        "stack": "pages",
+        "child": "repo-config"
+      }
+    },
+    "cmd-9": {
+      "command": "layout.select",
+      "args": {
+        "stack": "pages",
         "child": "config"
       }
-    }
+    },
+    "cmd-0": {
+      "command": "layout.select",
+      "args": {
+        "stack": "pages",
+        "child": "inbox"
+      }
+    },
+    "cmd-k": "mod.open:factory-picker",
+    "cmd-j": "factory-chrome.needs-next",
+    "cmd-shift-j": "factory-chrome.needs-prev",
+    "cmd-g a": "factory-tickets.rail-all",
+    "cmd-g 1": "factory-tickets.rail-1",
+    "cmd-g 2": "factory-tickets.rail-2",
+    "cmd-g 3": "factory-tickets.rail-3",
+    "cmd-g 4": "factory-tickets.rail-4",
+    "cmd-g 5": "factory-tickets.rail-5",
+    "cmd-g 6": "factory-tickets.rail-6",
+    "cmd-g 7": "factory-tickets.rail-7",
+    "cmd-g 8": "factory-tickets.rail-8",
+    "cmd-g 9": "factory-tickets.rail-9"
   }
 }
