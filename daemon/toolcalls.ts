@@ -4,7 +4,7 @@
 // tools, how big their outputs, which calls repeat, and which runs of calls a script could batch.
 import type { Database } from "bun:sqlite";
 
-export type ToolCall = { id: string; at: string; tool: string; input: string; inputBytes: number; outputBytes: number; error: boolean };
+export type ToolCall = { id: string; at: string; tool: string; input: string; inputBytes: number; outputBytes: number; error: boolean; absent?: { kind: string; needsPerson: boolean; text: string } };
 
 const PREVIEW = 300;
 const flat = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, PREVIEW);
@@ -22,6 +22,14 @@ const sizeOf = (c: unknown): number =>
 
 // A call without a result yet (still running) has outputBytes 0; the next scan of the transcript
 // fills it in, since rows are keyed by the call's id.
+// A transcript tool_result error that says a tool or skill isn't there, or that the login is gone.
+const ABSENT = /\b(no such tool|unknown (tool|skill)|(tool|skill)[^\n]{0,60}(not found|not available|doesn't exist|does not exist))\b/i;
+const LOGIN = /\b(not logged in|please run \/login|invalid api key|authentication[_ ]error|oauth token has expired)\b/i;
+export function absentOf(text: string): { kind: string; needsPerson: boolean } | null {
+  if (LOGIN.test(text)) return { kind: "login", needsPerson: true };
+  return ABSENT.test(text) ? { kind: "tool", needsPerson: false } : null;
+}
+
 export function parseToolCalls(text: string): ToolCall[] {
   const calls = new Map<string, ToolCall>();
   for (const line of text.split("\n")) {
@@ -37,6 +45,9 @@ export function parseToolCalls(text: string): ToolCall[] {
         const c = calls.get(b.tool_use_id)!;
         c.outputBytes = sizeOf(b.content);
         c.error = b.is_error === true;
+        const text = c.error ? (typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((x: any) => x?.text ?? "").join(" ") : "") : "";
+        const found = text ? absentOf(text) : null;
+        if (found) c.absent = { ...found, text: text.slice(0, 300) };
       }
     }
   }

@@ -66,3 +66,37 @@ test("withSwitch sets only the top-level key: a nested one of the same name and 
   expect(withSwitch("a: 1", "V2_UI", false)).toBe("a: 1\nV2_UI: false\n");
   expect(withSwitch("V2_UI:   true#why\nb: 2\n", "V2_UI", false)).toBe("V2_UI: false#why\nb: 2\n");
 });
+
+test("factory config set ticket_lead.enabled edits the lead repo's factory.yaml in place and status.json follows", () => {
+  const { home, repo } = account("V2_UI: false\n");
+  const file = join(repo, ".factory/factory.yaml");
+  mkdirSync(join(home, "one"));
+  const db = openDb(paths("one").db);
+  setRepo(db, { slug: "acme/one", path: repo, lead: true });
+  writeStatus(db, paths("one").status);
+  db.close();
+  const out: string[] = [];
+  const run = (...a: string[]) => main([...a, "--name", "one"], (s) => out.push(s));
+  const lead = () => JSON.parse(readFileSync(paths("one").status, "utf8")).ticket_lead?.enabled;
+  expect(lead()).toBe(false);
+
+  run("config", "set", "ticket_lead.enabled", "on"); // no block yet: one is added
+  expect(readFileSync(file, "utf8")).toBe("name: t\nticket_lead:\n  enabled: on\n");
+  expect(lead()).toBe(true);
+  run("config", "get", "ticket_lead", "--json");
+  expect(JSON.parse(out.at(-1)!)).toMatchObject({ enabled: true, idle_minutes: 10, lead_cap: 0.1 });
+
+  writeFileSync(file, "name: t   # mine\nticket_lead:\n  idle_minutes: 5   # quick\n  enabled: on   # why\nmerge: human\n");
+  run("config", "set", "ticket_lead.enabled", "off");
+  expect(readFileSync(file, "utf8")).toBe("name: t   # mine\nticket_lead:\n  idle_minutes: 5   # quick\n  enabled: off   # why\nmerge: human\n");
+  expect(lead()).toBe(false);
+
+  writeFileSync(file, "name: t\nticket_lead: { idle_minutes: 5, enabled: off }\n");
+  run("config", "set", "ticket_lead.enabled", "on");
+  expect(readFileSync(file, "utf8")).toBe("name: t\nticket_lead: { idle_minutes: 5, enabled: on }\n");
+  writeFileSync(file, "name: t\nticket_lead: { idle_minutes: 5 }\n");
+  run("config", "set", "ticket_lead.enabled", "on");
+  expect(readFileSync(file, "utf8")).toBe("name: t\nticket_lead: { enabled: on, idle_minutes: 5 }\n");
+
+  expect(() => run("config", "set", "ticket_lead.enabled", "maybe")).toThrow();
+});
