@@ -15,7 +15,9 @@ export type Hit = { stop: (typeof STOPS)[number] | "factory-local"; reason: stri
 // `local`: a global agent's session (Overwatch, the maintainer). Factory changes are local
 // files, so it never pushes, opens or edits a PR, or commits; `app` is the factory app's own
 // checkout, where a look change may be committed on a local branch (and still never pushed).
-export type Guard = { stops: string[]; roots: string[]; cwd: string; local?: { app: string | null } };
+// `lead`: the repo's ticket lead drives, so agents push their branch and open the PR themselves; only a
+// push to the default branch (`defaults`, with `branch` giving the branch checked out in a folder) stops.
+export type Guard = { stops: string[]; roots: string[]; cwd: string; local?: { app: string | null }; lead?: { defaults: string[]; branch: (dir: string) => string | null } };
 
 export const SECRETS: [RegExp, string][] = [
   [/AKIA[0-9A-Z]{16}/, "an AWS access key"],
@@ -42,6 +44,27 @@ function gitCall(args: string[], cwd: string) {
     return { sub: a, dir };
   }
   return { sub: undefined, dir };
+}
+
+// The push a lead-driven agent may not make: one that lands on the default branch. `git push` with no
+// refspec pushes the current branch, so it counts when that branch is the default.
+function pushesDefault(args: string[], g: Guard, lead: NonNullable<Guard["lead"]>) {
+  const { dir } = gitCall(args, g.cwd);
+  const cur = lead.branch(dir);
+  const at = args.findIndex((a) => a === "push");
+  const rest = args.slice(at + 1);
+  if (rest.some((a) => a === "--all" || a === "--mirror")) return true;
+  const pos: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    if (["-o", "--push-option", "--repo", "--receive-pack", "--exec"].includes(rest[i])) { i++; continue; }
+    if (!rest[i].startsWith("-")) pos.push(rest[i]);
+  }
+  const specs = pos.slice(1);
+  if (!specs.length) return cur != null && lead.defaults.includes(cur);
+  return specs.some((sp) => {
+    const dst = (sp.includes(":") ? sp.split(":").pop()! : sp).replace(/^\+/, "").replace(/^refs\/heads\//, "");
+    return (dst === "HEAD" || dst === "@" ? cur != null && lead.defaults.includes(cur) : lead.defaults.includes(dst));
+  });
 }
 
 const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
@@ -83,7 +106,8 @@ function bashHit(cmd: string, g: Guard): Hit | null {
     const pos = args.filter((a) => !a.startsWith("-")); // `git -C dir push` is rare; the first word after git's flags is the subcommand
     const sub = prog === "git" ? pos[0] : undefined;
     if (on("push-to-main")) {
-      if (sub === "push") return stop("push-to-main", "agents don't push; the daemon opens the PR");
+      if (sub === "push" && !g.lead) return stop("push-to-main", "agents don't push; the daemon opens the PR");
+      if (sub === "push" && g.lead && pushesDefault(args, g, g.lead)) return stop("push-to-main", "never push to the default branch: push your branch and open a PR");
       if (prog === "gh" && pos[0] === "pr" && pos[1] === "merge") return stop("push-to-main", "agents don't merge PRs; you do");
     }
     if (on("destructive-commands")) {
@@ -128,14 +152,17 @@ export function guardHit(tool: string, input: Record<string, any>, g: Guard): Hi
 
 // The settings JSON a worker's `claude` takes with --settings. No listed stops, no hook.
 // `local`: a global agent's session, which always gets the hook (see Guard).
-export function guardSettings(o: { stops: string[]; roots: string[]; log: string; script?: string; bun?: string; local?: { app: string | null } }) {
+export function guardSettings(o: { stops: string[]; roots: string[]; log: string; script?: string; bun?: string; local?: { app: string | null }; lead?: boolean }) {
   const stops = o.stops.filter((s) => (STOPS as readonly string[]).includes(s));
   if (!stops.length && !o.local) return null;
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
   const command = [q(o.bun ?? process.execPath), q(o.script ?? import.meta.path), "--stops", q(stops.join(",")), "--roots", q(o.roots.join(":")), "--log", q(o.log),
-    ...(o.local ? ["--local", q(o.local.app ?? "")] : [])].join(" ");
+    ...(o.local ? ["--local", q(o.local.app ?? "")] : []), ...(o.lead ? ["--lead"] : [])].join(" ");
   return JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit", hooks: [{ type: "command", command }] }] } });
 }
+
+// The branches no lead-driven agent pushes to: what origin/HEAD says ("origin/main"), and the usual names.
+export const defaultBranches = (originHead: string | null) => [...new Set([originHead?.replace(/^origin\//, ""), "main", "master", "develop"].filter((b): b is string => !!b))];
 
 export const hardStopLog = (dir: string, id: number) => join(dir, "tickets", String(id), "hard-stops.jsonl");
 export const hasHardStop = (log: string) => existsSync(log);
@@ -153,7 +180,12 @@ if (import.meta.main) {
   const arg = (n: string) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? "" : process.argv[i + 1] ?? ""; };
   const event = JSON.parse(await Bun.stdin.text());
   const local = process.argv.includes("--local") ? { app: arg("local") || null } : undefined;
-  const g: Guard = { stops: arg("stops").split(",").filter(Boolean), roots: arg("roots").split(":").filter(Boolean), cwd: event.cwd ?? process.cwd(), local };
+  const git = (dir: string, ...a: string[]) => { try { const r = Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "pipe", stderr: "ignore" }); return r.exitCode === 0 ? r.stdout.toString().trim() : null; } catch { return null; } };
+  const cwd = event.cwd ?? process.cwd();
+  const lead: Guard["lead"] = process.argv.includes("--lead")
+    ? { defaults: defaultBranches(git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")), branch: (d) => git(d, "symbolic-ref", "--short", "HEAD") }
+    : undefined;
+  const g: Guard = { stops: arg("stops").split(",").filter(Boolean), roots: arg("roots").split(":").filter(Boolean), cwd, local, lead };
   const hit = guardHit(event.tool_name, event.tool_input ?? {}, g);
   if (hit) {
     mkdirSync(dirname(arg("log")), { recursive: true });

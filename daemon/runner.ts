@@ -15,6 +15,7 @@ import { answerQuestions, finishGrooming } from "./groom.ts";
 import { commentGate } from "./comments.ts";
 import { getMeta, mergeOrder, repoOf, setMeta, setWork, ticketRepos } from "./db.ts";
 import { budgetCap, forbiddenTouched } from "./away.ts";
+import { leadDrives } from "./lead.ts";
 import { STOPS, guardSettings, hardStopLog, takeHardStop } from "./guard.ts";
 import { withHandoffHook } from "./handoff-hook.ts";
 import { budgetUse, roundUse, startHold } from "./budget.ts";
@@ -243,7 +244,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   const repos = ticketRepos(db, o.id);
   // Hard stops factory.yaml lists (all four when it lists none) are enforced by a hook on the worker's tool calls;
   // the handoff hook joins it in the same settings file (Claude Code takes one --settings).
-  const guard = guardSettings({ stops: readFactory(o.repo).hard_stops ?? [...STOPS], roots: [...repos.flatMap((r) => r.worktree ?? []), join(o.dir, "tickets", String(o.id))], log: hardStopLog(o.dir, o.id) });
+  const guard = guardSettings({ stops: readFactory(o.repo).hard_stops ?? [...STOPS], roots: [...repos.flatMap((r) => r.worktree ?? []), join(o.dir, "tickets", String(o.id))], log: hardStopLog(o.dir, o.id), lead: leadDrives(o.repo) });
   const folder = join(o.dir, "tickets", String(o.id));
   const intent = existsSync(join(folder, "INTENT.md")) ? readFileSync(join(folder, "INTENT.md"), "utf8") : "";
   const lessons = lessonsFor(db, ticketPaths({ repos, intent, run: o.run }), o.now).map((l) => `(${l.area}) ${l.text}`);
