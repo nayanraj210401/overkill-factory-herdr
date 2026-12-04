@@ -40,7 +40,7 @@ export default class FactoryMenu extends View {
         const on = p.id === active;
         const n = p.id === "reviews" ? waiting : p.id === "prs" ? badgeCount(this.prs) : p.id === "inbox" ? inboxCount(s, this.reviews) : 0;
         const badge = n > 0 ? String(n) : null;
-        const dim = needsOne(p.id, all); // Blueprint and Repo config are per factory: under All they ask which one
+        const dim = needsOne(p.id, all); // Blueprint is per factory: under All it asks which one
         return h_flex().id(`page-${p.id}`).h(28).px(8).gap(9).items_center().rounded(7).cursor_pointer()
           .bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted).when(dim, (el) => el.opacity(0.6))
           .hover((s) => s.bg(t.hover).text_color(t.foreground))

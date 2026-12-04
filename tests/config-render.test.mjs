@@ -5,7 +5,7 @@ import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
 
-// The Config page's real render() against tests/fake-gpui.mjs: the header, the two cards, the tabs,
+// The Settings page's real render() against tests/fake-gpui.mjs: the header, the two cards, the tabs,
 // and the schema-driven Settings tab (the shipped schema, and a fixture that has every control type).
 const FAKE = pathToFileURL("tests/fake-gpui.mjs").href;
 const LIB = pathToFileURL("lib/").href;
@@ -18,14 +18,16 @@ registerHooks({
     return next(spec, ctx);
   },
 });
-const { fake, cx, find } = await import(FAKE);
+const { fake, cx, find, layoutWidths } = await import(FAKE);
 const { default: FactoryConfig } = await import("../mods/factory-config/main.js");
 
 const deep = (el) => (typeof el !== "object" ? String(el) : (el.node ?? el).kids.map(deep).join(" "));
 const status = JSON.parse(readFileSync("fixtures/acme-api/status.json", "utf8"));
 const asks = [{ id: 5, from: "overwatch", to: "triager", text: "Do not split again", ticket: 10001 }, { id: 12, from: "overwatch", to: "babysitter", text: "Watch every PR", delivered: true }];
 
+const SCOPE = "factory.settings-scope";
 function draw(prep = () => {}) {
+  fake.shared = {};
   fake.status = { ...structuredClone(status), asks, claude: { path: "/b/claude", why: "newest", found: [{ path: "/a/claude", version: "2.1.1" }, { path: "/b/claude", version: "2.1.3" }] } };
   const v = new FactoryConfig();
   v.init({}, cx);
@@ -39,7 +41,8 @@ test("header, both cards and the three tabs with counts; the old banner is gone"
   const { ids, words } = draw();
   for (const id of ["ask-maintainer", "daemon", "updates", "config-tabs", "tab-settings", "tab-files", "tab-notes"]) assert.ok(ids.has(id), id);
   assert.ok(!ids.has("maintainer-line"));
-  assert.match(words, /Config/);
+  assert.match(words, /Settings/);
+  assert.doesNotMatch(words, /Config\b/);
   assert.match(words, /Pending notes 2/);
   assert.match(words, /Files 0/);
 });
@@ -117,4 +120,107 @@ test("Updates card: check, details toggle, and the details open on demand", () =
   const open = draw((v) => { v.detailsOpen = true; });
   assert.ok(open.ids.has("updates-details"));
   assert.match(open.words, /INSTALLED/);
+});
+
+// ---- the repo scope of the same page
+
+const REPOS = [{ slug: "acme/api", path: "/x/api", lead: true }, { slug: "acme/web", path: "/x/web", lead: false }];
+const yaml = readFileSync("fixtures/acme-api/.factory/factory.yaml", "utf8");
+const { parseYaml } = await import("../lib/factoryyaml.js");
+
+// A repo scope with its files, badges and checks filled in as the loop would.
+function drawRepo(prep = () => {}, shared = {}) {
+  fake.status = structuredClone(status);
+  fake.shared = { "factory.index": [{ name: status.factory.name, dir: "", repos: REPOS }], ...shared };
+  const v = new FactoryConfig();
+  v.init({}, cx);
+  const f = (path) => ({ path, language: path.endsWith(".md") ? "markdown" : "yaml" });
+  v.repo.view.files = ["factory.yaml", "blueprints/quick.yaml", "steps/build.yaml", "agents/builder.md", "agents/lead.md", "prompts/stage.md"].map(f);
+  v.repo.view.selected = v.repo.view.files[0];
+  v.repo.doc = parseYaml(yaml);
+  v.repo.listed = "/x/api"; // listed already: render does not reset the badges
+  v.repo.badges = {
+    "steps/build.yaml": { badge: "from global example", tone: "dim", note: null },
+    "agents/builder.md": { badge: "from global example", tone: "dim", note: "differs from global example" },
+    "prompts/stage.md": { badge: "overrides built-in", tone: "accent", note: null },
+  };
+  v.repo.checks = { "factory.yaml": [], "agents/builder.md": [] };
+  prep(v);
+  const tree = v.render();
+  const all = find(tree, () => true);
+  return { v, tree, ids: new Set(all.map(({ n }) => n.calls.id?.[0]).filter(Boolean)), words: deep(tree), byId: (id) => all.find(({ n }) => n.calls.id?.[0] === id)?.n };
+}
+
+test("the scope defaults to the repo while a factory is shown, global under All, and a click is remembered", () => {
+  const first = drawRepo();
+  assert.ok(first.ids.has("repo-tabs") && !first.ids.has("config-tabs") && !first.ids.has("daemon"));
+  assert.match(first.words, /Global ~\/\.factory api \.factory/);
+  assert.match(first.words, /acme\/api's own settings in \.factory\//);
+  assert.equal(drawRepo(() => {}, { "factory.sidebar.repo": { all: true } }).ids.has("config-tabs"), true);
+  delete fake.shared["factory.sidebar.repo"]; // back from All
+  first.byId("scope-global").calls.on_click[0]({}, cx);
+  assert.equal(fake.shared[SCOPE], "global");
+  const again = new FactoryConfig();
+  again.init({}, cx);
+  assert.ok(find(again.render(), (n) => n.calls.id?.[0] === "config-tabs").length > 0, "global stays chosen");
+  fake.shared[SCOPE] = "repo";
+  assert.ok(find(again.render(), (n) => n.calls.id?.[0] === "repo-tabs").length > 0);
+});
+
+test("repo scope: header, schema line and the two tabs, Files with its count", () => {
+  const { ids, words } = drawRepo();
+  for (const id of ["ask-maintainer", "scope-switch", "scope-global", "scope-repo", "schema-line", "repo-tabs", "tab-overview", "tab-files"]) assert.ok(ids.has(id), id);
+  assert.match(words, /Settings/);
+  assert.match(words, /Local to this machine, never pushed/);
+  assert.match(words, /✓ Schema passes/);
+  assert.match(words, /Overview Files 6/);
+});
+
+test("Overview: a card per definition with values from factory.yaml; a link jumps to Files on factory.yaml", () => {
+  const { ids, words, v, byId } = drawRepo((v) => { v.repo.view.selected = v.repo.view.files[3]; });
+  for (const id of ["card-max_running", "card-budget", "card-grooming", "card-ticket_lead", "card-review", "card-hard_stops"]) assert.ok(ids.has(id), id);
+  assert.match(words, /3M in · 150k out/);
+  assert.match(words, /claude-sonnet-5-5/);
+  assert.match(words, /feature, bugfix, chore/);
+  assert.match(words, /warm-up 20, pause above 70%/);
+  assert.ok(ids.has("open-budget"));
+  byId("open-budget").calls.on_click[0]({}, cx);
+  assert.equal(v.repo.tab, "files");
+});
+
+test("Overview with an empty factory.yaml shows dashes, no crash", () => {
+  const { words, ids } = drawRepo((v) => { v.repo.doc = {}; });
+  assert.ok(ids.has("card-budget"));
+  assert.match(words, /Per ticket -/);
+});
+
+test("Files: grouped, quiet global text, badges only for differences, the checkbox filters", () => {
+  const { ids, words, v } = drawRepo((v) => { v.repo.tab = "files"; });
+  for (const g of ["SETTINGS", "BLUEPRINTS", "STEPS", "AGENTS", "PROMPTS"]) assert.ok(ids.has(`group-${g}`), g);
+  assert.ok(ids.has("only-diff") && ids.has("repo-config-files") && ids.has("repo-config-open"));
+  assert.match(words, /global/);
+  assert.match(words, /edited/);
+  assert.match(words, /overrides/);
+  assert.doesNotMatch(words, /differs from|from global example/);
+  v.repo.onlyDiff = true;
+  const filtered = deep(v.render());
+  assert.doesNotMatch(filtered, /BLUEPRINTS|STEPS/);
+  assert.match(filtered, /AGENTS/);
+  assert.match(filtered, /PROMPTS/);
+});
+
+test("a repo without .factory/ shows the empty state; under All the repo scope asks which factory", () => {
+  const { ids, words } = drawRepo((v) => { v.repo.error = "acme/api has no .factory/ folder"; });
+  assert.ok(ids.has("no-factory"));
+  assert.match(words, /has no \.factory\/ folder/);
+  const all = drawRepo(() => {}, { "factory.sidebar.repo": { all: true }, [SCOPE]: "repo" });
+  assert.ok(all.ids.has("pick-one"));
+});
+
+test("⌘O opens the selected file of the Files tab that shows, and nothing on the others", () => {
+  const target = () => fake.shared["factory.open-file"]?.config ?? null;
+  drawRepo((v) => { v.repo.tab = "files"; v.repo.view.dir = "/x/api/.factory"; });
+  assert.equal(target(), "/x/api/.factory/factory.yaml");
+  drawRepo((v) => { v.repo.view.dir = "/x/api/.factory"; });
+  assert.equal(target(), null);
 });
