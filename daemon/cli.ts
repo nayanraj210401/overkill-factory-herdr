@@ -29,6 +29,7 @@ import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./ac
 import { login, newTicket, pollQueue, spawnDenied } from "./intake.ts";
 import { approvePr, pollReviews, writeReviews } from "./reviews.ts";
 import { syncPrs } from "./prsync.ts";
+import { linkFromPrSync, linkFromToolCalls, linkPr, parsePr, unlinkPr } from "./links.ts";
 import { autoStartReviews, startReview } from "./review-run.ts";
 import { postReview } from "./review-post.ts";
 import { settleReviews } from "./review-outcomes.ts";
@@ -179,6 +180,8 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   ticket set <id> <field=value>…     fields: ${"FIELDS"}
   stage <id> <Name> [detail…] [--next A,B]  enter a stage (the current one ends)
   evidence <id> <check> pass|fail [detail…] record a check result
+  link <ticket> <owner/repo#n|PR url>  link a PR to a ticket (the daemon links PRs from its branch and from gh pr create); any ticket state
+  unlink <ticket> <owner/repo#n>     remove a PR link
   msg <ticket|run:id> <text…>        a note from you to the ticket's live agent (its lead first) or one run; queued when none is live; any ticket state
   run start <ticket> <agent> --step <name> [--brief "<text>"]  start a session of that agent on the ticket, in its worktree; the step becomes its visible stage; never advances or changes state; a live run of the same agent and step is returned, not doubled
   runs <ticket> [--json]             the ticket's runs: id, agent, step, started, ended, outcome, output, live
@@ -844,6 +847,13 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         else out = `#${id}: Q${ask(db, { id, kind: rest[0] ?? "", text: rest.slice(1).join(" "), now: now() })} asked`;
       });
       log(out);
+    } else if (cmd === "link" || cmd === "unlink") {
+      const id = Number(sub), pr = parsePr(rest[0] ?? "");
+      if (!Number.isInteger(id) || !pr) throw new Error(`usage: factory ${cmd} <ticket> <owner/repo#n${cmd === "link" ? " | PR url" : ""}>`);
+      if (!db.query("SELECT 1 FROM tickets WHERE id = ?").get(id)) throw new Error(`no ticket #${id}`);
+      let done = false;
+      change(db, () => { done = cmd === "link" ? linkPr(db, { ticket: id, ...pr, by: "you", now: now() }) : unlinkPr(db, id, `${pr.repo}#${pr.number}`, now()); });
+      log(`#${id}: ${pr.repo}#${pr.number} ${cmd === "link" ? (done ? "linked" : "was linked already") : (done ? "unlinked" : "was not linked")}`);
     } else if (cmd === "msg") {
       let r: any = null;
       change(db, () => { r = message(db, { target: sub ?? "", text: rest.join(" "), run: sh, now: now(), name }); });
@@ -1557,6 +1567,11 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     try { syncPrs(db, { repos: listRepos(db), run, now: nowIso, log }); }
     catch (e) { log(`factory: syncing PRs and issues: ${(e as Error).message}`); }
   }
+  // PR links (links.ts): branches of the synced PRs, and PRs a run's `gh pr create` printed. No gh call here.
+  try { change(db, () => { linkFromPrSync(db, nowIso); }); }
+  catch (e) { log(`factory: linking PRs by branch: ${(e as Error).message}`); }
+  try { change(db, () => { linkFromToolCalls(db, nowIso); }); }
+  catch (e) { log(`factory: linking PRs from runs: ${(e as Error).message}`); }
   // Transcript chunks (recall.ts), once a minute: sessions not indexed yet (from before layer 2,
   // or ended while Claude was still writing), then chunks of tickets settled memory.chunk_days ago.
   const lastChunks = getMeta(db, "chunks_at");

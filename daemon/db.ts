@@ -413,6 +413,12 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
   // what it produced (the stage's output file), for `factory runs` and runs.json.
   addColumn("sessions", "outcome", "TEXT"),
   addColumn("sessions", "output", "TEXT"),
+  // PR links (links.ts): the PRs a ticket has, found by the daemon (its worktree branch, a run's
+  // `gh pr create`) or given by you. tool_calls.pr is the PR URL a `gh pr create` printed.
+  `CREATE TABLE IF NOT EXISTS ticket_links (
+     ticket INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL,
+     PRIMARY KEY (ticket, kind, target));`,
+  addColumn("tool_calls", "pr", "TEXT"),
 ];
 
 export function open(path: string): Database {
