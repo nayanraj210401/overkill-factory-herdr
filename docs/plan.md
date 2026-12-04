@@ -654,8 +654,10 @@ budget:
   per_day: { input: 40M, output: 2M }
   learning: 10%            # of per_day, for experiments and benchmarks only
   show_cost: api_equivalent
+  warn_at: 80%             # of a ticket's budget: one budget-80 event, once per budget
 plan:
   pause_at: 85%            # of the 5-hour window; ignored on API keys
+  warn_at: 80%             # of the 5-hour or weekly window: one plan-window-80 event, once per window
 learn:
   warmup_tickets: 20
   pause_above: 70%         # of the 5-hour window or the day's budget
