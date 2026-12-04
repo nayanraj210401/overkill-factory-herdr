@@ -254,7 +254,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   // A known Claude session id, so the session's row names its transcript (journal.ts).
   const cs = claudeSession(withHandoffHook(giveAccess(argvFor(use, defaults, text), agent, join(folder, ".skills", s.agent), from), o.dir, o.id, guard, readFactory(o.repo).quality_floor ?? [], [folder, ...repos.flatMap((r) => r.worktree ?? [])], share.allow), t.worktree);
   const argv = cs.argv;
-  const cmd = withFactory(argv, o.dir, { agent: s.agent, ticket: o.id, repo: workRepo, ...(o.branch ? { stage: o.stage } : {}) }); // sessions keep the agent's own argv
+  const cmd = withFactory(argv, o.dir, { agent: s.agent, ticket: o.id, repo: workRepo, at: o.stage, ...(o.branch ? { stage: o.stage } : {}) }); // sessions keep the agent's own argv
   const name = `f${o.id}-${o.stage}`.slice(0, 32);
   const labels = [`factory.ticket=${o.id}`, `factory.stage=${o.stage}`];
   // The ticket's first worktree stage: the other repos' shell tabs join its space with it.
@@ -471,7 +471,7 @@ function finishBranch(db: Database, o: { dir: string; repo: string; id: number; 
 }
 
 // `branch`: in a parallel group, the branch whose session is over (finishBranch).
-export function advance(db: Database, o: { dir: string; repo: string; id: number; run?: Run; now?: string; failed?: string; opened?: boolean; again?: boolean; branch?: string }) {
+export function advance(db: Database, o: { dir: string; repo: string; id: number; run?: Run; now?: string; failed?: string; opened?: boolean; again?: boolean; branch?: string; from?: string }) {
   const run = o.run ?? sh;
   const now = o.now ?? new Date().toISOString();
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
@@ -486,6 +486,8 @@ export function advance(db: Database, o: { dir: string; repo: string; id: number
     const why = t.detail ? String(t.detail).replace(/^\d+ of \d+ ready rules · /, "") : undefined;
     return { waiting: true, stage: at, why };
   }
+  // A repeat from an agent whose stage is over (the ticket moved on): absorbed, the new stage is not its to end.
+  if (o.from && o.from !== at && !b.stages[at]?.parallel?.includes(o.from)) return { waiting: true, stage: at, why: `${o.from} is already done; the ticket is at ${at}` };
   // In a parallel group, a branch ending only moves the ticket on once it is the last one.
   let undoBranch = () => {};
   if (b.stages[at]?.parallel) {
