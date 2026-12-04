@@ -157,3 +157,12 @@ test("a failed check says why it went back; a second stage-done on an ended stag
   expect(advance(db, { dir, repo, id: 7, run, again: true })).toMatchObject({ stage: "pr", waiting: true, why: expect.stringContaining("evidence: older than the last commit") });
   expect(rows()).toBe(before);
 });
+
+test("a stage-done from an agent whose stage is over leaves the ticket's new stage alone", () => {
+  const { step, db, dir, repo, run } = setup();
+  step(); // plan -> implement
+  const before = db.query("SELECT stage FROM ticket_lead WHERE id = 7").get();
+  const r = advance(db, { dir, repo, id: 7, run, again: true, from: "nonesuch" });
+  expect(r).toMatchObject({ waiting: true, why: expect.stringContaining("nonesuch is already done") });
+  expect(db.query("SELECT stage FROM ticket_lead WHERE id = 7").get()).toEqual(before);
+});

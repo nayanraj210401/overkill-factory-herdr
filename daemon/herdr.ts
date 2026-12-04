@@ -28,7 +28,7 @@ export const toolPath = (path = process.env.PATH ?? "/usr/bin:/bin") =>
 
 // `who`: the agent the session runs as, its ticket, and the repo it works in (a repo agent's),
 // so `factory ask` knows who is asking and whom it may ask (ask.ts).
-type Who = { agent?: string | null; ticket?: number; repo?: string | null; stage?: string };
+type Who = { agent?: string | null; ticket?: number; repo?: string | null; stage?: string; at?: string };
 export function withFactory(argv: string[], dir: string, who: Who = {}) {
   return withHome(argv, dirname(dir), basename(dir), who);
 }
@@ -47,7 +47,7 @@ function withHome(argv: string[], home: string, name: string | null, who: Who) {
     chmodSync(file, 0o755);
   }
   // Every terminal (overwatch, triage, stages, handoffs) starts the same claude (claude-bin.ts).
-  const as = [...(name ? [`FACTORY_NAME=${name}`] : []), ...(who.agent ? [`FACTORY_AGENT=${who.agent}`] : []), ...(who.ticket != null ? [`FACTORY_TICKET=${who.ticket}`] : []), ...(who.repo ? [`FACTORY_REPO=${who.repo}`] : []), ...(who.stage ? [`FACTORY_STAGE=${who.stage}`] : [])];
+  const as = [...(name ? [`FACTORY_NAME=${name}`] : []), ...(who.agent ? [`FACTORY_AGENT=${who.agent}`] : []), ...(who.ticket != null ? [`FACTORY_TICKET=${who.ticket}`] : []), ...(who.repo ? [`FACTORY_REPO=${who.repo}`] : []), ...(who.stage ? [`FACTORY_STAGE=${who.stage}`] : []), ...(who.at ? [`FACTORY_AT=${who.at}`] : [])];
   return ["env", `FACTORY_HOME=${home}`, ...as, `PATH=${bin}:${toolPath()}`, ...resolveClaude(argv)];
 }
 
