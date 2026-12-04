@@ -11,6 +11,7 @@ import { parseTokens } from "../lib/model.js";
 import { ticketCi, ticketMetric } from "./learner.ts";
 import { globalSpend } from "./global-usage.ts";
 import { factoryHome } from "./globals.ts";
+import { recordMetrics } from "./records.ts";
 
 const HOUR = 3_600_000;
 
@@ -297,6 +298,7 @@ export function buildMetrics(db: Database, now = new Date(), tokenCap: number | 
           comments_per_pr: round(mean(qOf(ms).map((x) => x.comments)), 2), rounds_per_pr: round(mean(qOf(ms).map((x) => x.rounds)), 1), ci_pass_rate: orNull(passes(ms), (v) => round(mean(v), 3)) };
       }),
       recent_prs: recentPrs(db, [...cur.opened, ...cur.merged], q),
+      records: recordMetrics(db, from, now), // daemon/records.ts: cost, attention, quality, stuck time, from records
       reviews: reviewMetrics(db, now, days), // the Reviews tab: what became of the comments and verdicts you sent
     };
   }

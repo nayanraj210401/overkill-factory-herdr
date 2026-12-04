@@ -1,7 +1,7 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, settings, appHome, home, readTextFile, watchFolder, checking, props, run } from "herdr";
-import { validateMetrics, headlineTiles, reviewTiles, minutes, agreementCard, chartCards, chartAsset, prRow, CHART, PALETTE } from "./lib/metrics.js";
+import { validateMetrics, headlineTiles, reviewTiles, recordTiles, minutes, agreementCard, chartCards, chartAsset, prRow, CHART, PALETTE } from "./lib/metrics.js";
 import { validateBenchmarks, variantRows, suiteNote, COLUMNS } from "./lib/benchmarks.js";
 import { learningView } from "./lib/learning.js";
 import { liveFactories, parseDoc, combineMetrics, combinedTiles, columnRows, ALL_NOTE } from "./lib/combine.js";
@@ -151,8 +151,8 @@ export default class FactoryMetrics extends View {
         .child(div().text_size(12).font_semibold().text_color(t.muted).child(`${f.name} · ${f.merged} merged`))
         .child(f.cycle ? this.rows(t, cycle(f.cycle)) : div().text_color(t.dim).child("no cycle times in this metrics.json"))))).flex_1()
       : this.card(t, "Cycle time, median", `${r.prs_merged} merged`, this.rows(t, cycle(r.cycle))).flex_1()]));
-    if (this.tab === "Cost") return page.children(this.charts(t, "Cost"));
-    if (this.tab === "Quality") return page.children(this.charts(t, "Quality")).child(this.recentPrs(t, r.recent_prs)).child(this.card(t, "By blueprint", "merged PRs in range", r.quality.length
+    if (this.tab === "Cost") return page.children(this.charts(t, "Cost")).child(this.records(t, r, ["Cost per PR"]));
+    if (this.tab === "Quality") return page.children(this.charts(t, "Quality")).child(this.records(t, r, ["Your actions per merge", "First CI green", "Stuck", "Babysit runs per ticket", "Conflicts per ticket"])).child(this.recentPrs(t, r.recent_prs)).child(this.card(t, "By blueprint", "merged PRs in range", r.quality.length
       ? v_flex().gap(8).children(r.quality.map((q) => h_flex().gap(16)
         .child(div().flex_1().text_color(t.foreground).child(q.blueprint))
         .child(div().w(110).text_color(t.muted).child(`${q.merged} merged`))
@@ -162,6 +162,15 @@ export default class FactoryMetrics extends View {
     if (this.tab === "Reviews") return this.reviews(t, page, r, all);
     if (this.tab === "Learning") return this.learning(t, page);
     return page.child(this.agreement(t)).children(this.benchmarks(t));
+  }
+
+  // The tiles of metrics.json's records (daemon/records.ts) the tab shows: a compact row, absent in a metrics.json without them.
+  records(t, r, labels) {
+    const tiles = recordTiles(r).filter((x) => labels.includes(x.label));
+    return h_flex().gap(10).children(tiles.map((x) => v_flex().flex_1().min_w(0).p(14).gap(4).rounded(10).bg(t.surface).border(1).border_color(t.border)
+      .child(div().text_color(t.muted).child(x.label))
+      .child(div().text_size(24).font_semibold().text_color(t.foreground).child(x.value))
+      .child(div().text_size(12).text_color(t.dim).child(x.sub))));
   }
 
   // Reviews: what became of the comments and verdicts you sent on teammates' PRs, from the memory
