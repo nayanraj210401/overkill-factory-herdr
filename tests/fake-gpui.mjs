@@ -18,6 +18,8 @@ export const fakeFor = (spec) => REAL[spec] && `data:text/javascript,${encodeURI
 // `shared`: the per-viewer keys a test sets (shared.json); `layout`: the live layout tree.
 export const fake = { status: null, reviews: null, shared: {}, layout: null };
 
+const COLOR_SETTERS = new Set(["text_color", "bg", "border_color"]);
+
 function element(kind) {
   const node = { kind, calls: {}, kids: [] };
   const proxy = new Proxy(node, {
@@ -28,6 +30,8 @@ function element(kind) {
       if (prop === "children") return (cs) => { for (const c of cs ?? []) if (c != null) node.kids.push(c); return proxy; };
       if (prop === "when") return (cond, f) => (cond ? f(proxy) : proxy);
       if (prop === "hover") return () => proxy;
+      // The app's colour setters take a string, never nil: a theme token that does not exist throws here too.
+      if (COLOR_SETTERS.has(prop)) return (...args) => { if (typeof args[0] !== "string") throw new Error(`${prop}: expected a string, got ${args[0]}`); node.calls[prop] = args; return proxy; };
       return (...args) => { node.calls[prop] = args; return proxy; };
     },
   });
@@ -58,7 +62,10 @@ export const ScrollHandle = { new: () => ({ scroll_to_item() {}, release() {} })
 
 // herdr: lib/store.js reads the status from shared("factory.state"); that is fake.status.
 export const settings = () => ({ dark: true });
-export const theme = () => new Proxy({}, { get: (_t, k) => `color:${String(k)}` });
+// Only the colours the real theme() names (herdr.d.ts); anything else is nil, as in the app, so a
+// mod that reads a token the theme lacks fails here and not in the window.
+const THEME_KEYS = new Set(["background", "surface", "canvas", "chrome", "popover", "raised", "hover", "selected", "border", "input", "foreground", "muted", "dim", "accent", "accent_foreground", "solid", "solid_foreground", "selection", "working", "blocked", "done", "idle", "unknown", ...Array.from({ length: 16 }, (_, i) => `ansi${i}`)]);
+export const theme = () => new Proxy({}, { get: (_t, k) => (THEME_KEYS.has(k) ? `color:${String(k)}` : undefined) });
 export const checking = () => false;
 export const updates = () => fake.updates ?? null;
 export const shared = (key) => (key === "factory.state" ? { at: 0, status: fake.status, root: fake.root ?? null, errors: [] } : fake.shared[key] ?? null);
