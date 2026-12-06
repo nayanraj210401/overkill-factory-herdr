@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
-import { leadSleep, LEAD_ASLEEP, TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, daemonActions, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, defaultView, turnBanner, yourMove, RUN_TABS, runTab, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
+import { leadSleep, LEAD_ASLEEP, TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, daemonActions, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, defaultView, turnBanner, yourMove, RUN_TABS, runTab, blankStart, startPaths, blueprintPicked, interviewStrip, triagePick, pickChips, NO_PIPELINE, NO_BLUEPRINT, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
 
 // The V2 Chat view (mods/factory-chat): which session it shows, the transcript it reads and the
 // terminal it types into, then its real render() against tests/fake-gpui.mjs, and the gate.
@@ -275,14 +275,14 @@ test("the panel's content: files changed with +/−, the digest short (Current s
 // The V2 page on Chat with the panel, against fake-gpui: what it draws and where its clicks go.
 const { TicketV2 } = await import("../mods/factory-ticket/v2.js");
 const { diffFiles } = await import("../lib/ticketv2.js");
-function chatPage({ width = 1400, panel = null, prep = () => {} } = {}) {
+function chatPage({ width = 1400, panel = null, prep = () => {}, tweak = {} } = {}) {
   const s = { ...structuredClone(status), source: "daemon", ui: { v2: true } };
   fake.status = s;
   fake.shared = panel == null ? {} : { [PANEL_KEY]: panel };
   const v2 = new TicketV2();
   v2.init();
   v2.chatW = width;
-  const tk = { ...s.tickets.find((x) => x.id === 412) };
+  const tk = { ...s.tickets.find((x) => x.id === 412), ...tweak };
   v2.diffFor = 412; v2.diff = { ...diffFiles(DIFF), raw: DIFF };
   v2.memoryKey = "skip"; v2.memory = { id: 412, key: "skip", digest: DIGEST };
   v2.loaded = { "412:running": Date.now() }; // the CLI was just read
@@ -693,4 +693,48 @@ test("lead sleeps: text and wake count only in sleep mode", () => {
   assert.equal(woke.asleep, false); assert.equal(woke.wakes, 2); assert.equal(woke.memory, "Lead woke 2 times");
   assert.equal(leadSleep(on, { events: [ev("lead-wake"), ev("lead-sleep")] }).text, LEAD_ASLEEP);
   assert.equal(leadSleep(on, { events: [ev("lead-wake")] }).memory, "Lead woke 1 time");
+});
+
+const blank = (o = {}) => ({ id: 10071, title: "Add CSV export", state: "queued", blueprint: "feature", terminal: null, stage: null, events: [{ kind: "created", text: "you added a goal", at: "2026-11-30T10:00:00Z" }], ...o });
+const groomedEv = { kind: "groomed", text: "groomed: runs the quick blueprint", at: "2026-11-30T10:05:00Z", who: "triage" };
+
+test("a blank ticket offers Talk it through (groom) and Already groomed (start), and no duplicate third button", () => {
+  assert.ok(blankStart(blank()));
+  const p = startPaths(blank());
+  assert.deepEqual(p.map((x) => [x.label, x.args]), [["Talk it through", ["groom", "10071"]], ["Already groomed", ["start", "10071"]]]);
+  for (const t of [blank({ state: "running", stage: "plan" }), blank({ state: "grooming" }), blank({ events: [groomedEv] }), blank({ terminal: "t1" }), null]) assert.equal(startPaths(t), null);
+});
+
+test("no blueprint until triage picks: one Interview step and a note; running tickets keep theirs", () => {
+  assert.equal(blueprintPicked(blank()), false);
+  assert.equal(blueprintPicked(blank({ state: "grooming" })), false);
+  assert.equal(blueprintPicked(blank({ events: [groomedEv] })), true);
+  assert.equal(blueprintPicked(blank({ events: [{ kind: "blueprint", text: "you: picked the chore blueprint", at: "x" }] })), true);
+  assert.equal(blueprintPicked(blank({ state: "running", stage: "plan" })), true);
+  assert.deepEqual(interviewStrip().map((x) => [x.name, x.sub]), [["Interview", NO_PIPELINE]]);
+  assert.equal(NO_PIPELINE, "steps appear once triage picks a blueprint");
+});
+
+test("triage's pick reads the groom event and GROOMING.md's reason; chips only until it starts", () => {
+  const t = blank({ events: [groomedEv] });
+  assert.equal(triagePick(blank(), {}), null);
+  assert.deepEqual(triagePick(t, {}), { blueprint: "quick", reason: null, line: "triage picked quick", overridable: true });
+  const p = triagePick(t, { "GROOMING.md": "# Triage\n\nA one-file change.\n\n## Why quick\n\nLike #10042: small and well covered.\n" });
+  assert.equal(p.line, "triage picked quick: Like #10042: small and well covered.");
+  assert.equal(triagePick(t, { "GROOMING.md": "# Triage\n\nA one-file change.\n" }).reason, "A one-file change.");
+  assert.deepEqual(pickChips(t, p, ["quick", "feature", "maintenance"]).map((c) => c.args), [["pick", "10071", "feature"]]);
+  const started = triagePick({ ...t, state: "running", stage: "plan" }, {});
+  assert.equal(started.overridable, false);
+  assert.deepEqual(pickChips(t, started, ["feature"]), []);
+});
+
+test("the page: a blank ticket shows the start buttons, Interview and the blueprint note; after triage, the pick row", () => {
+  let { ids, words } = chatPage({ tweak: blank({ id: 412 }) }).draw();
+  assert.ok(ids.has("start-groomed") && ids.has("start-talk") && !ids.has("start-factory") && !ids.has("your-move"));
+  assert.match(words, /Interview/); assert.match(words, /steps appear once triage picks a blueprint/);
+  assert.ok(!ids.has("run-plan"));
+  assert.match(words, new RegExp(NO_BLUEPRINT.slice(0, 20)));
+  ({ ids, words } = chatPage({ tweak: blank({ id: 412, events: [groomedEv] }) }).draw());
+  assert.ok(!ids.has("start-paths") && ids.has("triage-pick"));
+  assert.match(words, /triage picked quick/);
 });

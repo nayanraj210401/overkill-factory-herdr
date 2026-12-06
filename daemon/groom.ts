@@ -288,7 +288,7 @@ function groomed(db: Database, o: { dir: string; repo: string; id: number; run: 
   db.query("UPDATE tickets SET state = 'queued', stage = NULL, detail = NULL, needs_kind = NULL, needs_text = NULL, groomed_at = ?, updated_at = ? WHERE id = ?").run(o.now, o.now, o.id);
   const b = (db.query("SELECT blueprint FROM ticket_lead WHERE id = ?").get(o.id) as { blueprint: string }).blueprint;
   db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'daemon', ?, ?)").run(o.id, `groomed: runs the ${b} blueprint`, o.now);
-  journal(db, { ticket: o.id, kind: "groomed", text: `groomed: runs the ${b} blueprint`, ref: `file:${join(o.dir, "tickets", String(o.id), "GROOMING.md")}`, at: o.now });
+  journal(db, { ticket: o.id, kind: "groomed", text: `groomed: runs the ${b} blueprint`, ref: `file:${join(o.dir, "tickets", String(o.id), "GROOMING.md")}`, at: o.now, who: "triage" });
   // Grooming sets the budget, unless you already set one yourself while it was groomed.
   const mine = db.query("SELECT 1 FROM decisions WHERE ticket = ? AND who = 'you' AND what LIKE 'set the budget to %'").get(o.id);
   const est = mine ? null : estimateBudget(db, o.repo, b);

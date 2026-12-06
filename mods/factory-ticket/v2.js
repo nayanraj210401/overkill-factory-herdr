@@ -23,7 +23,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
-import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, diffPrs, diffArgs, askedView, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, blankStart, startPaths, blueprintPicked, interviewStrip, triagePick, pickChips, NO_BLUEPRINT, diffPrs, diffArgs, askedView, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { laneRows, laneStates } from "./lib/blueprints.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
@@ -439,7 +439,8 @@ export class TicketV2 {
     const base = stageStrip(stages, ticket, kind);
     // A blueprint with a parallel group draws its own stages (a bracket, a line per branch); else STATUS.md's.
     const nowOf = base.find((x) => x.state === "now");
-    const strip = grouped ? lanes.map((r) => ({ name: r.name, state: r.state, branches: r.branches,
+    const picked = blueprintPicked(ticket); // no blueprint yet: no pipeline, only the interview
+    const strip = !picked ? interviewStrip() : grouped ? lanes.map((r) => ({ name: r.name, state: r.state, branches: r.branches,
       sub: r.state === "now" ? (nowOf?.sub ?? "") : r.state === "done" ? (base.find((x) => x.name.toLowerCase() === r.name)?.sub ?? "") : "",
       pulse: r.state === "now" && Boolean(nowOf?.pulse), asks: r.state === "now" && Boolean(nowOf?.asks) })) : base;
     const stripEl = strip.length > 0 && h_flex().id("strip").rounded(8).border(1).border_color(t.border).overflow_hidden()
@@ -738,6 +739,36 @@ export class TicketV2 {
         .child(div().text_size(11.5).text_color(t.dim).child(move.input.hint)))
       .child(h_flex().id("move-actions").gap(8).flex_wrap().children(move.buttons.map((b) => button(b))));
     const acts = daemonActions(ticket.events, now, 3);
+    // A ticket nobody pushed: three paths, each an existing command (lib/ticketchat.js startPaths).
+    const paths = startPaths(ticket);
+    const runCli = (o, cx) => {
+      if (this.startBusy) return;
+      if (s.source !== "daemon") return notify({ title: "This is sample data", body: "Start a factory (factory init) to start a ticket.", level: "info", timeout: 3500 });
+      this.startBusy = o.id; cx.notify();
+      this.cli(o.args).then((r) => {
+        this.startBusy = null;
+        notify(r.code === 0 ? { title: o.done, level: "info", timeout: 2500 } : { title: "That didn't work", body: TicketV2.why(r), level: "error" });
+        cx.notify();
+      });
+    };
+    const startEl = paths && v_flex().id("start-paths").flex_none().mx(16).my(10).p(12).gap(8).rounded(8).border(1).border_color(t.border).bg(t.surface)
+      .child(div().text_size(11).font_semibold().text_color(t.dim).child("START"))
+      .child(div().text_color(t.muted).child("Nothing has started on this ticket. Pick how it begins."))
+      .child(h_flex().id("start-actions").gap(8).flex_wrap().children(paths.map((o) => div().id(`start-${o.id}`).px(11).py(6).rounded(6).border(1).text_size(12.5)
+        .border_color(o.id === "talk" ? t.accent : t.border).text_color(this.startBusy ? t.dim : o.id === "talk" ? t.accent : t.foreground).bg(t.background)
+        .when(!this.startBusy, (el) => el.cursor_pointer().hover((st) => st.border_color(t.accent)).on_click((_e, cx) => runCli(o, cx))).tooltip(o.tip)
+        .child(this.startBusy === o.id ? "Starting…" : o.label))));
+    // After triage: its pick and why, as a quiet row; chips change it (`factory pick`) until the ticket starts.
+    const tpick = triagePick(ticket, page.files);
+    const chipsFor = pickChips(ticket, tpick, (this.bps ?? []).map((b) => b.name));
+    const pickEl = tpick && v_flex().id("triage-pick").flex_none().gap(4).px(24).py(4)
+      .child(h_flex().gap(8).px(8).py(2).rounded(5).border(1).border_dashed().border_color(t.border).items_center().text_size(11.5)
+        .child(div().flex_none().text_color(t.dim).child("↻"))
+        .child(div().flex_1().min_w_0().truncate().text_color(t.dim).tooltip(tpick.line).child(tpick.line)))
+      .when(chipsFor.length > 0, (el) => el.child(h_flex().id("pick-chips").gap(6).px(8).flex_wrap().text_size(11.5).items_center()
+        .child(div().text_color(t.dim).child("Change blueprint:"))
+        .children(chipsFor.map((o) => div().id(`pick-${o.id}`).px(7).py(1).rounded(5).border(1).border_color(t.border).text_color(t.muted).cursor_pointer()
+          .hover((st) => st.border_color(t.accent)).on_click((_e, cx) => runCli(o, cx)).child(o.label)))));
     const banner = turnBanner(ticket);
     const dprs = diffPrs(ticket, s);
     const pr = dprs?.find((p) => p.number === this.diffPr) ?? dprs?.[0];
@@ -769,13 +800,15 @@ export class TicketV2 {
         .on_size_change((size, cx) => { const w = Math.round(size.width); if (w !== this.chatW) { this.chatW = w; cx.notify(); } })
         .child(v_flex().flex_1().min_w_0().h_full()
           .child(div().flex_1().min_h(0).child(chatEl))
+          .when(Boolean(pickEl), (el) => el.child(pickEl))
           .when(acts.length > 0, (el) => el.child(v_flex().id("daemon-actions").flex_none().gap(3).px(16).py(6)
             .children(acts.map((a, i) => h_flex().id(`dact-${i}`).gap(8).px(8).py(2).rounded(5).border(1).border_dashed().border_color(t.border).items_center().text_size(11.5)
               .child(div().flex_none().text_color(t.dim).child(a.mark))
               .child(div().flex_1().min_w_0().truncate().text_color(t.dim).tooltip(a.text).child(a.line))
               .child(div().flex_none().font_family(mono).text_color(t.dim).child(a.time))))))
+          .when(Boolean(startEl), (el) => el.child(startEl))
           .when(Boolean(moveEl), (el) => el.child(moveEl)))
-        .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC, lanes, grouped }))))
+        .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC, lanes, grouped, picked }))))
       : view === "diff" && pr ? v_flex().id("diff-prs").flex_1().min_h(0)
         .child(h_flex().flex_none().gap(6).px(16).py(6).border_b(1).border_color(t.border).children(dprs.map((p) => div().id(`pr-${p.number}`).px(10).py(2).rounded(6).border(1)
           .border_color(p.number === pr.number ? t.accent : t.border).text_size(12).cursor_pointer().text_color(p.number === pr.number ? t.foreground : t.muted)
@@ -864,7 +897,7 @@ export class TicketV2 {
           .when(close?.action === "close", (el) => el.child(btn("sess-close", this.ownBusy === "close" ? "Closing…" : close.label, close.tip, (_e, cx) => ownAct(close, cx)))),
         note("sessions-yours", "Your own session runs your claude in the ticket's worktree. The factory never restarts or answers it."),
       ],
-      blueprint: () => [
+      blueprint: () => !run.picked ? [section("run-stages", label("Stages"), note("stages-none", NO_BLUEPRINT))] : [
         section("run-stages", label("Stages"),
           ...(run.grouped ? run.lanes.flatMap((r, i) => r.branches ? [bracket(i, r)] : [line(`run-st-${i}`, MARK[r.state] ?? MARK.next, r.label ? `${r.name} · ${r.label}` : r.name, [r.irreversible ? "can't be undone" : null, r.gate === "human" ? "waits for you" : null].filter(Boolean).join(" · "), null)])
           : run.strip.length ? run.strip.map((st, i) => line(`run-st-${i}`, MARK[st.state] ?? MARK.next, st.name, st.sub, null)) : [note("stages-empty", "No stages yet.")])),
