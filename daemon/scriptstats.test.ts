@@ -69,7 +69,7 @@ test("stats on a hand-counted fixture: runs, errors, calls saved, output saved, 
   const st = scriptStats(db, { now: NOW, days: 30 });
   const by = Object.fromEntries(st.scripts.map((s) => [s.name, s]));
   // ctx: 3 runs in the window (one failed), 3 KB each; 3 x (3 - 1) = 6 calls; by hand 16, 8, 12, 4 KB: 10 KB on average
-  expect(by.ctx).toMatchObject({ scope: "global", state: "trial", runs: 3, errors: 1, avg_output_kb: 3.0, calls_saved: 6, replaced_kb: 10, output_saved_kb: 21, cost: null });
+  expect(by.ctx).toMatchObject({ scope: "global", state: "trial", runs: 3, errors: 1, avg_output_kb: 3.0, calls_saved: 6, replaced_kb: 10, output_saved_kb: 21, cost: { input: 0, output: 0 } });
   // two windows in session 1, which listed it; session 3 never did and the 45-day-old one is outside the window
   expect(by.ctx.misses).toBe(2);
   expect(by.ctx.adoption).toBe(0.6);

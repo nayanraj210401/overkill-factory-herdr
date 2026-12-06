@@ -237,7 +237,7 @@ One feature per sub-agent. Each slice ends with its tests and `scripts/check.sh`
    - Applying `keep`, `promote` and `archive`; filing `build` and `fix`; `ask` → Overwatch.
    - The learner.md section.
    - Done when: a fixture digest produces each verdict, and an over-budget build becomes an `ask`.
-7. **Budget accounting.**
+7. **Budget accounting.** **Built** (`daemon/scriptwork.ts`: the maintainer's transcript tokens between a script request's delivery and done, split evenly where requests overlap; counted in `learningUsage` and the day's total once; `learningSplit`, `factory learn budget [--json]`, per-script `cost` in `scriptStats`).
    - Maintainer usage on script requests counted in `budget.learning`; the spend split in `learningUsage`.
    - Done when: a script request's tokens show under "script work" and the learner's hold sees them.
 8. **The maintainer.** "Writing a script" in `agents/maintainer.md`, and `factory script trial`. Done when: a dry run of a fixture spec ends with the script on trial.

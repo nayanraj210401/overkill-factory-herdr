@@ -17,7 +17,7 @@ import { capsOf, intervalOf, isDue, isHealth, readTriggers, runningByTrigger } f
 import { dueHealth, healthTrigger, runHealth } from "./health.ts";
 import { buildStatus, writeStatus } from "./status.ts";
 import { validateStatus } from "../lib/status.js";
-import { parseTokens } from "../lib/model.js";
+import { compact, parseTokens } from "../lib/model.js";
 import { service, servicePid } from "./service.ts";
 import { enterStage, writeTicketFiles } from "./ticket.ts";
 import { agentSkillErrors, validateAccount, validateDir, validateFile } from "./validate.ts";
@@ -37,7 +37,7 @@ import { postReview } from "./review-post.ts";
 import { settleReviews } from "./review-outcomes.ts";
 import { backup, closeRetiredRequests, liveMaintainer, maintainer as startMaintainer, restore } from "./maintainer.ts";
 import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup } from "./cleanup.ts";
-import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, promoteOverrides, runLearner } from "./learner.ts";
+import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, learningBudget, promoteOverrides, runLearner } from "./learner.ts";
 import { noteAttention, waiting } from "./attention.ts";
 import { ciHistory, observedTickets, observePrs, watchPrs } from "./watch.ts";
 import { batchCandidates, toolStats } from "./toolcalls.ts";
@@ -160,6 +160,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   learn undo <key> | learn list      drop an override / show the active ones beside the file's value
   learn export                       print the edits that make the overrides permanent, as a patch (never writes .factory/; the maintainer applies it)
   learn suggest <the change…> --why <evidence>  the learner asks the maintainer for a change outside learn.tunable, with its evidence
+  learn budget [--json]              budget.learning today: limit, spent, left, split by learner / script work / benchmarks, reset time
   learn digest [--json]              what the learner agent reads: outcomes by setting, the target's trend, lessons, repeated comments, tool calls
   tools [ticket] [--json]            tool calls recorded from the agents' transcripts: by tool, big outputs, repeats, runs a script could batch
   learn run                          run the learner agent now (budget.learning, warmup and learn.pause_above still apply)
@@ -1319,6 +1320,13 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         for (const x of d.settings) log(`  ${x.key} = ${x.value}: ${x.merged}/${x.tickets} merged, ${x.reverted} reverted, target ${x.target ?? "–"}`);
         const due = learnerDue(db, lead.path, new Date());
         log(`next run: ${due.due ? (learnerHold(db, lead.path, new Date()) ?? `due (${due.why})`) : due.why}`);
+      } else if (sub === "budget") {
+        const b = learningBudget(db, lead.path, new Date());
+        if (json) return log(JSON.stringify(b));
+        const n = (t: { input: number | null; output: number | null } | null) => (t ? `${t.input == null ? "no limit" : compact(t.input)} in, ${t.output == null ? "no limit" : compact(t.output)} out` : "no limit");
+        log(`budget.learning today: limit ${n(b.limit)} · spent ${n(b.spent)} · left ${n(b.left)}`);
+        log(`  learner runs ${n(b.split.learner)} · script work ${n(b.split.script_work)} · benchmarks ${n(b.split.benchmarks)}`);
+        log(`  resets ${b.resets_at}`);
       } else if (sub === "run") {
         const r = runLearner(db, { dir: p.dir, repo: lead.path, slug: lead.slug, run: sh, now: now(), force: true, commit: (fn) => change(db, fn) });
         if (!r.ran) throw new Error(`the learner didn't run: ${r.why}`);
@@ -1330,7 +1338,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         let l!: ReturnType<typeof restoreLesson>;
         change(db, () => { l = restoreLesson(db, Number(rest[0]), now()); });
         log(l.dup_of != null ? `lesson ${l.id} restored: no longer merged into ${l.dup_of}; ${l.moved_hits} hit${l.moved_hits === 1 ? "" : "s"} back` : `lesson ${l.id} restored: back in briefs`);
-      } else throw new Error("usage: factory learn set|undo|list|export|suggest|digest|run|restore");
+      } else throw new Error("usage: factory learn set|undo|list|export|suggest|digest|budget|run|restore");
     } else if (cmd === "memory") {
       // An agent's memory (memory.ts): it is the agent this session runs as, in the ticket's repo.
       const m = [...rest];
