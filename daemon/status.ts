@@ -27,6 +27,7 @@ import { recentEvents } from "./journal.ts";
 import { readPrSync } from "./prsync.ts";
 import { linkedPrs as ticketLinks } from "./links.ts";
 import { linkIssues, linkPrs, prReady, rollupPrs } from "../lib/prs.js";
+import { agreementOf, awayWindow, roundOf } from "./babysit.ts";
 
 type Row = Record<string, any>;
 
@@ -153,6 +154,11 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
   // more than a week ago goes without, so the file doesn't grow with the factory's history.
   const events = recentEvents(db);
   const links = Map.groupBy(ticketLinks(db), (l) => l.ticket);
+  // Review rounds and their comments (babysit.ts), for the Ticket page's babysitter view.
+  const rounds = db.query("SELECT * FROM review_rounds").all() as Row[];
+  const comments = db.query("SELECT * FROM comments").all() as Row[];
+  const window = awayWindow(db);
+  const agreement = rounds.length ? agreementOf(db, lead?.path ?? null) : null;
   const settledBefore = new Date(now.getTime() - 7 * 86_400_000).toISOString();
   const tickets = (db.query(`SELECT t.*, (SELECT terminal FROM sessions s WHERE s.ticket = t.id AND s.ended_at IS NULL ORDER BY s.id DESC LIMIT 1) AS terminal,
     -- the live agent's session number within its stage: a handoff starts the next one in the same stage
@@ -171,6 +177,7 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
       ? { events: events.get(r.id)!.map((e) => ({ kind: e.kind, text: e.text, at: e.at, ...(e.who ? { who: e.who } : {}) })) } : {}),
     ...(links.has(r.id) ? { links: links.get(r.id)!.map((l) => ({ kind: l.kind, target: l.target, by: l.by, at: l.at })) } : {}),
     ...(progressOf(r) ? { progress: progressOf(r) } : {}),
+    ...(() => { const x = rounds.some((q) => q.ticket === r.id) ? roundOf(db, r, { rounds, comments, repoPath: lead?.path ?? null, window, agreement }) : null; return x ? { round: x } : {}; })(),
     ...(() => { const l = recoveryLog(db, r.id); return l.length ? { recovery: l } : {}; })(),
   }));
   const setup = lead ? setupField(db, lead.path) : null;
