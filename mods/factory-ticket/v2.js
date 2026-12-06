@@ -23,7 +23,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
-import { ticketViews, defaultView, turnBanner, RUN_TABS, runTab, leadOn, leadStatus, leadSend, leadEvents, leadLine, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadStatus, leadSend, leadEvents, leadLine, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
 const TAIL_MS = 2000; // the live terminal's tail, while it shows
@@ -686,6 +686,24 @@ export class TicketV2 {
       });
     }
     const lead = leadOn(s);
+    const move = yourMove(ticket, { question: kind === "asks" ? terminalQuestion(this.lines ?? []) : null, waiting });
+    const moveEl = move && v_flex().id("your-move").flex_none().mx(16).my(10).p(12).gap(8).rounded(8).border(1).border_color(askC).bg(t.surface)
+      .child(h_flex().gap(8).text_size(11).font_semibold().text_color(askC).child(div().flex_1().child("YOUR MOVE")))
+      .child(div().font_semibold().text_color(t.foreground).child(move.title))
+      .child(div().text_color(t.muted).child(move.reason))
+      .children(move.options.map((o) => h_flex().id(`mv-opt-${o.n}`).gap(8).px(9).py(7).rounded(6).border(1).items_start().cursor_pointer()
+        .border_color(this.pick === o.n ? askC : t.border).when(this.pick === o.n, (el) => el.bg(`${askC}22`))
+        .hover((st) => st.border_color(askC)).on_click((_e, cx) => { this.pick = this.pick === o.n ? null : o.n; cx.notify(); })
+        .child(div().w(18).flex_none().text_size(11).text_color(t.dim).child(`${o.n}.`))
+        .child(v_flex().flex_1().min_w_0().child(div().text_color(t.foreground).child(o.label))
+          .when(Boolean(o.detail), (el) => el.child(div().text_size(12).text_color(t.muted).child(o.detail))))))
+      .when(Boolean(move.input), (el) => el
+        .child(h_flex().gap(8).items_center()
+          .child(this.input ? div().id("move-answer-box").flex_1().min_w_0().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).w_full().h(32).px(9).rounded(6).border(1).border_color(t.border).bg(t.background).text_size(12.5).text_color(t.foreground)) : div().flex_1())
+          .child(div().id("move-send").px(11).py(6).rounded(6).border(1).border_color(askC).text_color(askC).text_size(12.5).cursor_pointer()
+            .hover((st) => st.opacity(0.85)).on_click((_e, cx) => this.send(cx)).child(move.input.submit)))
+        .child(div().text_size(11.5).text_color(t.dim).child(move.input.hint)))
+      .child(h_flex().id("move-actions").gap(8).flex_wrap().children(move.buttons.map((b) => button(b))));
     const banner = turnBanner(ticket);
     const dprs = diffPrs(ticket, s);
     const pr = dprs?.find((p) => p.number === this.diffPr) ?? dprs?.[0];
@@ -715,7 +733,9 @@ export class TicketV2 {
           .child(div().flex_1().min_w_0().truncate().text_color(banner.tone === "idle" ? t.muted : t.foreground).child(banner.text)))
         .child(h_flex().id("chat-view").flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_size_change((size, cx) => { const w = Math.round(size.width); if (w !== this.chatW) { this.chatW = w; cx.notify(); } })
-        .child(div().flex_1().min_w_0().h_full().child(chatEl))
+        .child(v_flex().flex_1().min_w_0().h_full()
+          .child(div().flex_1().min_h(0).child(chatEl))
+          .when(Boolean(moveEl), (el) => el.child(moveEl)))
         .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC }))))
       : view === "diff" && pr ? v_flex().id("diff-prs").flex_1().min_h(0)
         .child(h_flex().flex_none().gap(6).px(16).py(6).border_b(1).border_color(t.border).children(dprs.map((p) => div().id(`pr-${p.number}`).px(10).py(2).rounded(6).border(1)
