@@ -122,7 +122,7 @@ export class DraftPage {
       .child(div().flex_1().min_w_0().truncate().text_color(t.muted).child("triage is ready · nothing has started, nothing runs until you push"));
 
     // The empty state: what are we building, the two paths, and the Already groomed form.
-    const card = (p) => v_flex().id(`draft-path-${p.id}`).flex_1().w(0).min_w(0).h(168).overflow_hidden().p(12).gap(4).rounded(10).border(1)
+    const card = (p) => v_flex().id(`draft-path-${p.id}`).flex_1().w(0).min_w(0).h(148).overflow_hidden().p(12).gap(4).rounded(10).border(1)
       .border_color((p.id === "talk" ? !path : path === p.id) ? t.accent : t.border).bg(t.background)
       .cursor_pointer().hover((st) => st.border_color(t.accent)).tooltip(p.tip)
       .on_click((_e, cx2) => { patchDraft({ path: p.id === "talk" ? null : p.id }); this.input.focus?.(); cx2.notify(); })
@@ -131,7 +131,7 @@ export class DraftPage {
       .child(div().text_size(11).text_color(t.accent).child(p.tag));
     const names = draftBlueprints(this.bps ?? []);
     const auto = path === "auto";
-    const form = (path === "groomed" || auto) && v_flex().id("draft-pathform").w_full().flex_none().p(12).gap(10).rounded(10).border(1).border_color(t.accent).bg(t.background)
+    const form = (path === "groomed" || auto) && v_flex().id("draft-pathform").w_full().flex_none().min_h(0).p(12).gap(10).rounded(10).border(1).border_color(t.accent).bg(t.background)
       .child(v_flex().gap(2).child(div().font_semibold().text_color(t.foreground).child(auto ? "Factory handles everything" : "This ticket is already groomed"))
         .child(div().text_size(12).text_color(t.muted).child(auto ? "Describe the goal below. Triage decides by sensible defaults and asks only real product decisions." : "Paste the ticket below, then choose the blueprint. Triage won't ask anything.")))
       .when(!auto, (el) => el.child(h_flex().id("draft-bps").gap(6).flex_wrap().items_center()
@@ -144,10 +144,10 @@ export class DraftPage {
           .text_size(12.5).font_semibold().cursor_pointer().hover((st) => st.opacity(0.9)).on_click((_e, cx2) => this.run(path, cx2))
           .child(this.busy === path ? "Starting…" : "Start"))
         .child(div().text_size(12).text_color(t.muted).child("Uses whatever is in the box below.")));
-    const start = v_flex().id("draft-start-block").w_full().max_w(780).px(20).pt(36).gap(14)
+    const start = v_flex().id("draft-start-block").w_full().max_w(780).flex_none().px(20).pt(12).pb(16).gap(10)
       .child(div().text_size(22).font_semibold().text_color(t.foreground).child("What are we building?"))
       .child(div().text_color(t.muted).max_w(520).child("Tell triage about the idea or bug, paste an issue link, or drop a spec. Nothing runs until you push it to the factory."))
-      .child(h_flex().id("draft-paths").w_full().gap(10).items_start().children(DRAFT_PATHS.map(card)))
+      .child(h_flex().id("draft-paths").w_full().flex_none().gap(10).items_start().children(DRAFT_PATHS.map(card)))
       .when(Boolean(form), (el) => el.child(form));
 
     const focused = this.input.is_focused?.() ?? false;
