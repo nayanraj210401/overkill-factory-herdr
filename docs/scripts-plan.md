@@ -209,7 +209,7 @@ An `ask` verdict also appears in the sidebar's Waiting on you as an Overwatch ro
 
 One feature per sub-agent. Each slice ends with its tests and `scripts/check.sh` passing.
 
-1. **Store and CLI.**
+1. **Store and CLI.** **Built** (`daemon/scripts.ts`, `daemon/scripts.test.ts`, `factory script list|show` and the validate hook in `daemon/cli.ts`, `bashHit` exported from `daemon/guard.ts`).
    - The header parser.
    - Lookup across `.factory/scripts/`, `~/.factory/scripts/` and `.archive/`.
    - `factory script list|show`.

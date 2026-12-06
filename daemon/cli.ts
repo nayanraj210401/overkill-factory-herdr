@@ -24,6 +24,7 @@ import { agentSkillErrors, validateAccount, validateDir, validateFile } from "./
 import { exampleStepFiles, exampleStepsDir, installExampleSteps, stepFiles } from "./steps.ts";
 import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, installExamples, installFactoryAgents } from "./agents.ts";
 import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
+import { findScript, listScripts, scriptChecks } from "./scripts.ts";
 import { editorCommands, launch, openArgv, pickEditor, setEditor } from "./editors.ts";
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
 import { login, newTicket, pollQueue, spawnDenied } from "./intake.ts";
@@ -210,6 +211,8 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   bench <name> [--dry-run]           replay a .factory/benchmarks/<name>.yaml suite; --dry-run lists its tasks and variants and runs nothing
   claude [--json]                    which claude every factory session runs (claude.path in config.yaml, else the newest), and the others found
   validate [dir] [--json]            check .factory/ files (default ./.factory)
+  script list [--json] [--all]       the scripts agents can run: the lead repo's .factory/scripts/ over ~/.factory/scripts/ (--all: archived too)
+  script show <name> [--json]        one script: its header, where it is, and what validate finds wrong
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
   config editors [--json] | editor default <ide> | editor command <ide> <command…>  the IDEs for open (Config > Editors)
   config set V2_UI|V2_SIDEBAR true|false  (or ticket_lead.enabled on|off, in the lead repo's factory.yaml)  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
@@ -426,6 +429,27 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     if (c.found.length > 1) log("to use another, ask Overwatch (\"use <path> for claude\"); the maintainer sets claude.path in ~/.factory/config.yaml");
     return;
   }
+  // Factory scripts (scripts.ts): the lead repo's .factory/scripts/ over the account's.
+  if (cmd === "script") {
+    if (sub !== "list" && sub !== "show") throw new Error("usage: factory script list [--json] [--all] | factory script show <name> [--json]");
+    let repoPath: string | null = null;
+    if (existsSync(p.db)) { const db = open(p.db); try { repoPath = leadRepo(db)?.path ?? null; } finally { db.close(); } }
+    if (sub === "list") {
+      const scripts = listScripts({ repo: repoPath, all });
+      if (json) return log(JSON.stringify(scripts));
+      if (!scripts.length) return log("no scripts (.factory/scripts/ in the lead repo, or ~/.factory/scripts/)");
+      for (const s of scripts) log(`${s.errors.length ? "✗" : " "} ${s.name}  [${s.scope}${s.archived ? ", archived" : ""}]  ${s.effects ?? "?"}  ${s.description ?? ""}`);
+      return;
+    }
+    const name = rest[0];
+    const s = name ? findScript(name, { repo: repoPath }) : null;
+    if (!s) throw new Error(`no script "${name}": looked in .factory/scripts/${name} and ~/.factory/scripts/${name} (archived too)`);
+    if (json) return log(JSON.stringify(s));
+    log(`${s.name}  [${s.scope}${s.archived ? ", archived" : ""}]  ${s.path.replace(homedir(), "~")}`);
+    for (const [k, v] of [["description", s.description], ["usage", s.usage], ["replaces", s.replaces.join(" > ")], ["effects", s.effects], ["roles", s.roles.join(", ")], ["origin", s.origin]]) if (v) log(`  ${k}: ${v}`);
+    for (const e of s.errors) log(`  ✗ ${e}`);
+    return;
+  }
   // Every factory's, not only --name's: Overwatch's answer to "what's running" (live.ts).
   if (cmd === "agents" && sub === "live") {
     const r = liveRoster({ run: sh, now: now() });
@@ -522,6 +546,8 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     if (!sub) for (const f of [...stepFiles(), ...exampleStepFiles()]) results.push({ path: f.replace(homedir(), "~"), errors: validateFile(`steps/${basename(f)}`, readFileSync(f, "utf8")) });
     // And the factory skills (yours and the shipped ones), which agents list by name (skills.ts).
     if (!sub) for (const f of skillFiles()) results.push({ path: f.replace(homedir(), "~"), errors: skillFileErrors(readFileSync(f, "utf8")) });
+    // The factory scripts, the repo's and the account's (scripts.ts).
+    if (!sub) for (const dir of [own, factoryHome()]) results.push(...scriptChecks(dir));
     // Every other repo of the factory: its own repo agents, which its tickets' stages run (agents.ts).
     // .factory/ stays local (local.ts): a repo that tracks it is told how to stop, never changed for you.
     const tracked = (slug: string, path: string) => { const n = trackedFactory(path).length; if (n) results.push({ path: `${slug} .factory/`, errors: [], warnings: [trackedWarning(slug, n)] } as any); };
