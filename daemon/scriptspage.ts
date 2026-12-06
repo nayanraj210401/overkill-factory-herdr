@@ -1,10 +1,10 @@
 // The Scripts page's one data source (docs/scripts-plan.md, "The page"): the library, the candidates, the learner's
-// decisions and the learning budget in one object. `factory script page --json` prints it and the daemon writes it to
+// decisions and the scripts budget in one object. `factory script page --json` prints it and the daemon writes it to
 // scripts.json for the page, checked against lib/scripts.js, as it does metrics.json.
 import type { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { openAsks } from "./ask.ts";
-import { learningBudget } from "./learner.ts";
+import { scriptsBudget } from "./learner.ts";
 import { briefLines, listScripts, scriptRuns, type ScriptRun } from "./scripts.ts";
 import { scriptStats, windows, type ScriptStat } from "./scriptstats.ts";
 import { batchCandidates, callRuns, shape } from "./toolcalls.ts";
@@ -35,7 +35,7 @@ export type PageCandidate = {
 export type ScriptsPage = {
   at: string;
   totals: { scripts_in_use: number; calls_saved: number; output_saved_kb: number; runs: number; misses: number; calls_per_ticket: [number | null, number | null]; candidates: number };
-  budget: ReturnType<typeof learningBudget> | null;
+  budget: ReturnType<typeof scriptsBudget> | null;
   scripts: PageScript[];
   candidates: PageCandidate[];
   decisions: { id: number; script: string; verdict: string; why: string | null; at: string; ask: PageAsk }[];
@@ -119,7 +119,7 @@ export function scriptsPage(db: Database, o: { repo?: string | null; now?: strin
   return {
     at: nowIso,
     totals: { scripts_in_use: t.scripts_in_use, calls_saved: t.calls_saved, output_saved_kb: t.output_saved_kb, runs: t.runs, misses: t.misses, calls_per_ticket: callsPerTicket(db, now), candidates: candidates.filter((c) => !c.dependent).length },
-    budget: o.repo ? learningBudget(db, o.repo, new Date(nowIso)) : null,
+    budget: o.repo ? scriptsBudget(db, o.repo, new Date(nowIso)) : null,
     scripts, candidates, decisions,
   };
 }

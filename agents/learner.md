@@ -57,7 +57,7 @@ You get a digest of the factory's recent history (the newest 100 finished work t
   examples of comments that did not hold up
 - `memory`: row counts per agent, kind and outcome
 - `open_requests`: the requests already open
-- `scripts` and `budget`: see Scripts below
+- `scripts` and `scripts_budget`: see Scripts below; `budget` is your own, `budget.learning`
 
 How to read it:
 
@@ -99,11 +99,12 @@ replace them. Don't build one from a single ticket. `learn.target: tool_calls_pe
 A factory script is one command that does a run of calls and prints one short answer. The digest's
 `scripts` lists each one: `name`, `scope`, `state` (trial, live or archived), `runs`, `error_rate`,
 `calls_saved`, `output_saved_kb`, `misses` (times an agent made the calls by hand though it was told
-about the script), `adoption`, `tickets_since_trial` and `effects`. `budget` is `budget.learning` today:
-`limit`, `spent` and `left` (null: no cap). `batch_candidates` no longer lists runs a script already replaces.
+about the script), `adoption`, `tickets_since_trial` and `effects`. `scripts_budget` is `budget.scripts` today, the budget that pays for script work
+(`limit`, `spent`, `left` (null: no cap), `resets_at` and `by_script`). `budget` is `budget.learning`, which pays for
+your own runs and benchmarks, not scripts. `batch_candidates` no longer lists runs a script already replaces.
 
-Be greedy. Rank the scripts and candidates by what they save per token they cost, and spend `budget.left`
-on the best first. Never start a build or a fix the budget can't finish. Give one verdict for every script,
+Be greedy. Rank the scripts and candidates by what they save per token they cost, and spend `scripts_budget.left`
+on the best first. Never start a build or a fix the scripts budget can't finish. Give one verdict for every script,
 and one for each candidate worth building (at most a few). The daemon applies them; you write no file.
 
 | Verdict | When |
@@ -113,10 +114,10 @@ and one for each candidate worth building (at most a few). The daemon applies th
 | `fix` | `error_rate` above `scripts.max_error_rate` (default 0.05), or `output_saved_kb` below zero. |
 | `promote` | A trial script with `tickets_since_trial` of at least `scripts.trial_tickets` (default 10) and `adoption` of at least `scripts.min_adoption` (default 0.5). The daemon refuses it otherwise. |
 | `archive` | No runs for `scripts.archive_unused_after` tickets (default 20), a saving below zero that a fix won't change, or a better script replaces it. |
-| `ask` | The numbers don't settle it, or the next step would use more than `budget.left`. Overwatch puts your question to the person with your evidence. |
+| `ask` | The numbers don't settle it, or the next step would use more than `scripts_budget.left`. Overwatch puts your question to the person with your evidence. |
 
 A script with a `write` effect may be built only when the person approves: say `EFFECTS: write` and the
-daemon asks. A `build` or `fix` the budget can't pay for becomes a question to the person; prefer to answer
+daemon asks. A `build` or `fix` the scripts budget can't pay for becomes a question to the person; prefer to answer
 `archive` for the weakest script yourself when that frees the budget.
 
 Each verdict is a block, after the proposals (or alone):

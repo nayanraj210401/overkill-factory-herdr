@@ -39,7 +39,7 @@ import { postReview } from "./review-post.ts";
 import { settleReviews } from "./review-outcomes.ts";
 import { backup, closeRetiredRequests, liveMaintainer, maintainer as startMaintainer, restore } from "./maintainer.ts";
 import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup } from "./cleanup.ts";
-import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, learningBudget, promoteOverrides, runLearner } from "./learner.ts";
+import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, learningBudget, scriptsBudget, promoteOverrides, runLearner } from "./learner.ts";
 import { noteAttention, waiting } from "./attention.ts";
 import { ciHistory, observedTickets, observePrs, watchPrs } from "./watch.ts";
 import { batchCandidates, toolStats } from "./toolcalls.ts";
@@ -162,7 +162,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   learn undo <key> | learn list      drop an override / show the active ones beside the file's value
   learn export                       print the edits that make the overrides permanent, as a patch (never writes .factory/; the maintainer applies it)
   learn suggest <the change…> --why <evidence>  the learner asks the maintainer for a change outside learn.tunable, with its evidence
-  learn budget [--json]              budget.learning today: limit, spent, left, split by learner / script work / benchmarks, reset time
+  learn budget [--json]              budget.learning today: limit, spent, left, split by learner / benchmarks, reset time (script work has its own: script budget)
   learn digest [--json]              what the learner agent reads: outcomes by setting, the target's trend, lessons, repeated comments, tool calls
   tools [ticket] [--json]            tool calls recorded from the agents' transcripts: by tool, big outputs, repeats, runs a script could batch
   learn run                          run the learner agent now (budget.learning, warmup and learn.pause_above still apply)
@@ -226,6 +226,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
                                      once the person approved it through Overwatch, while scripts.write_needs_approval holds)
   script live <name>                 the person's "Make live" from the Scripts page: the script goes live, recorded as a promote "by the person"
                                      (an archived or missing script is refused)
+  script budget [--json]             budget.scripts today: limit, spent, left, reset time, and the spend by script
   script page [--json]               everything the Scripts page shows: totals, budget, scripts, candidates, decisions (also scripts.json)
   script archive <name> | restore <name>
                                      move a script into scripts/.archive/ (archived), or back from it (on trial from now)
@@ -408,7 +409,7 @@ function runScriptCommand(argv: string[], log: (s: string) => void) {
 }
 
 export function main(argv: string[], log = console.log): void | Promise<void> {
-  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs", "stats", "page", "trial", "live", "archive", "restore"].includes(argv[1])) return runScriptCommand(argv, log);
+  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs", "stats", "page", "budget", "trial", "live", "archive", "restore"].includes(argv[1])) return runScriptCommand(argv, log);
   const args = [...argv];
   const name = flag(args, "name") ?? process.env.FACTORY_NAME ?? basename(process.cwd());
   const loginFlag = flag(args, "login");
@@ -471,7 +472,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   }
   // Factory scripts (scripts.ts): the lead repo's .factory/scripts/ over the account's.
   if (cmd === "script") {
-    if (!["list", "show", "runs", "stats", "page", "trial", "live", "archive", "restore"].includes(sub ?? "")) throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json] | stats [--json] [--days n] | page [--json] | trial <name> [--request <ask id>] [--approved] | live <name> | archive <name> | restore <name>");
+    if (!["list", "show", "runs", "stats", "page", "budget", "trial", "live", "archive", "restore"].includes(sub ?? "")) throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json] | stats [--json] [--days n] | page [--json] | budget [--json] | trial <name> [--request <ask id>] [--approved] | live <name> | archive <name> | restore <name>");
     let repoPath: string | null = null;
     if (existsSync(p.db)) { const db = open(p.db); try { repoPath = leadRepo(db)?.path ?? null; } finally { db.close(); } }
     if (sub === "list") {
@@ -493,6 +494,18 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       log(`last ${days} days: ${t.calls_saved} calls saved, ${t.output_saved_kb} KB of output saved, ${t.scripts_in_use} scripts in use (${t.runs} runs, ${t.misses} misses)`);
       for (const s of st.scripts) log(`  ${s.name}  [${s.scope}, ${s.state}]  ${s.runs} runs, ${s.errors} errors, ${s.avg_output_kb ?? "-"} KB each; saved ${s.calls_saved} calls, ${s.output_saved_kb ?? "?"} KB; ${s.misses} misses; adoption ${s.adoption === null ? "-" : `${Math.round(s.adoption * 100)}%`}`);
       return;
+    }
+    if (sub === "budget") {
+      if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
+      if (!repoPath) throw new Error("no lead repo: budget.scripts is read from its .factory/factory.yaml");
+      const db = open(p.db);
+      let b: ReturnType<typeof scriptsBudget>;
+      try { b = scriptsBudget(db, repoPath, new Date()); } finally { db.close(); }
+      if (json) return log(JSON.stringify(b));
+      const n = (t: { input: number | null; output: number | null } | null) => (t ? `${t.input == null ? "no limit" : compact(t.input)} in, ${t.output == null ? "no limit" : compact(t.output)} out` : "no limit");
+      log(`budget.scripts today: limit ${n(b.limit)} · spent ${n(b.spent)} · left ${n(b.left)}`);
+      for (const x of b.by_script) log(`  ${x.name} ${n(x)}`);
+      return log(`  resets ${b.resets_at}`);
     }
     if (sub === "page") {
       if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
@@ -1357,7 +1370,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         if (json) return log(JSON.stringify(b));
         const n = (t: { input: number | null; output: number | null } | null) => (t ? `${t.input == null ? "no limit" : compact(t.input)} in, ${t.output == null ? "no limit" : compact(t.output)} out` : "no limit");
         log(`budget.learning today: limit ${n(b.limit)} · spent ${n(b.spent)} · left ${n(b.left)}`);
-        log(`  learner runs ${n(b.split.learner)} · script work ${n(b.split.script_work)} · benchmarks ${n(b.split.benchmarks)}`);
+        log(`  learner runs ${n(b.split.learner)} · benchmarks ${n(b.split.benchmarks)}`);
         log(`  resets ${b.resets_at}`);
       } else if (sub === "run") {
         const r = runLearner(db, { dir: p.dir, repo: lead.path, slug: lead.slug, run: sh, now: now(), force: true, commit: (fn) => change(db, fn) });

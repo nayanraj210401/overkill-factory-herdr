@@ -11,6 +11,7 @@ import { tokensToday } from "./budget.ts";
 import { learnerDigest, learnerDue, learnerHold, learningCap, learningSpent, parseProposals, parseVerdicts, runLearner } from "./learner.ts";
 import { validateFile } from "./validate.ts";
 import { ask, openAsks } from "./ask.ts";
+import { transcriptDir } from "./usage.ts";
 
 // Each test gets its own FACTORY_HOME; put the preload's back so other files never see one with agents in it.
 const HOME0 = process.env.FACTORY_HOME;
@@ -63,7 +64,7 @@ test("the digest: outcomes by setting value, the target's trend, reverts, lesson
     s.db.query("INSERT INTO comments (ticket, n, pr, gh_id, thread, author, body, at) VALUES (?, ?, 1, ?, 'th', 'sam', ?, ?)").run(t, n, `g${t}${n}`, n === 2 ? "Something else." : "Please add a test for this!", NOW);
 
   const d = learnerDigest(s.db, s.repo);
-  expect(Object.keys(d)).toEqual(["target", "floor", "tickets", "trend", "settings", "overrides", "lessons", "repeated_comments", "open_requests", "memory", "reviews", "tools", "scripts", "budget"]);
+  expect(Object.keys(d)).toEqual(["target", "floor", "tickets", "trend", "settings", "overrides", "lessons", "repeated_comments", "open_requests", "memory", "reviews", "tools", "scripts", "budget", "scripts_budget"]);
   expect(d.target).toBe("cost_per_pr");
   expect(d.tickets).toEqual({ finished: 5, merged: 4, reverted: 1, revert_rate: 0.25 });
   expect(d.trend).toEqual([{ tickets: "#101–#102", value: 5, n: 2 }, { tickets: `#${a}–#${b}`, value: 2, n: 2 }]);
@@ -258,7 +259,8 @@ test("the digest has scripts with their numbers and the learning budget, and dro
   expect(d.tools.batch_candidates).toEqual([]);
   expect(d.scripts.find((x) => x.name === "ctx")).toMatchObject({ scope: "repo", state: "trial", runs: 5, error_rate: 0.2, calls_saved: 10, misses: 0, tickets_since_trial: 2, effects: "read" });
   expect(d.budget).toEqual({ limit: { input: 2_000_000, output: 100_000 }, spent: { input: 0, output: 0 }, left: { input: 2_000_000, output: 100_000 },
-    split: { learner: { input: 0, output: 0 }, script_work: { input: 0, output: 0 }, benchmarks: { input: 0, output: 0 } }, resets_at: "2026-11-23T00:00:00.000Z" });
+    split: { learner: { input: 0, output: 0 }, benchmarks: { input: 0, output: 0 } }, resets_at: "2026-11-23T00:00:00.000Z" });
+  expect(d.scripts_budget).toEqual({ limit: null, spent: { input: 0, output: 0 }, left: null, resets_at: "2026-11-23T00:00:00.000Z", by_script: [] }); // 5% of no day cap is no cap
   // An archived script no longer hides its candidate.
   s.state("old", "archived");
   s.db.query("DELETE FROM script_state WHERE script = 'ctx'").run();
@@ -322,17 +324,34 @@ test("build of a write script asks Overwatch while scripts.write_needs_approval 
   expect(openAsks(t.db, "overwatch")).toEqual([]);
 });
 
-test("build and fix with nothing left in budget.learning become a question to Overwatch, never dropped", () => {
-  const s = scriptsSetup("budget: { learning: 100k/50 }\n"); // the run itself spends 50 out, the whole output cap
+test("build and fix with nothing left in budget.scripts become a question to Overwatch, never dropped; budget.learning does not hold them", () => {
+  const s = scriptsSetup("budget: { scripts: 1k/100k }\n"); // the learner's own budget (10%, no day cap) is no cap
   s.many(2);
   s.put("slow", "Bash: ls > Bash: pwd");
+  // The maintainer spent 5k in on a script request earlier today.
+  const home = process.env.FACTORY_HOME!;
+  const cfg = (process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "claude-")));
+  const dir = transcriptDir(home);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "m.jsonl"), [JSON.stringify({ type: "user", message: { role: "user", content: "You are one maintainer for every factory on this machine." } }),
+    JSON.stringify({ type: "assistant", timestamp: "2026-11-22T10:10:00.000Z", message: { id: "m1", model: "claude-sonnet-5-5", usage: { input_tokens: 5000, output_tokens: 10 } } })].join("\n") + "\n");
+  s.db.query("INSERT INTO asks (from_agent, to_agent, text, at, done_at) VALUES ('learner', 'maintainer', 'Write factory script \"old\" (x)', ?, ?)").run("2026-11-22T10:00:00.000Z", "2026-11-22T11:00:00.000Z");
+  expect(cfg).toBeTruthy();
   const r = s.verdict([...BUILD, "SCRIPT: fix slow", "WHY: errors"].join("\n"));
-  expect(r.scripts.map((x) => x.applied)).toEqual(["asked Overwatch (budget.learning has nothing left)", "asked Overwatch (budget.learning has nothing left)"]);
-  expect(openAsks(s.db, "maintainer")).toEqual([]);
+  expect(r.scripts.map((x) => x.applied)).toEqual(["asked Overwatch (budget.scripts has nothing left)", "asked Overwatch (budget.scripts has nothing left)"]);
+  expect(openAsks(s.db, "maintainer").filter((a) => a.from === "learner" && a.done_at == null)).toEqual([]);
   const ow = openAsks(s.db, "overwatch");
   expect(ow.length).toBe(2);
-  expect(ow[0].text).toContain("Archive a script or raise budget.learning?");
+  expect(ow[0].text).toContain("Archive a script or raise budget.scripts?");
   expect(s.decisions().map((x) => [x.verdict, x.ask != null])).toEqual([["build", true], ["fix", true]]);
+});
+
+test("build is requested from the maintainer while budget.scripts has room, even with budget.learning spent", () => {
+  const s = scriptsSetup("budget: { learning: 100k/50, scripts: 1M }\n"); // the run itself spends the whole learning output cap
+  s.many(2);
+  const r = s.verdict(BUILD.join("\n"));
+  expect(r.scripts.map((x) => x.applied)).toEqual(["requested from the maintainer"]);
+  expect(openAsks(s.db, "overwatch")).toEqual([]);
 });
 
 test("promote is applied only after trial_tickets and at min_adoption; archive of an unknown script is skipped", () => {

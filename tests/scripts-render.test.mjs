@@ -31,7 +31,7 @@ test("every tab and sub-tab renders from the sample scripts.json", () => {
   const seen = {};
   for (const tab of ["Library", "Candidates", "Decisions"]) { view.tab = tab; seen[tab] = words(view.render()); }
   assert.match(seen.Library, /scripts in use.*calls saved/s);
-  assert.match(seen.Library, /Learning budget . today 612k of 1M in/);
+  assert.match(seen.Library, /Scripts budget . today 412k of 2M in/);
   assert.match(seen.Library, /ticket-context.*On trial.*Archived/s);
   assert.match(seen.Library, /5 calls . 1/);
   assert.match(seen.Candidates, /Ask learner for a spec/);
