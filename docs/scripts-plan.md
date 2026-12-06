@@ -1,0 +1,261 @@
+# Factory scripts: plan
+
+Agents repeat the same runs of tool calls on ticket after ticket: five `gh` calls to read an issue, three `git` calls to see where a worktree stands, a diff, a grep and a test run to test what changed. Each call costs a turn, and each output stays in the agent's context for the rest of the session.
+
+Factory scripts replace those runs. The learner spots a repeated run and writes a spec. The maintainer writes the script. Agents run one call (`factory script ticket-context 412`) instead of five, and get one short answer. The learner keeps the scripts that pay off and archives the rest, within one fixed learning budget. When it can't decide, it asks the person through Overwatch.
+
+The page design is `docs/prototypes/scripts/index.html` (published privately at https://claude.ai/artifact/87ibJ3RWpScNhLeY5jwCwM).
+
+## What exists today
+
+| Piece | Where | State |
+|---|---|---|
+| Every tool call recorded, one row per call (tool, input preview, input and output size, error) | `daemon/usage.ts` → `parseToolCalls`, `recordToolCalls` in `daemon/toolcalls.ts`; runs on every daemon tick | Built (#216) |
+| Runs of 3–5 calls that two or more tickets made (`batch_candidates`) | `batchCandidates` in `daemon/toolcalls.ts`; computed on demand | Built |
+| The learner sees the candidates in its digest and may propose "a batch script" to the maintainer | `learnerDigest` and `runLearner` in `daemon/learner.ts`; `agents/learner.md` "Tool calls" | Built |
+| `learn.target: tool_calls_per_pr` | `ticketMetric` in `daemon/learner.ts` | Built |
+| `budget.learning` (default 10% of the day), with the learner held when it's spent | `daemon/budget.ts`, `learnerHold` | Built |
+| `factory ask overwatch`: a note in Waiting on you, typed into the live Overwatch terminal | `daemon/ask.ts` | Built |
+| Session settings with `permissions.allow` and a PreToolUse hook | `daemon/handoff-hook.ts`, `daemon/guard.ts` | Built |
+| The brief's `{{lessons}}` slot, filled per session | `fixtures/acme-api/.factory/prompts/stage.md`, `daemon/runner.ts` | Built |
+
+What's missing:
+- where a script lives
+- how an agent finds and runs one
+- how a run is recorded and measured
+- how the learner judges scripts and pays for them
+- the page.
+
+## Decisions
+
+1. **The learner proposes; the maintainer writes.** The learner never writes a file. Its proposal is a spec sent as a request to the maintainer, as today. The maintainer edits `.factory/` and `~/.factory/` in place, with validate and backups, and never commits, pushes or opens a PR for it.
+2. **Two levels, like skills and steps.** A script for one repo lives in `<repo>/.factory/scripts/`. A script that works in any repo lives in `~/.factory/scripts/`. With the same name in both, the repo's script wins for that repo's agents. A new script starts at repo level, and the learner moves it to `~/.factory/` only when the same run shows up in tickets from two or more repos.
+3. **One fixed budget.** `budget.learning` pays for all learning work: learner runs, the maintainer writing and fixing scripts, script trials, and benchmarks. There is no separate scripts budget. Running a script costs no tokens.
+4. **The learner is greedy and decides on its own.** Each run it ranks scripts by what they save per token they cost, then builds, keeps, fixes or archives them. It needs no approval for those calls.
+5. **When it can't decide, it asks the person through Overwatch.** For example when the numbers don't settle it, or when a step would go past the budget. The question goes through `factory ask overwatch` to Waiting on you. The person decides there, or raises `budget.learning`.
+6. **The brief stays small.** The brief lists at most `scripts.brief_max` scripts (default 5), three lines each, about 200 tokens in all. A real memory layer for briefs is a later problem (see Later).
+7. **Policy is config.** Every threshold here is a key with today's value as the default.
+
+## The loop
+
+```
+ daemon tick                    learner run (budget.learning)          maintainer (live session)
+ ───────────                    ─────────────────────────────          ─────────────────────────
+ transcripts → tool_calls ──┐
+                            ├─► digest: candidates + script stats ─►  verdicts:
+ script runs → script_runs ─┘                                           build  ──► spec ──────────► writes the script,
+                                                                         fix    ──► request ───────►  checks it on old tickets,
+                                                                         keep   (nothing to do)        puts it on trial
+                                                                         archive──► request ───────►  moves it to archive
+                                                                         ask    ──► factory ask overwatch ─► person decides
+                                                                                                              or raises budget
+
+ session start: brief lists the scripts for this role and repo; a hook reminds an agent that
+ makes a script's calls by hand; each run goes through `factory script`, which records it.
+```
+
+## Script file
+
+One executable file with its header in comments. No separate manifest.
+
+```bash
+#!/usr/bin/env bash
+# factory-script
+# name: ticket-context
+# description: An issue's body, comments, linked PRs and the commits that mention it, as one short answer.
+# usage: ticket-context <issue> [--repo owner/name]
+# replaces: Bash: gh issue > Bash: gh issue > Bash: gh pr > Bash: gh api > Bash: git log
+# effects: read
+# roles: spec, plan, build
+# origin: learner request #88
+set -euo pipefail
+...
+```
+
+- `replaces` uses the same labels as `batchCandidates` (`shape()` in `daemon/toolcalls.ts`). That is how a run made by hand is matched to the script that replaces it.
+- `effects`: `read` or `write`. A `write` script needs the person's approval before trial (`scripts.write_needs_approval`).
+- `roles`: which agents see it in their brief. Leave it out for every role.
+- A script may have helper files next to it (`ticket-context.jq`). A script is either `scripts/<name>` (a single file) or `scripts/<name>/run` with helpers in the same folder.
+- Lifecycle state (`trial`, `live`, `archived`) is stored in the database, not the file, so the learner's verdicts never rewrite the script. Archived scripts move to `scripts/.archive/<name>`, so they stay readable and can be restored.
+
+## Where agents learn about scripts
+
+1. **The brief.** A `{{scripts}}` placeholder joins `{{lessons}}` in the stage template (`PLACEHOLDERS.stage` in `daemon/prompts.ts`, and `stage.md`):
+
+   ```
+   Scripts: use these instead of the calls they replace
+   {{scripts}}
+   ```
+
+   `daemon/runner.ts` fills it at session start with the trial and live scripts for the agent's role and repos, best saving first, at most `scripts.brief_max`:
+
+   ```
+   - factory script ticket-context <issue> [--repo owner/name]
+     An issue's body, comments, linked PRs and the commits that mention it, as one short answer.
+     Use instead of: gh issue view, gh pr list, gh api …/timeline, git log --grep
+   ```
+
+   Every other script is still there through `factory script list`, which the paragraph names in one line.
+
+2. **The reminder.** A PostToolUse hook (`daemon/nudge.ts`, added beside the guard in the session's settings) matches each Bash, Read or Grep call against the first calls of every script's `replaces` run. On a match it adds one line to the agent's context: "`ticket-context` does this and the next 4 calls in one. Use it next time." It never blocks. It reminds once per script per session. Check first that the current Claude Code returns `additionalContext` from PostToolUse; if it doesn't, fall back to the PreToolUse hook's reason text with `permissionDecision: allow`.
+
+3. **Permission.** The session settings add `Bash(factory script:*)` to `permissions.allow`, so a script never waits on a prompt.
+
+## Running a script
+
+`factory script <name> [args…]` (an alias of `factory script run <name>`):
+
+- finds the script: the repo's `.factory/scripts/`, then `~/.factory/scripts/`, from the main checkout, because `.factory/` is excluded from git and so isn't in ticket worktrees;
+- runs it in the agent's current directory with `FACTORY_TICKET`, `FACTORY_REPO` and a temporary folder `T` in its environment;
+- caps the output at `scripts.max_output_kb` and says how much was cut;
+- writes one `script_runs` row: `(id, script, scope, ticket, session, agent, at, ms, exit, output_bytes, args)`.
+
+Other subcommands:
+- `factory script list [--json] [--all]` (`--all` includes archived)
+- `factory script show <name>`
+- `factory script runs <name>`
+- `factory script stats [--json]` (what the page and the digest read)
+
+The hard-stop hook sees only `factory script <name>`, not the commands inside it. So `factory validate` checks each `effects: read` script's text against the guard's rules (`daemon/guard.ts`: push to main, destructive commands, writes outside the worktree) and refuses one that matches. Like the guard itself, this catches the usual forms, not every possible one.
+
+## Measuring
+
+Per script, over a window (30 days on the page, the newest finished tickets in the digest):
+
+- **runs**, **errors** (non-zero exit), **average output size**
+- **calls saved**: runs × (calls in `replaces` − 1)
+- **output saved**: the replaced calls' average output (from `tool_calls`) minus the script's average output. This can be negative, as with `lint-explain`.
+- **misses**: sessions that made the `replaces` run by hand after the script reached trial. This is `batchCandidates`' window matching, limited to sessions that started after the script's trial start and whose brief listed it.
+- **adoption**: runs ÷ (runs + misses)
+- **cost**: tokens spent building, trialling and fixing it (see Budget)
+
+## The learner
+
+Digest additions (`learnerDigest`):
+- `scripts`: each script's state, scope, the numbers above, and its cost so far
+- `budget`: `budget.learning` today, what's spent, and by what
+- the existing `batch_candidates`, minus runs a script already replaces.
+
+`agents/learner.md` gets a "Scripts" section that replaces today's "A batch script" bullet. Each run, the learner gives every script and the top candidates one verdict:
+
+| Verdict | When | What the daemon does |
+|---|---|---|
+| `build` | A candidate seen in enough tickets (`scripts.min_tickets`, default 2) whose calls don't depend on each other, worth more than its estimated cost | Files the spec as a request to the maintainer |
+| `keep` | The script saves more than it costs and its adoption holds | Records it; ranks it in the brief |
+| `fix` | Errors above `scripts.max_error_rate`, or output larger than the replaced calls | Files a request to the maintainer |
+| `promote` | Trial done (`scripts.trial_tickets`) and adoption ≥ `scripts.min_adoption` | Marks it live |
+| `archive` | Unused for `scripts.archive_unused_after` tickets, saving below zero, or a better script replaces it | Marks it archived; the maintainer moves the file |
+| `ask` | The numbers don't settle it, or the next step would go past the budget | `factory ask overwatch` with the question and the evidence |
+
+"Greedy" means that when the budget can't pay for everything, the learner spends it on the highest saving per token first, and builds nothing it can't finish within the budget. Every verdict goes in a new `script_decisions` table (`script, verdict, why, run, at, ask`), which the page shows as Decisions.
+
+`keep`, `promote` and `archive` change only database state, so the daemon applies them directly. Only file changes (`build`, `fix`, moving an archived file) go to the maintainer, per maintainer-owns-config.
+
+The parser (`parseProposals`) gets a script verdict format next to the free-form proposal, so a verdict can be applied without reading prose.
+
+## The maintainer
+
+`agents/maintainer.md` gets "Writing a script":
+
+1. Write the file at the level the spec names, with the header filled in.
+2. Run `factory validate`.
+3. Run the script against two recent tickets from the spec's evidence. Compare its answer with what those tickets' original calls returned (`factory recall <id>` finds them). The answer must carry what the agent used from those calls.
+4. Run `factory script trial <name>`, which records the start and the request it answers.
+5. Answer the request with what was checked.
+
+A `fix` request is the same, from step 2. An archive moves the file to `scripts/.archive/`.
+
+## Budget
+
+- `budget.learning` stays as is: a share of the day (`10%`) or tokens (`2M`), checked by `learnerHold`.
+- New spenders are counted inside it: the maintainer's work on a script request, and script trials. Attribute the maintainer's usage between the request reaching its terminal and the request being marked done (from its transcript, `usage` rows by time). If the maintainer handles two requests at once, split the usage evenly.
+- A `build` or `fix` that would push today's spend past the budget waits for tomorrow; the learner may `ask` instead if it's urgent.
+- `learningUsage` reports the split (learner runs, script work, trials, benchmarks) for the page's meter.
+
+## Config
+
+In `factory.yaml`, or `~/.factory/config.yaml` for every factory. Validated, and listed in the settings reference the maintainer's brief includes.
+
+| Key | Default | What it does |
+|---|---|---|
+| `scripts.enabled` | `true` | Off: no brief section, no reminder, no learner verdicts; `factory script` still runs scripts |
+| `scripts.brief_max` | `5` | Scripts listed in one agent's brief |
+| `scripts.nudge` | `true` | The PostToolUse reminder |
+| `scripts.min_tickets` | `2` | Tickets a candidate needs before the learner may build it |
+| `scripts.trial_tickets` | `10` | Tickets a script stays on trial |
+| `scripts.min_adoption` | `0.5` | Adoption a trial needs to go live |
+| `scripts.max_error_rate` | `0.05` | Above this, the learner asks for a fix |
+| `scripts.archive_unused_after` | `20` | Tickets without a run before archive |
+| `scripts.max_output_kb` | `16` | Output cap per run |
+| `scripts.write_needs_approval` | `true` | A `write` script waits for the person before trial |
+
+## The page
+
+`mods/factory-scripts`, a new entry in `lib/pages.js` under Metrics (run `node scripts/gen.mjs`), reading `factory script stats --json`. Pure logic in `lib/scripts.js` with `tests/scripts.test.mjs`, the view thin, per the repo's split. Layout as in the prototype:
+
+- **Header strip:** scripts in use, calls saved (30 days), output kept out of context, change in tool calls per PR, candidates waiting.
+- **Learning budget meter:** today's spend against `budget.learning`, split by spender, what's left, the reset time.
+- **Library:** live, on trial and archived scripts in a list, and one script's detail beside it:
+  - **Overview:** what it replaces → the one call, 30-day runs and misses, adoption, its three brief lines, its history.
+  - **Source**
+  - **Runs**
+  - Buttons: ask the maintainer to change it (`e`), Archive or Make live. Each is a request typed into that agent's terminal; the page never edits a script.
+- **Candidates:** repeated runs with tickets, runs and output size, and their state (new, asked, being built). A run whose calls each need the previous call's output is marked as one a script can't replace.
+- **Decisions:** the learner's verdicts with why, what happened, and the open Overwatch question with a link.
+
+An `ask` verdict also appears in the sidebar's Waiting on you as an Overwatch row.
+
+## Slices
+
+One feature per sub-agent. Each slice ends with its tests and `scripts/check.sh` passing.
+
+1. **Store and CLI.**
+   - The header parser.
+   - Lookup across `.factory/scripts/`, `~/.factory/scripts/` and `.archive/`.
+   - `factory script list|show`.
+   - `factory validate`: the header, the executable bit, and guard rules on `effects: read` scripts.
+   - Done when: validate catches a bad header and a `git push` in a read script; list shows both levels, with the repo's script winning.
+2. **Run and record.**
+   - `factory script <name>` with the environment and output cap.
+   - Migration for `script_runs`, `script_state` (state, trial start, request) and `script_decisions`.
+   - `Bash(factory script:*)` in the session settings.
+   - Done when: a run from a ticket worktree writes its row with ticket and session, and a running agent doesn't get a permission prompt.
+3. **The brief.**
+   - The `{{scripts}}` placeholder and filling it in `runner.ts`, filtered by role and repo, ranked, capped at `brief_max`.
+   - Add to the brief snapshot test.
+   - Done when: a builder's brief lists the right scripts, and the section disappears with none.
+4. **The reminder hook.**
+   - Check PostToolUse `additionalContext` on the pinned Claude Code first.
+   - `daemon/nudge.ts`, once per script per session, behind `scripts.nudge`.
+   - Done when: a test session making `gh issue view` gets the line once.
+5. **Measuring.**
+   - `factory script stats`: calls saved, output saved, misses, adoption, cost.
+   - Done when: the numbers on fixture transcripts match a hand count.
+6. **The learner.**
+   - Digest `scripts` and `budget`.
+   - The verdict format and parser.
+   - Applying `keep`, `promote` and `archive`; filing `build` and `fix`; `ask` → Overwatch.
+   - The learner.md section.
+   - Done when: a fixture digest produces each verdict, and an over-budget build becomes an `ask`.
+7. **Budget accounting.**
+   - Maintainer usage on script requests counted in `budget.learning`; the spend split in `learningUsage`.
+   - Done when: a script request's tokens show under "script work" and the learner's hold sees them.
+8. **The maintainer.** "Writing a script" in `agents/maintainer.md`, and `factory script trial`. Done when: a dry run of a fixture spec ends with the script on trial.
+9. **The page.**
+   - `mods/factory-scripts`, `lib/scripts.js` with tests, `pages.js` entry, sidebar item.
+   - Done when: `herdr-app check factory-scripts` passes and the page matches the prototype on fixture data.
+10. **Docs.** `docs/plan.md` (Learning loop and Budgets sections point here), `RECIPE.md` for the page, the settings reference.
+
+Slices 1 → 2 → 3 are the minimum that saves calls: scripts the maintainer writes by hand reach agents and get counted. Slices 4–8 close the loop. Slice 9 needs slice 5's stats and can start on fixtures after slice 2.
+
+## Later
+
+- **A memory layer for briefs.** The brief keeps growing: lessons, agent memory, the ticket digest, now scripts. `brief_max` holds this section for now. The longer-term fix is a layer the agent queries for what it needs instead of receiving everything up front.
+- **Better candidate grouping.** `shape()` labels a Bash call by its first word or two, so different `gh api` calls look the same. Group by more of the command, or give the learner two or three examples per candidate, if it proposes scripts that don't fit.
+- **Sharing scripts.** `.factory/` is local and never pushed, so a teammate's factory can't reuse your scripts. An export, like blueprint steps, could come later.
+
+## Not in scope
+
+- Scripts for global agents (Overwatch, the maintainer, the babysitter). Their sessions work differently; add them once worker agents show the loop pays.
+- Codex or other harnesses (Claude only for now).
+- Scripts that call an LLM. A script is plain shell and costs no tokens to run.
