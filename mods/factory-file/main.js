@@ -146,7 +146,7 @@ export default class FactoryFile extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child(p.id == null ? "File" : `#${p.id} ${p.title ?? ""}`))
         .child(div().text_size(11).text_color(t.dim).child("Esc closes")))
       .child(this.loading ? div().flex_1().p(16).text_color(t.dim).child("Reading the ticket…")
-        : this.error ? div().flex_1().p(16).text_color(t.ansi1).child(this.error)
+        : this.error && !this.present.length ? div().flex_1().p(16).text_color(t.ansi1).child(this.error)
         : h_flex().flex_1().min_h(0)
           .child(v_flex().id("factory-file-list").w(240).flex_none().min_h(0).overflow_y_scroll().border_r(1).border_color(t.border).p(8).gap(2)
             .child(div().px(6).pb(4).text_size(11).text_color(t.dim).child("FILES IN THIS TICKET"))

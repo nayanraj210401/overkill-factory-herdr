@@ -56,7 +56,7 @@ export const KINDS: Record<string, Rule> = {
     object: {
       name: str, repos: strs, cross_check: str, tickets: { either: [TICKET_SOURCE, { object: { source: TICKET_SOURCE, split: gate } }] },
       queue: { object: { github_project: str, column: str, assignee: str } },
-      grooming: { object: { agent: str, blueprints: strs, questions: strs, product_owner: str, max_starts: num } },
+      grooming: { object: { agent: str, blueprints: strs, questions: strs, product_owner: str, max_starts: num, start: { enum: ["auto", "manual"] } } },
       max_running: num, max_spawned: num, defaults: { object: { harness: str, model: str, effort: str } },
       budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", scripts: "any", show_cost: str, warn_at: "any" } }, plan: { object: { pause_at: "any", warn_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num, memory_max_kb: num, memory_declined_days: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, scripts: SCRIPTS, maintainer: { object: { gate } },
       attention: { object: { review_minutes_per_day: num } }, // the Reviews tab's line: your review minutes a day

@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setMeta, setRepo } from "./db.ts";
-import { advance, answer, sh, talk, type Run } from "./runner.ts";
+import { advance, answer, sh, startTicket, talk, type Run } from "./runner.ts";
 import { ask, grooming, parseAnswers, pick, questionsComment, readIssueAnswers, startGroomed, startGrooming, startPendingGrooming } from "./groom.ts";
 import { recordUsage, transcriptDir } from "./usage.ts";
 
@@ -342,4 +342,24 @@ test("with one groomable blueprint, a missing one falls back to it", () => {
   db.query("UPDATE tickets SET blueprint = 'ghost', groomed_at = ? WHERE id = 8").run(now);
   expect(startGroomed(db, { dir, repo, run, now })).toEqual([8]);
   expect(ticket(8).blueprint).toBe("chore");
+});
+
+test("grooming.start: manual holds a triage-groomed ticket until factory start; auto (the default) starts it", () => {
+  for (const [yaml, started] of [["", true], ["grooming: { start: manual }\n", false]] as const) {
+    const { db, dir, repo, run, add, ticket } = setup(`name: t\nquality_floor: ["true"]\n${yaml}`);
+    add(412); add(10000, "Other");
+    startGrooming(db, { dir, repo, id: 412, run, now });
+    expect(advance(db, { dir, repo, id: 412, run, now })).toEqual({ groomed: true, started });
+    expect(ticket().state).toBe(started ? "running" : "queued");
+    expect(grooming(repo).start).toBe(started ? "auto" : "manual");
+    if (started) continue;
+    expect(ticket().groomed_at).toBe(now);
+    expect(startGroomed(db, { dir, repo, run, now })).toEqual([]); // later ticks leave it too
+    // a queued ticket nobody triaged still starts
+    db.query("UPDATE tickets SET state = 'queued', groomed_at = ? WHERE id = 10000").run(now);
+    expect(startGroomed(db, { dir, repo, run, now })).toEqual([10000]);
+    // the person pushes it
+    expect(startTicket(db, { dir, repo, id: 412, run, now })).toBeDefined();
+    expect(ticket().state).toBe("running");
+  }
 });

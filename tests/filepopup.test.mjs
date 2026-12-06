@@ -48,3 +48,9 @@ test("Markdown blocks: headings, lists, fences keep their lines, paragraphs join
   assert.deepEqual(b[8].lines, ["let a = 1;", "", "# not a heading"]);
   assert.deepEqual(renderMarkdown(null), []);
 });
+
+test("GROOMING.md is listed first when triage wrote it, read-only", () => {
+  const l = fileList(null, ["digest.md", "GROOMING.md"]);
+  assert.deepEqual(l.map((f) => f.path), ["GROOMING.md", "digest.md"]);
+  assert.ok(readOnly(l[0]));
+});
