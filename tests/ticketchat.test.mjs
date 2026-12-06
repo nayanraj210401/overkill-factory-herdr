@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
-import { TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
+import { TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, defaultView, turnBanner, RUN_TABS, runTab, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
 
 // The V2 Chat view (mods/factory-chat): which session it shows, the transcript it reads and the
 // terminal it types into, then its real render() against tests/fake-gpui.mjs, and the gate.
@@ -299,14 +299,32 @@ function chatPage({ width = 1400, panel = null, prep = () => {} } = {}) {
 test("Chat with the panel: Changes (a click opens that file's diff), the digest with Edit on Memory, the journal", async () => {
   const { pg, draw, click, v2 } = chatPage();
   let { all, ids, words } = draw();
-  for (const id of ["chat-view", "chat-panel", "panel-changes", "chg-0", "chg-1", "panel-memory", "digest-sec-0", "edit-on-memory", "panel-journal", "pev-0"]) assert.ok(ids.has(id), id);
+  // Chat first: the banner and the stage strip above the chat, the run panel's tabs beside it; Blueprint shows first.
+  for (const id of ["chat-view", "chat-panel", "turn-banner", "chat-strip", "run-stages", "run-plan"]) assert.ok(ids.has(id), id);
+  for (const tab of RUN_TABS) assert.ok(ids.has(`run-tab-${tab.id}`), tab.id);
+  assert.match(words, /1 agent working/);
+  assert.ok(!ids.has("panel-changes"));
   // Its clicks keep focus in the chat's box: the panel stops the page's own mouse-down focus.
   const node = (id) => all.find(({ n }) => n.calls.id?.[0] === id).n;
   for (const id of ["chat-view", "chat-panel"]) assert.equal(node(id).calls.on_mouse_down?.[0], "left", id);
+  click(all, "run-tab-changes");
+  ({ all, ids, words } = draw());
+  for (const id of ["panel-changes", "chg-0", "chg-1"]) assert.ok(ids.has(id), id);
   assert.match(words, /src\/limit\.ts/);
   assert.match(words, /\+2/);
+  click(all, "run-tab-memory");
+  ({ all, ids, words } = draw());
+  for (const id of ["panel-memory", "digest-sec-0", "edit-on-memory"]) assert.ok(ids.has(id), id);
   assert.match(words, /Current state/);
   assert.match(words, /S2 middleware half done/);
+  click(all, "run-tab-activity");
+  ({ all, ids } = draw());
+  for (const id of ["panel-journal", "pev-0", "run-checks"]) assert.ok(ids.has(id), id);
+  click(all, "run-tab-brief");
+  ({ all, ids } = draw());
+  for (const id of ["run-ask", "run-questions"]) assert.ok(ids.has(id), id);
+  click(all, "run-tab-changes");
+  ({ all } = draw());
   // The sidebar reads which view shows: written from a task after the frame.
   const now = { ...cx, spawn: (f) => f({ ...cx, timer: { after: (_ms, fn) => fn() } }) };
   v2.publishing = null; // the first frame's task never ran here (fake cx.spawn)
@@ -329,6 +347,7 @@ test("Chat with the panel: Changes (a click opens that file's diff), the digest 
   draw();
   assert.equal(v2.diffFile, null);
   // Edit on Memory: Overview › Memory.
+  pg.runTab = "memory";
   ({ all } = draw());
   click(all, "edit-on-memory");
   assert.deepEqual([pg.view, pg.tab], ["overview", "6"]);
@@ -499,4 +518,39 @@ test("lead helpers: the gate, the message to the lead, the per-PR diff", () => {
   assert.deepEqual(diffArgs(t, 9), ["diff", "5", "--pr", "9"]);
   assert.deepEqual(diffArgs(t), ["diff", "5"]);
   assert.deepEqual(leadEvents({ events: [{ kind: "lead-idle", text: "x" }, { kind: "ask", text: "babysitter asked" }, { kind: "ask", text: "you asked a" }] }).map((e) => e.text), ["x", "you asked a"]);
+});
+
+test("the V2 page opens on Chat; without the gate there are no views and Overview stays", () => {
+  assert.equal(defaultView(ticketViews({ ui: { v2: true } })), "chat");
+  assert.equal(defaultView(ticketViews({ ui: { v2: false } })), "overview");
+  assert.equal(defaultView(null), "overview");
+});
+
+test("the banner says whose turn it is, from ticketKind and the ticket's data", () => {
+  const asks = { id: 1, state: "running", terminal: "t1", agent: "builder", needs: { kind: "attention", text: "?" } };
+  assert.deepEqual(turnBanner(asks), { text: "builder is waiting for you", tone: "ask" });
+  assert.equal(turnBanner({ id: 1, state: "parked", questions: [{}], needs: { kind: "question" } }).text, "Parked on a question · waiting on you");
+  assert.deepEqual(turnBanner({ id: 1, state: "parked", needs: { kind: "stop" } }), { text: "Parked on a hard stop · waiting on you", tone: "ask" });
+  assert.deepEqual(turnBanner({ id: 1, state: "running", terminal: "t1" }), { text: "1 agent working", tone: "work" });
+  assert.equal(turnBanner({ id: 1, state: "running", terminal: "t1" }, 2).text, "2 agents working");
+  assert.deepEqual(turnBanner({ id: 1, state: "ready" }), { text: "Nothing is running · your merge", tone: "ask" });
+  assert.deepEqual(turnBanner({ id: 1, state: "queued" }), { text: "Queued · nothing is running yet", tone: "idle" });
+  assert.equal(turnBanner({ id: 1, state: "merged" }).tone, "idle");
+  assert.equal(turnBanner({ id: 1, state: "paused" }).tone, "ask");
+  assert.deepEqual(turnBanner(null), { text: "Nothing is running", tone: "idle" });
+});
+
+test("the run panel has the five tabs, falling back to Blueprint", () => {
+  assert.deepEqual(RUN_TABS.map((x) => x.title), ["Blueprint", "Activity", "Brief", "Memory", "Changes"]);
+  assert.equal(runTab("memory").id, "memory");
+  assert.equal(runTab(undefined).id, "blueprint");
+});
+
+test("a page with no view picked opens on Chat with the banner; V2_UI off keeps Overview", () => {
+  const { pg, draw } = chatPage();
+  pg.view = undefined;
+  const { ids, words } = draw();
+  assert.ok(ids.has("chat-view") && ids.has("turn-banner"));
+  assert.match(words, /agent working/);
+  assert.ok(!ids.has("overview"));
 });

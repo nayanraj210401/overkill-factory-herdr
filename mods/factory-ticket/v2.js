@@ -23,7 +23,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
-import { ticketViews, leadOn, leadStatus, leadSend, leadEvents, leadLine, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { ticketViews, defaultView, turnBanner, RUN_TABS, runTab, leadOn, leadStatus, leadSend, leadEvents, leadLine, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
 const TAIL_MS = 2000; // the live terminal's tail, while it shows
@@ -673,7 +673,7 @@ export class TicketV2 {
     // A sidebar click asked for this ticket on Chat (factory-tickets, lib/sidebar.js threadTarget).
     const ask = shared(OPEN_KEY);
     if (askedView(ask, ticket.id, now) && ask.at !== this.asked) { this.asked = ask.at; page.view = ask.view; }
-    const view = views.some((v) => v.id === page.view) ? page.view : "overview";
+    const view = views.some((v) => v.id === page.view) ? page.view : defaultView(views);
     if (view !== "diff") this.diffFile = null;
     // The sidebar reads which view shows, to open its threads on Chat while it does.
     // Written from a task after the frame: Herdr drops a setShared made while drawing.
@@ -686,6 +686,7 @@ export class TicketV2 {
       });
     }
     const lead = leadOn(s);
+    const banner = turnBanner(ticket);
     const dprs = diffPrs(ticket, s);
     const pr = dprs?.find((p) => p.number === this.diffPr) ?? dprs?.[0];
     const open = panelOpen(shared(PANEL_KEY));
@@ -707,10 +708,15 @@ export class TicketV2 {
     // The page focuses itself on mouse down; inside the chat (and its panel) that would pull focus
     // out of its message box right after a click puts it there, so the chat keeps its own clicks.
     const body = view === "chat" && lead ? this.leadChat(page, ticket, t, now)
-      : view === "chat" ? h_flex().id("chat-view").flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      : view === "chat" ? v_flex().id("chat-shell").flex_1().min_h(0)
+        .when(Boolean(stripEl), (el) => el.child(div().id("chat-strip").flex_none().px(16).py(8).border_b(1).border_color(t.border).child(stripEl)))
+        .child(h_flex().id("turn-banner").flex_none().gap(8).px(16).py(5).items_center().border_b(1).border_color(t.border).text_size(12)
+          .child(div().size(7).flex_none().rounded_full().bg(banner.tone === "ask" ? askC : banner.tone === "work" ? t.accent : t.dim))
+          .child(div().flex_1().min_w_0().truncate().text_color(banner.tone === "idle" ? t.muted : t.foreground).child(banner.text)))
+        .child(h_flex().id("chat-view").flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_size_change((size, cx) => { const w = Math.round(size.width); if (w !== this.chatW) { this.chatW = w; cx.notify(); } })
         .child(div().flex_1().min_w_0().h_full().child(chatEl))
-        .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now)))
+        .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC }))))
       : view === "diff" && pr ? v_flex().id("diff-prs").flex_1().min_h(0)
         .child(h_flex().flex_none().gap(6).px(16).py(6).border_b(1).border_color(t.border).children(dprs.map((p) => div().id(`pr-${p.number}`).px(10).py(2).rounded(6).border(1)
           .border_color(p.number === pr.number ? t.accent : t.border).text_size(12).cursor_pointer().text_color(p.number === pr.number ? t.foreground : t.muted)
@@ -737,8 +743,9 @@ export class TicketV2 {
   // The Changes + ticket memory panel beside the chat (docs/prototypes/chat-v2): the files the
   // ticket changed, a click opening that file's diff; the digest, short, with Edit on Memory;
   // the journal's last events. What it says is lib/ticketchat.js chatPanel's.
-  panelView(page, ticket, s, d, t, mono, now) {
-    const p = chatPanel({ ticket, diff: d, memory: this.memory?.id === ticket.id ? this.memory : null, daemon: s.source === "daemon", now });
+  panelView(page, ticket, s, d, t, mono, now, run) {
+    const p = chatPanel({ ticket, diff: d, memory: this.memory?.id === ticket.id ? this.memory : null, daemon: s.source === "daemon", now, events: 12 });
+    const tab = runTab(page.runTab);
     const tone = (k) => ({ ok: t.done, bad: t.ansi1, warn: t.blocked, ask: t.blocked, accent: t.accent, dim: t.dim })[k] ?? t.muted;
     const label = (text, right) => h_flex().gap(8).items_center().text_size(11).text_color(t.dim)
       .child(div().flex_1().child(text.toUpperCase())).when(Boolean(right), (el) => el.child(div().text_size(11.5).text_color(t.muted).child(right)));
@@ -752,35 +759,61 @@ export class TicketV2 {
       .child(div().flex_none().text_color(t.done).child(f.add ? `+${f.add}` : ""))
       .child(div().flex_none().text_color(t.ansi1).child(f.del ? `−${f.del}` : ""));
     const g = p.digest;
-    // The page's mouse-down focuses the page, which would take focus from the chat's message box.
-    return v_flex().id("chat-panel").w(PANEL_W).flex_none().h_full().border_l(1).border_color(t.border).bg(t.surface)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(h_flex().flex_none().h(34).px(12).gap(8).items_center().border_b(1).border_color(t.border).text_size(12)
-        .child(div().flex_1().font_semibold().text_color(t.foreground).child("Changes and memory"))
-        .child(div().text_color(t.dim).child(PANEL_HINT))
-        .child(div().id("panel-close").px(6).py(2).rounded(5).cursor_pointer().text_color(t.muted)
-          .hover((st) => st.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { setShared(PANEL_KEY, false); cx.notify(); }).child("×")))
-      .child(v_flex().id("panel-scroll").flex_1().min_h(0).overflow_y_scroll().px(12).py(12).gap(14)
-        .child(v_flex().id("panel-changes").gap(3)
-          .child(label("Changes", p.changes.total))
-          .when(Boolean(p.changes.note), (el) => el.child(note("changes-note", p.changes.note)))
-          .children(p.changes.files.map(file)))
-        .child(v_flex().id("panel-memory").gap(6)
-          .child(label("Ticket memory", g.age))
-          .when(Boolean(g.note), (el) => el.child(note("digest-note", g.note)))
-          .children(g.sections.map((sec, i) => v_flex().id(`digest-sec-${i}`).gap(1)
-            .when(Boolean(sec.heading), (el) => el.child(div().text_size(11.5).font_semibold().text_color(t.muted).child(sec.heading)))
-            .children(sec.lines.map((l, j) => div().id(`digest-line-${i}-${j}`).text_size(12).text_color(t.foreground).child(l)))))
-          .child(h_flex().child(div().id("edit-on-memory").flex_none().px(9).py(4).rounded(6).border(1).border_color(t.border).text_size(12).cursor_pointer()
-            .text_color(t.foreground).hover((st) => st.border_color(t.accent))
-            .on_click((_e, cx) => { page.view = "overview"; page.tab = "6"; cx.notify(); }).child("Edit on Memory"))))
-        .child(v_flex().id("panel-journal").gap(1)
-          .child(label("Journal"))
-          .children(p.events.length ? p.events.map((e, i) => h_flex().id(`pev-${i}`).gap(8).py(1).text_size(12).items_start()
+    const MARK = { done: ["✓", t.done], now: ["●", run.kind === "asks" || run.kind === "parked" ? run.askC : t.accent], next: ["○", t.dim] };
+    const RESULT = { pass: ["✓", t.done], fail: ["✗", t.ansi1], broken: ["⚠", t.blocked], pending: ["○", t.dim] };
+    const line = (id, [m, c], title, sub, right) => h_flex().id(id).gap(8).py(2).items_start().text_size(12)
+      .child(div().w(12).flex_none().text_color(c).child(m))
+      .child(v_flex().flex_1().min_w_0().child(div().text_color(t.foreground).child(title)).when(Boolean(sub), (el) => el.child(div().text_color(t.dim).child(sub))))
+      .when(Boolean(right), (el) => el.child(div().flex_none().text_color(t.dim).child(right)));
+    const section = (id, ...kids) => v_flex().id(id).gap(3).children(kids);
+    const panes = {
+      blueprint: () => [
+        section("run-stages", label("Stages"),
+          ...(run.strip.length ? run.strip.map((st, i) => line(`run-st-${i}`, MARK[st.state] ?? MARK.next, st.name, st.sub, null)) : [note("stages-empty", "No stages yet.")])),
+        section("run-plan", label("Plan", run.sl.length ? `${run.sl.filter((x) => x.state === "done").length} of ${run.sl.length}` : ""),
+          ...(run.sl.length ? run.sl.map((x) => line(`run-slice-${x.n}`, MARK[x.state] ?? MARK.next, x.title, x.note, x.state === "done" ? "done" : x.state === "now" ? "now" : null))
+            : [note("plan-empty", "No plan yet. The plan stage writes SLICES.md.")])),
+      ],
+      activity: () => [
+        section("run-checks", label("Checks", checkCount(run.ck)),
+          ...(run.ck.length ? run.ck.map((c, i) => line(`run-check-${i}`, RESULT[c.result] ?? RESULT.pending, c.name, c.detail, c.when)) : [note("checks-empty", "No checks have run yet.")])),
+        section("panel-journal", label("Journal"),
+          ...(p.events.length ? p.events.map((e, i) => h_flex().id(`pev-${i}`).gap(8).py(1).text_size(12).items_start()
             .child(div().w(40).flex_none().text_right().text_color(t.dim).child(e.time))
             .child(div().w(12).flex_none().text_color(tone(e.tone)).child(e.mark))
             .child(div().flex_1().min_w_0().text_color(t.muted).child(e.text)))
-            : [note("journal-empty", "Nothing in the journal yet.")])));
+            : [note("journal-empty", "Nothing in the journal yet.")])),
+      ],
+      brief: () => [
+        section("run-ask", label("The ask"), run.short ? div().text_size(12).text_color(t.foreground).child(run.short) : note("ask-empty", "No ask recorded.")),
+        section("run-questions", label("Questions", run.waiting.length ? `${run.waiting.length} waiting` : ""),
+          ...(run.waiting.length ? run.waiting.map((q) => line(`run-q-${q.label}`, ["?", run.askC], q.text, `Waiting on you · ${q.who}`, q.label))
+            : run.kind === "asks" ? [line("run-q-live", ["?", run.askC], ticket.needs?.text || "Its agent asks you in its terminal.", "Waiting on you, in the live terminal", null)]
+            : [note("questions-empty", "No questions yet.")])),
+      ],
+      memory: () => [section("panel-memory", label("Ticket memory", g.age),
+        ...(g.note ? [note("digest-note", g.note)] : []),
+        ...g.sections.map((sec, i) => v_flex().id(`digest-sec-${i}`).gap(1)
+          .when(Boolean(sec.heading), (el) => el.child(div().text_size(11.5).font_semibold().text_color(t.muted).child(sec.heading)))
+          .children(sec.lines.map((l, j) => div().id(`digest-line-${i}-${j}`).text_size(12).text_color(t.foreground).child(l)))),
+        h_flex().child(div().id("edit-on-memory").flex_none().px(9).py(4).rounded(6).border(1).border_color(t.border).text_size(12).cursor_pointer()
+          .text_color(t.foreground).hover((st) => st.border_color(t.accent))
+          .on_click((_e, cx) => { page.view = "overview"; page.tab = "6"; cx.notify(); }).child("Edit on Memory")))],
+      changes: () => [section("panel-changes", label("Changes", p.changes.total),
+        ...(p.changes.note ? [note("changes-note", p.changes.note)] : []), ...p.changes.files.map(file))],
+    };
+    // The page's mouse-down focuses the page, which would take focus from the chat's message box.
+    return v_flex().id("chat-panel").w(PANEL_W).flex_none().h_full().border_l(1).border_color(t.border).bg(t.surface)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(h_flex().flex_none().px(12).pt(8).gap(2).items_center().flex_wrap().border_b(1).border_color(t.border).text_size(12)
+        .children(RUN_TABS.map((x) => div().id(`run-tab-${x.id}`).px(7).py(5).cursor_pointer().border_b(2)
+          .border_color(x.id === tab.id ? t.accent : t.surface).text_color(x.id === tab.id ? t.foreground : t.muted)
+          .hover((st) => st.text_color(t.foreground)).on_click((_e, cx) => { page.runTab = x.id; cx.notify(); }).child(x.title)))
+        .child(div().flex_1())
+        .child(div().text_color(t.dim).child(PANEL_HINT))
+        .child(div().id("panel-close").px(6).py(2).rounded(5).cursor_pointer().text_color(t.muted)
+          .hover((st) => st.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { setShared(PANEL_KEY, false); cx.notify(); }).child("×")))
+      .child(v_flex().id(`panel-scroll-${tab.id}`).flex_1().min_h(0).overflow_y_scroll().px(12).py(12).gap(14).children(panes[tab.id]()));
   }
 
   // The Diff view: the ticket's diff as the d window draws it (factory-diff), from the same
