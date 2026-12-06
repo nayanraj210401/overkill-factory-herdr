@@ -1,0 +1,62 @@
+[
+  {
+    "id": 1,
+    "stage": "groom",
+    "agent": "triage",
+    "terminal": null,
+    "started_at": "2026-11-21T08:50:00Z",
+    "ended_at": "2026-11-21T09:04:00Z",
+    "usd": 0.2,
+    "claude_session": null,
+    "transcript": "transcripts/groom-1.jsonl",
+    "paused_ticket": false
+  },
+  {
+    "id": 2,
+    "stage": "plan",
+    "agent": "planner",
+    "terminal": null,
+    "started_at": "2026-11-21T09:06:00Z",
+    "ended_at": "2026-11-21T09:20:00Z",
+    "usd": 0.35,
+    "claude_session": null,
+    "transcript": "transcripts/plan-1.jsonl",
+    "paused_ticket": false
+  },
+  {
+    "id": 3,
+    "stage": "implement",
+    "agent": "builder",
+    "terminal": null,
+    "started_at": "2026-11-21T09:21:00Z",
+    "ended_at": "2026-11-21T09:48:00Z",
+    "usd": 0.7,
+    "claude_session": null,
+    "transcript": "transcripts/implement-1.jsonl",
+    "paused_ticket": false
+  },
+  {
+    "id": 4,
+    "stage": "implement",
+    "agent": "builder",
+    "terminal": "t7",
+    "started_at": "2026-11-21T09:48:00Z",
+    "ended_at": null,
+    "usd": 0.4,
+    "claude_session": null,
+    "transcript": "transcripts/implement-2.jsonl",
+    "paused_ticket": false
+  },
+  {
+    "id": 5,
+    "stage": "chat",
+    "agent": null,
+    "terminal": null,
+    "started_at": "2026-11-21T09:55:00Z",
+    "ended_at": "2026-11-21T09:58:00Z",
+    "usd": 0.05,
+    "claude_session": null,
+    "transcript": "transcripts/chat-1.jsonl",
+    "paused_ticket": false
+  }
+]

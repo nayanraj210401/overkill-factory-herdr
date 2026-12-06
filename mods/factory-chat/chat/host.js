@@ -3,11 +3,12 @@
 // main.js both draw it. sync.sh copies this folder into factory-ticket/chat/, so ../lib/ is
 // the copy of lib/ in whichever mod runs it.
 import { div } from "gpui-kit";
-import { exec, theme, checking } from "herdr";
+import { exec, theme, checking, readTextFile } from "herdr";
 import { root } from "../lib/store.js";
 import { cliCommand } from "../lib/actions.js";
 import CLI from "../lib/cli.js"; // written by scripts/sync.sh
 import { chatSessions } from "../lib/ticketchat.js";
+import { sampleCli } from "../lib/samplecli.js";
 import { v2UI } from "../lib/model.js";
 import { ChatView } from "./chat.js";
 
@@ -22,15 +23,18 @@ export class TicketChat {
   }
 
   // Again when the ticket's live session may have changed: another ticket, terminal, stage or session count.
-  load(ticket, daemon, cx) {
+  load(ticket, daemon, cx, sample = false) {
     const key = `${ticket.id}:${ticket.terminal ?? ""}:${ticket.stage ?? ""}:${ticket.session ?? ""}:${ticket.state}`;
     if (key === this.key) return;
     if (this.key?.split(":")[0] !== String(ticket.id)) this.rows = null;
     this.key = key;
-    if (!daemon || checking()) { this.rows = []; return; }
+    if ((!daemon && !sample) || checking()) { this.rows = []; return; }
     cx.spawn(async (cx) => {
-      const c = cliCommand(CLI, root(), ["sessions", String(ticket.id), "--json"]);
-      const r = await exec(c.command, c.args, { timeout: 30000 }).catch(() => ({ code: 1, stdout: "" }));
+      const args = ["sessions", String(ticket.id), "--json"];
+      // Sample data: the rows come from the ticket's sample folder (lib/samplecli.js), not the CLI.
+      const c = sample ? null : cliCommand(CLI, root(), args);
+      const r = sample ? await sampleCli(args, (rel) => readTextFile(`${root()}/${rel}`).catch(() => null), root())
+        : await exec(c.command, c.args, { timeout: 30000 }).catch(() => ({ code: 1, stdout: "" }));
       if (this.key !== key) return;
       let rows = [];
       try { rows = r.code === 0 ? JSON.parse(r.stdout.trim().split("\n").at(-1)) : []; } catch { rows = []; }
@@ -43,7 +47,7 @@ export class TicketChat {
   // panel ({ open, folded }), for the toggle in the chat's head; none on factory-chat's own page.
   render(ticket, s, cx, active = true, panel = null, slot = null) {
     const daemon = s.source === "daemon";
-    this.load(ticket, daemon, cx);
+    this.load(ticket, daemon, cx, s.source === "fixture");
     const props = {
       ticket: { id: ticket.id, title: ticket.title ?? "", terminal: ticket.terminal ?? null, state: ticket.state },
       who: ticket.agent ?? ticket.stage ?? "agent",

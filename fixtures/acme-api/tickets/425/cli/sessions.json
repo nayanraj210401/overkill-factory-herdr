@@ -1,0 +1,26 @@
+[
+  {
+    "id": 1,
+    "stage": "groom",
+    "agent": "triage",
+    "terminal": null,
+    "started_at": "2026-11-20T14:00:00Z",
+    "ended_at": "2026-11-20T14:03:00Z",
+    "usd": 0.2,
+    "claude_session": null,
+    "transcript": "transcripts/groom-1.jsonl",
+    "paused_ticket": false
+  },
+  {
+    "id": 2,
+    "stage": "implement",
+    "agent": "builder",
+    "terminal": null,
+    "started_at": "2026-11-20T15:10:00Z",
+    "ended_at": "2026-11-20T15:41:00Z",
+    "usd": 1.9,
+    "claude_session": null,
+    "transcript": "transcripts/implement-1.jsonl",
+    "paused_ticket": false
+  }
+]

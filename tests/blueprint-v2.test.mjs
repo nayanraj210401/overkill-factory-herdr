@@ -52,14 +52,14 @@ test("the stats strip: tickets in the window, the share never failed back, media
 // --- the page's half ---
 
 test("used-by and the compare grid: one row per step, a cell per blueprint, steps first met first", () => {
-  assert.deepEqual(usedBy(doc, "build"), ["address-review", "bugfix", "chore", "feature"]);
-  assert.deepEqual(usedBy(doc, "holdout"), ["feature"]);
+  assert.deepEqual(usedBy(doc, "build"), ["address-review", "bugfix", "chore", "feature", "feature-lanes"]);
+  assert.deepEqual(usedBy(doc, "holdout"), ["feature", "feature-lanes"]);
   assert.deepEqual(usedBy(doc, null), []);
   const g = compareGrid(doc);
-  assert.deepEqual(g.names, ["address-review", "bugfix", "chore", "feature", "maintenance", "peer-review"]);
-  assert.deepEqual(g.rows[0], { step: "build", cells: ["fix", "implement", "implement", "implement", null, null], used: 4 });
-  assert.deepEqual(g.rows.find((r) => r.step === "check-evidence").cells, [null, null, null, "verify", null, null]);
-  assert.deepEqual(g.inline, ["maintenance.maintain", ...["prep", "story", "review", "verify", "post"].map((x) => `peer-review.${x}`)]);
+  assert.deepEqual(g.names, ["address-review", "bugfix", "chore", "feature", "feature-lanes", "maintenance", "peer-review"]);
+  assert.deepEqual(g.rows[0], { step: "build", cells: ["fix", "implement", "implement", "implement", "implement", null, null], used: 5 });
+  assert.deepEqual(g.rows.find((r) => r.step === "check-evidence").cells, [null, null, null, "verify", "verify", null, null]);
+  assert.deepEqual(g.inline, ["feature-lanes.checks", "maintenance.maintain", ...["prep", "story", "review", "verify", "post"].map((x) => `peer-review.${x}`)]);
   assert.deepEqual(allSteps(doc), g.rows.map((r) => r.step));
 });
 
@@ -79,15 +79,15 @@ test("the flow: grooming first, then path order, with chips, routes, shared mark
   const by = Object.fromEntries(rows.map((r) => [r.id, r]));
   assert.equal(by.plan.skip, true); // spec can go straight to implement
   assert.equal(by.implement.skip, false);
-  assert.deepEqual(by.implement.here, [412]);
+  assert.deepEqual(by.implement.here, []); // #412 runs on feature-lanes
   assert.deepEqual(by.verify.here, []); // #425 is parked there, not running
   assert.equal(by.merge.you, true);
   assert.deepEqual([by.verify.kind, by.pr.kind, by.merge.kind, by.spec.kind], ["check, no agent", "ready rules", "human gate", "spec-writer agent"]);
   assert.equal(by.verify.failsTo, "implement");
   assert.equal(by.holdout.must, "a holdout verdict");
   assert.equal(by.build?.shared, undefined);
-  assert.equal(by.implement.shared, "shared · 4 blueprints");
-  assert.equal(by.holdout.shared, "only here");
+  assert.equal(by.implement.shared, "shared · 5 blueprints");
+  assert.equal(by.holdout.shared, "shared · 2 blueprints");
   assert.equal(passTo(by.spec), "plan or implement");
   assert.equal(passTo(by.merge), "done");
 });
@@ -101,7 +101,7 @@ test("the stats strip leaves out what wasn't measured, and a blueprint is live w
   assert.deepEqual(statTiles({ tickets: 3, clean: 1, ask_to_pr_min: null, usd: null }, 7).map((x) => x.value), ["3", "100%"]);
   assert.deepEqual(statTiles({ tickets: 8, clean: 0.75, ask_to_pr_min: 101, usd: 1.5 }, 7).map((x) => x.value), ["8", "75%", "1h 41m", "$1.50"]);
   assert.deepEqual(statTiles(undefined, 7), []); // an older daemon's file
-  assert.equal(isLive(feature, status.tickets), true);
+  assert.equal(isLive(doc.blueprints.find((b) => b.name === "feature-lanes"), status.tickets), true);
   assert.equal(isLive(doc.blueprints.find((b) => b.name === "address-review"), status.tickets), false);
   assert.deepEqual([took(null), took(9), took(3000), took(4200)], ["–", "9s", "50m", "1h 10m"]);
 });
@@ -141,18 +141,18 @@ test("with the gate off (or no ui at all) the page is the current one, word for 
 test("with the gate on: the three columns, the strip, the flow, and the keys move through it", () => {
   const v = page({ v2: true });
   let text = words(v.render());
-  for (const w of ["BLUEPRINTS", "Shared steps", "Grooming picks it for: New behaviour", "no fail-back", "LAST 10 RUNS", "● #412 here", "may skip", "shared · 4 blueprints", "the triage agent"]) assert.ok(text.includes(w), w);
+  for (const w of ["BLUEPRINTS", "Shared steps", "Grooming picks it for: New behaviour", "no fail-back", "LAST 10 RUNS", "may skip", "shared · 4 blueprints", "the triage agent"]) assert.ok(text.includes(w), w);
   const key = (k) => v.v2.key({ key: k, modifiers: {} }, { bps: v.v2.list(doc), b: v.v2.picked(v.v2.list(doc)), rows: flowRows(doc, v.v2.picked(v.v2.list(doc)), status.tickets), steps: stepsTable(doc) }, { stop_propagation() {}, notify() {} });
   key("j"); key("j"); key("j");
   text = words(v.render());
-  assert.ok(text.includes("Changing build changes all 4 blueprints."));
+  assert.ok(text.includes("Changing build changes all 5 blueprints."));
   assert.ok(text.includes("Ask maintainer to change"));
   key("c");
   assert.match(words(v.render()), /Which step each blueprint runs/);
   key("s");
   assert.match(words(v.render()), /LEAVES BEHIND/);
   key("]");
-  assert.equal(v.v2.picked(v.v2.list(doc)).name, "maintenance");
+  assert.equal(v.v2.picked(v.v2.list(doc)).name, "feature-lanes");
   assert.equal(v.v2.view, "flow");
   key("["); key("[");
   assert.equal(v.v2.picked(v.v2.list(doc)).name, "chore");

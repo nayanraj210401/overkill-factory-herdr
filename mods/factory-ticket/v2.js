@@ -21,6 +21,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 import { briefTab, activityTab, changesTab } from "./panel-ticket.js";
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
+import { sampleCli } from "./lib/samplecli.js";
 import { turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, blankStart, startPaths, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_BLUEPRINT, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { laneRows, laneStates } from "./lib/blueprints.js";
 import { blueprintStages } from "./panel-blueprint.js";
@@ -91,6 +92,8 @@ export class TicketV2 {
 
   // The factory CLI on the shown folder. `stdin`: text piped to it (sh's printf: exec has no stdin).
   cli(args, o = {}) {
+    // Sample data: the read-only commands answer from the ticket's sample folder.
+    if (state().status?.source === "fixture") return sampleCli(args, (rel) => readTextFile(`${root()}/${rel}`).catch(() => null), root());
     const c = cliCommand(CLI, root(), args);
     const run = o.stdin == null ? exec(c.command, c.args, { timeout: o.timeout ?? 30000 })
       : exec("sh", ["-c", 't=$1; shift; printf "%s" "$t" | "$@"', "factory-digest", o.stdin, c.command, ...c.args], { timeout: o.timeout ?? 30000 });
@@ -313,7 +316,7 @@ export class TicketV2 {
         .child(pill("dock-changed", "Changed", !all, () => { k.scope = "changed"; }))
         .child(pill("dock-all", "All files", all, () => { k.scope = "all"; })))
       .child(note ? div().px(12).py(10).text_color(t.dim).child(note) : tree)
-      .child(diffTab ? this.diffView(ticket, daemon, d, t, mono, this.diffFile?.id === ticket.id ? this.diffFile.path : null) : fileEl);
+      .child(diffTab ? this.diffView(ticket, daemon || state().status?.source === "fixture", d, t, mono, this.diffFile?.id === ticket.id ? this.diffFile.path : null) : fileEl);
   }
 
   // The lead's chat: what you typed goes to the lead as a note (lib/ticketchat.js leadSend), never into an agent's terminal.
@@ -404,10 +407,11 @@ export class TicketV2 {
     this.ticket = ticket;
     const kind = ticketKind(ticket);
     const daemon = s.source === "daemon";
+    const read = daemon || s.source === "fixture"; // the CLI answers: the factory's, or the sample folder's
     const showTail = daemon && ticket.terminal && (kind === "working" || kind === "asks");
     const live = showTail ? { id: ticket.id, terminal: ticket.terminal } : null;
     if (live?.terminal !== this.live?.terminal) { this.live = live; this.lines = null; this.pick = null; }
-    if (daemon && !checking()) { this.loadCli(ticket, kind, cx); this.loadBlueprints(cx); }
+    if (read && !checking()) { this.loadCli(ticket, kind, cx); this.loadBlueprints(cx); }
     const bp = this.bps?.find((b) => b.name === ticket.blueprint) ?? null;
     const lanes = bp ? laneStates(laneRows(bp), ticket.stage ?? null) : [];
     const grouped = lanes.some((r) => r.branches);
@@ -653,7 +657,7 @@ export class TicketV2 {
     const banner = turnBanner(ticket);
     const open = panelOpen(shared(PANEL_KEY));
     const panel = panelShown(open, this.chatW);
-    if (daemon && !checking() && (panel || this.tabOf(page) === "memory")) this.loadMemory(ticket, cx);
+    if (read && !checking() && (panel || this.tabOf(page) === "memory")) this.loadMemory(ticket, cx);
     // A smoke run's props (main.js): a search to run, or the digest editor to open once it is read.
     if (daemon && !checking() && panel && this.tabOf(page) === "memory") {
       if (this.seed?.search) { this.search.set_value?.(this.seed.search); this.query = this.seed.search; this.seed.search = null; this.recall(cx, true); }
@@ -699,7 +703,7 @@ export class TicketV2 {
     // The dock (lib/dock.js) opens beside the page from the header: every file of the ticket, its diff.
     const body = this.dock.open ? h_resizable("ticket-dock").flex_1().min_h(0)
       .child(resizable_panel().child(shell))
-      .child(resizable_panel().size(DOCK_W).size_range(260, 900).child(this.dockView(ticket, daemon, d, t, mono, cx)))
+      .child(resizable_panel().size(DOCK_W).size_range(260, 900).child(this.dockView(ticket, read, d, t, mono, cx)))
       : shell;
 
     return v_flex().size_full().text_size(13).rounded(10).bg(t.background).border(1).border_color(t.border).overflow_hidden()
@@ -718,7 +722,7 @@ export class TicketV2 {
   // ticket changed, a click opening that file's diff; the digest, short, with Edit on Memory;
   // the journal's last events. What it says is lib/ticketchat.js chatPanel's.
   panelView(page, ticket, s, d, t, mono, now, run) {
-    const p = chatPanel({ ticket, diff: d, memory: this.memory?.id === ticket.id ? this.memory : null, daemon: s.source === "daemon", now, events: 12 });
+    const p = chatPanel({ ticket, diff: d, memory: this.memory?.id === ticket.id ? this.memory : null, daemon: s.source === "daemon" || s.source === "fixture", now, events: 12 });
     const tab = runTab(page.runTab);
     const tone = (k) => ({ ok: t.done, bad: t.ansi1, warn: t.blocked, ask: t.blocked, accent: t.accent, dim: t.dim })[k] ?? t.muted;
     const label = (text, right) => h_flex().gap(8).items_center().text_size(11).text_color(t.dim)
@@ -745,7 +749,7 @@ export class TicketV2 {
       .child(line(`run-st-${i}`, MARK[r.state] ?? MARK.next, r.name, `${r.branches.length} in parallel`, null))
       .child(v_flex().id(`run-grp-${i}-lanes`).ml(5).pl(10).gap(2).border_l(2).border_color(r.state === "now" ? run.askC : t.border)
         .children(r.branches.map((b, k) => line(`run-grp-${i}-b${k}`, MARK[b.state] ?? MARK.next, b.name, b.who, b.state === "now" ? "now" : b.state === "done" ? "done" : null))));
-    const rows = this.chat.rows ?? [], daemon = s.source === "daemon";
+    const rows = this.chat.rows ?? [], daemon = s.source === "daemon"; // (sessions rows come from the sample folder on sample data)
     const sess = sessionRows(rows, now), add = newSession(ticket, rows, daemon);
     const close = ownChat(ticket, chatSessions(rows, ticket), daemon);
     // `factory chat <id>` starts or closes your session; the host re-reads the sessions after.
