@@ -1,0 +1,16 @@
+# .factory/blueprints/feature-lanes.yaml
+# The feature blueprint with its holdout and review run side by side, and a labelled merge.
+name: feature-lanes
+description: "A feature whose holdout checks and review run at the same time."
+orchestrator: foreman
+start: spec
+stages:
+  spec:      { step: write-spec, next: [plan, implement] }
+  plan:      { step: plan-slices, next: [implement] }
+  implement: { step: build, per: slice, next: [verify] }
+  verify:    { step: check-evidence, next: [checks], on_fail: implement }
+  checks:    { parallel: [holdout, review], next: [pr], on_fail: implement }
+  holdout:   { step: holdout }
+  review:    { step: review }
+  pr:        { step: write-pr, next: [merge] }
+  merge:     { step: merge, next: [end], label: Merge PR }

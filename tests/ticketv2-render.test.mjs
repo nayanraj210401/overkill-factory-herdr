@@ -156,8 +156,8 @@ test("Memory: search hits list kind, snippet, time and where they point", () => 
   assert.match(words, /use a \[sliding\] window/);
   assert.match(words, /transcript · line 7/);
   assert.match(words, /No digest yet/);
-  // On sample data there is nothing to read.
-  assert.match(draw(ticket, "memory").words, /Sample data: a real ticket's digest shows here/);
+  // On sample data the CLI answers from the ticket's sample folder; the fake has none, so the digest is still being read.
+  assert.match(draw(ticket, "memory").words, /Reading the digest/);
 });
 
 test("a very long plan: the panel draws the first rows and names the rest, and a re-render reuses the parse", () => {

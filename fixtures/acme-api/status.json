@@ -11,8 +11,13 @@
       "acme/web"
     ]
   },
-  "ui": { "v2": true, "sidebar": false },
-  "ticket_lead": { "enabled": true },
+  "ui": {
+    "v2": true,
+    "sidebar": false
+  },
+  "ticket_lead": {
+    "enabled": true
+  },
   "plan": {
     "window_5h": 0.42,
     "week": 0.18
@@ -33,8 +38,28 @@
     }
   },
   "health": [
-    { "repo": "acme/api", "ok": true, "at": "2026-11-21T06:00:00Z", "branch": "main", "commit": "4f2a9c1", "command": null, "failure": null, "error": null, "ticket": null },
-    { "repo": "acme/web", "ok": false, "at": "2026-11-21T06:04:00Z", "branch": "main", "commit": "b81e07d", "command": "npm test", "failure": "FAIL src/cart.test.ts > applies the discount once\n  expected 90, got 81", "error": null, "ticket": null }
+    {
+      "repo": "acme/api",
+      "ok": true,
+      "at": "2026-11-21T06:00:00Z",
+      "branch": "main",
+      "commit": "4f2a9c1",
+      "command": null,
+      "failure": null,
+      "error": null,
+      "ticket": null
+    },
+    {
+      "repo": "acme/web",
+      "ok": false,
+      "at": "2026-11-21T06:04:00Z",
+      "branch": "main",
+      "commit": "b81e07d",
+      "command": "npm test",
+      "failure": "FAIL src/cart.test.ts > applies the discount once\n  expected 90, got 81",
+      "error": null,
+      "ticket": null
+    }
   ],
   "away": {
     "on": false,
@@ -74,12 +99,42 @@
     ]
   },
   "overrides": [
-    { "key": "agents.reviewer.model", "value": "sonnet", "file": "opus", "reason": "Reviews passed first try on sonnet in 9 of the last 10 tickets", "at": "2026-11-20T14:00:00Z" },
-    { "key": "budget.handoff_at_context", "value": "50%", "file": null, "reason": "Handing off earlier kept sessions from hitting the ceiling", "at": "2026-11-19T09:30:00Z" }
+    {
+      "key": "agents.reviewer.model",
+      "value": "sonnet",
+      "file": "opus",
+      "reason": "Reviews passed first try on sonnet in 9 of the last 10 tickets",
+      "at": "2026-11-20T14:00:00Z"
+    },
+    {
+      "key": "budget.handoff_at_context",
+      "value": "50%",
+      "file": null,
+      "reason": "Handing off earlier kept sessions from hitting the ceiling",
+      "at": "2026-11-19T09:30:00Z"
+    }
   ],
   "asks": [
-    { "id": 3, "from": "spec-writer", "to": "overwatch", "text": "#412 needs a product answer: should the limit apply to API keys too?", "why": "the issue says logins; the code shares the limiter with API keys", "ticket": 412, "at": "2026-11-21T09:52:00Z", "delivered": true },
-    { "id": 4, "from": "overwatch", "to": "learner", "text": "Is the spec stage worth it for chores?", "why": null, "ticket": null, "at": "2026-11-21T09:40:00Z", "delivered": false }
+    {
+      "id": 3,
+      "from": "spec-writer",
+      "to": "overwatch",
+      "text": "#412 needs a product answer: should the limit apply to API keys too?",
+      "why": "the issue says logins; the code shares the limiter with API keys",
+      "ticket": 412,
+      "at": "2026-11-21T09:52:00Z",
+      "delivered": true
+    },
+    {
+      "id": 4,
+      "from": "overwatch",
+      "to": "learner",
+      "text": "Is the spec stage worth it for chores?",
+      "why": null,
+      "ticket": null,
+      "at": "2026-11-21T09:40:00Z",
+      "delivered": false
+    }
   ],
   "to_review": 5,
   "rules_failing": 0,
@@ -154,9 +209,47 @@
         "text": "3 questions · Q1: Should searches wait during a rebuild, or keep using the old index? (product: waiting on @dana)"
       },
       "questions": [
-        { "n": 1, "kind": "product", "text": "Should searches wait during a rebuild, or keep using the old index until the new one is ready?" },
-        { "n": 2, "kind": "engineering", "text": "Keep the old index for a day after a rebuild, or drop it at once?" },
-        { "n": 3, "kind": "product", "text": "Index only tickets, or comments and attachments too?" }
+        {
+          "n": 1,
+          "kind": "product",
+          "text": "Should searches wait during a rebuild, or keep using the old index until the new one is ready?"
+        },
+        {
+          "n": 2,
+          "kind": "engineering",
+          "text": "Keep the old index for a day after a rebuild, or drop it at once?"
+        },
+        {
+          "n": 3,
+          "kind": "product",
+          "text": "Index only tickets, or comments and attachments too?"
+        }
+      ],
+      "events": [
+        {
+          "kind": "created",
+          "text": "created from GitHub issue #421",
+          "at": "2026-11-21T09:30:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "session-start",
+          "text": "groom session 1 started (triage)",
+          "at": "2026-11-21T09:31:00Z",
+          "who": "triage"
+        },
+        {
+          "kind": "question",
+          "text": "3 questions: Q1 searches during a rebuild, Q2 old index retention, Q3 what to index",
+          "at": "2026-11-21T09:38:00Z",
+          "who": "triage"
+        },
+        {
+          "kind": "answer",
+          "text": "Q1 answered: keep using the old index",
+          "at": "2026-11-21T09:41:00Z",
+          "who": "you"
+        }
       ]
     },
     {
@@ -182,13 +275,62 @@
       "needs": {
         "kind": "parked",
         "text": "Verify retries used up: the upload test is flaky"
-      }
+      },
+      "events": [
+        {
+          "kind": "created",
+          "text": "created from GitHub issue #425",
+          "at": "2026-11-20T13:58:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "groomed",
+          "text": "groomed: runs the feature blueprint",
+          "at": "2026-11-20T14:03:00Z",
+          "who": "triage"
+        },
+        {
+          "kind": "stage",
+          "text": "entered Implement · builder agent · slice 3 of 3",
+          "at": "2026-11-20T15:10:00Z"
+        },
+        {
+          "kind": "check",
+          "text": "tests FAIL: upload.test.ts timed out",
+          "at": "2026-11-20T15:22:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "retry",
+          "text": "verify retry 1 of 4: back to implement",
+          "at": "2026-11-20T15:23:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "recover-retry",
+          "text": "retried verify (3 of 4)",
+          "at": "2026-11-20T16:40:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "recovery-parked",
+          "text": "parked: verify failed 4 times on tests/export/upload.test.ts",
+          "at": "2026-11-21T09:12:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "lead-park",
+          "text": "lead: parked, needs a decision on the flaky upload test",
+          "at": "2026-11-21T09:13:00Z",
+          "who": "lead"
+        }
+      ]
     },
     {
       "id": 412,
       "title": "Rate-limit login",
       "state": "running",
-      "blueprint": "feature",
+      "blueprint": "feature-lanes",
       "stage": "implement",
       "detail": "handoff at 60%",
       "updated_at": "2026-11-21T09:48:00Z",
@@ -208,28 +350,84 @@
       "needs": null,
       "stage_started_at": "2026-11-21T09:36:00Z",
       "agent": "builder",
-      "slice": { "n": 2, "of": 3 },
+      "slice": {
+        "n": 2,
+        "of": 3
+      },
       "session": 2,
       "terminal": "t7",
       "events": [
-        { "kind": "groomed", "text": "groomed: runs the feature blueprint", "at": "2026-11-21T09:05:00Z" },
-        { "kind": "stage", "text": "entered Plan · planner agent", "at": "2026-11-21T09:06:00Z" },
-        { "kind": "stage", "text": "entered Implement · builder agent · slice 1 of 3", "at": "2026-11-21T09:21:00Z" },
-        { "kind": "session-start", "text": "implement session 1 started (builder): slice S1", "at": "2026-11-21T09:21:00Z" },
-        { "kind": "check", "text": "tests FAIL: exit 1: login.test.ts: expected 429, got 200", "at": "2026-11-21T09:30:00Z" },
-        { "kind": "stage", "text": "entered Implement · builder agent · slice 2 of 3", "at": "2026-11-21T09:36:00Z" },
-        { "kind": "handoff", "text": "implement: session 1 handed off to session 2: handoff at 61% of context", "at": "2026-11-21T09:48:00Z" },
-        { "kind": "session-start", "text": "implement session 2 started (builder): after a handoff at 61%", "at": "2026-11-21T09:48:00Z" }
+        {
+          "kind": "groomed",
+          "text": "groomed: runs the feature-lanes blueprint",
+          "at": "2026-11-21T09:05:00Z",
+          "who": "triage"
+        },
+        {
+          "kind": "check",
+          "text": "tests FAIL: exit 1: login.test.ts: expected 429, got 200",
+          "at": "2026-11-21T09:30:00Z"
+        },
+        {
+          "kind": "recover-restart",
+          "text": "restarted implement (1 of 2): the session stalled for 6 minutes",
+          "at": "2026-11-21T09:33:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "ask",
+          "text": "you asked the lead: does the limiter cover API keys?",
+          "at": "2026-11-21T09:40:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "lead-person-message",
+          "text": "lead answered: no, only POST /login; noted as Ask #3",
+          "at": "2026-11-21T09:41:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-pr-event",
+          "text": "lead noted: acme/web #131 opened",
+          "at": "2026-11-21T09:44:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "handoff",
+          "text": "implement: session 1 handed off to session 2: handoff at 61% of context",
+          "at": "2026-11-21T09:48:00Z"
+        },
+        {
+          "kind": "session-start",
+          "text": "implement session 2 started (builder): after a handoff at 61%",
+          "at": "2026-11-21T09:48:00Z"
+        }
       ],
       "artifacts": [
-        { "file": "SLICES.md", "url": "https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000412", "kind": "artifact", "at": "2026-11-21T09:20:00Z" },
-        { "file": "INTENT.md", "url": "https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000411", "kind": "artifact", "at": "2026-11-21T09:12:00Z" }
+        {
+          "file": "SLICES.md",
+          "url": "https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000412",
+          "kind": "artifact",
+          "at": "2026-11-21T09:20:00Z"
+        },
+        {
+          "file": "INTENT.md",
+          "url": "https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000411",
+          "kind": "artifact",
+          "at": "2026-11-21T09:12:00Z"
+        }
       ],
       "repos": [
         {
           "slug": "acme/api",
           "lead": true,
-          "pr": { "number": 520, "watched": false, "checked_at": null, "url": "https://github.com/acme/api/pull/520", "state": "draft" },
+          "pr": {
+            "number": 520,
+            "watched": false,
+            "checked_at": null,
+            "url": "https://github.com/acme/api/pull/520",
+            "state": "draft"
+          },
           "worktree": "~/.herdr/worktrees/acme-api/factory-412-rate-limit-login",
           "branch": "factory/412-rate-limit-login",
           "merged_at": null,
@@ -238,7 +436,13 @@
         {
           "slug": "acme/web",
           "lead": false,
-          "pr": { "number": 131, "watched": false, "checked_at": null, "url": "https://github.com/acme/web/pull/131", "state": "open" },
+          "pr": {
+            "number": 131,
+            "watched": false,
+            "checked_at": null,
+            "url": "https://github.com/acme/web/pull/131",
+            "state": "open"
+          },
           "worktree": "~/.herdr/worktrees/acme-web/factory-412-rate-limit-login",
           "branch": "factory/412-rate-limit-login",
           "merged_at": null,
@@ -277,7 +481,7 @@
       "state": "ready",
       "blueprint": "chore",
       "stage": "merge",
-      "detail": "Review round 1: 2 fixed, 1 pushed back \u00b7 6 of 6 ready rules",
+      "detail": "Review round 1: 2 fixed, 1 pushed back · 6 of 6 ready rules",
       "updated_at": "2026-11-21T09:58:00Z",
       "tokens": {
         "input": 900000,
@@ -297,7 +501,51 @@
         "state": "open"
       },
       "blocked_by": null,
-      "needs": null
+      "needs": null,
+      "events": [
+        {
+          "kind": "created",
+          "text": "created from GitHub issue #409",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "groomed",
+          "text": "groomed: runs the chore blueprint",
+          "at": "2026-11-21T07:04:00Z",
+          "who": "triage"
+        },
+        {
+          "kind": "check",
+          "text": "tests PASS: 212 of 212",
+          "at": "2026-11-21T07:38:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "pr",
+          "text": "opened PR #511",
+          "at": "2026-11-21T09:31:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "review",
+          "text": "review round 1: 2 fixed, 1 pushed back",
+          "at": "2026-11-21T09:50:00Z",
+          "who": "agent"
+        },
+        {
+          "kind": "lead-pr-event",
+          "text": "lead noted: PR #511 green, 6 of 6 ready rules",
+          "at": "2026-11-21T09:58:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "ready",
+          "text": "ready: 6 of 6 ready rules pass",
+          "at": "2026-11-21T09:58:00Z",
+          "who": "daemon"
+        }
+      ]
     },
     {
       "id": 430,
@@ -341,7 +589,21 @@
       "where": "local",
       "pr": null,
       "blocked_by": null,
-      "needs": null
+      "needs": null,
+      "events": [
+        {
+          "kind": "created",
+          "text": "created from GitHub issue #450",
+          "at": "2026-11-21T08:00:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "groomed",
+          "text": "groomed: runs the feature blueprint",
+          "at": "2026-11-21T08:05:00Z",
+          "who": "triage"
+        }
+      ]
     },
     {
       "id": 432,
@@ -363,7 +625,21 @@
       "where": "local",
       "pr": null,
       "blocked_by": null,
-      "needs": null
+      "needs": null,
+      "events": [
+        {
+          "kind": "created",
+          "text": "created from a goal you typed",
+          "at": "2026-11-21T08:03:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "groomed",
+          "text": "groomed: runs the chore blueprint",
+          "at": "2026-11-21T08:06:00Z",
+          "who": "triage"
+        }
+      ]
     },
     {
       "id": 433,

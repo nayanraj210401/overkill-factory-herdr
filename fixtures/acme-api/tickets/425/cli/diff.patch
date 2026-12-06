@@ -1,0 +1,37 @@
+diff --git a/src/export/build.ts b/src/export/build.ts
+new file mode 100644
+--- /dev/null
++++ b/src/export/build.ts
+@@ -0,0 +1,6 @@
++export async function build(userId: string) {
++  const orders = await db.all("SELECT * FROM orders WHERE user_id = ?", userId);
++  const profile = await db.get("SELECT * FROM users WHERE id = ?", userId);
++  return JSON.stringify({ profile, orders }, null, 2);
++}
+diff --git a/src/export/upload.ts b/src/export/upload.ts
+new file mode 100644
+--- /dev/null
++++ b/src/export/upload.ts
+@@ -0,0 +1,6 @@
++export async function upload(buf: Buffer, name: string) {
++  await s3.putObject({ Bucket: BUCKET, Key: name, Body: buf });
++  return signedUrl(name, 24 * 3600);
++}
+diff --git a/src/routes/export.ts b/src/routes/export.ts
+new file mode 100644
+--- /dev/null
++++ b/src/routes/export.ts
+@@ -0,0 +1,9 @@
++router.get("/export", async (req, res) => {
++  if (await running(req.user.id)) return res.status(409).end();
++  res.status(202).end();
++});
+diff --git a/tests/export/upload.test.ts b/tests/export/upload.test.ts
+new file mode 100644
+--- /dev/null
++++ b/tests/export/upload.test.ts
+@@ -0,0 +1,5 @@
++test("uploads and returns a link", async () => {
++  const url = await upload(Buffer.from("{}"), "x.json");
++  expect(url).toMatch(/^https:/);
++});

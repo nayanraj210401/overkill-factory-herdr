@@ -1,0 +1,14 @@
+[
+  {
+    "id": 1,
+    "stage": "groom",
+    "agent": "triage",
+    "terminal": null,
+    "started_at": "2026-11-21T09:31:00Z",
+    "ended_at": "2026-11-21T09:40:00Z",
+    "usd": 0.3,
+    "claude_session": null,
+    "transcript": "transcripts/groom-1.jsonl",
+    "paused_ticket": false
+  }
+]

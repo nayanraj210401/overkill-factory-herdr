@@ -60,7 +60,7 @@ test("the stage strip marks done, the stage in hand (pulsing, in the ask colour 
 test("chips: blueprint, source, deadline, spend against the budget, hard rules", () => {
   const t = working();
   assert.deepEqual(chips(t, "acme/api", {}, now).map((c) => [c.id, c.value, c.tone]), [
-    ["blueprint", "feature", null],
+    ["blueprint", "feature-lanes", null],
     ["source", "issue #412", null],
     ["spend", "$1.80 · 2.5M of 3M in", "warn"], // 83% used: the daemon warns
   ]);
@@ -68,7 +68,7 @@ test("chips: blueprint, source, deadline, spend against the budget, hard rules",
   const goal = { ...t, id: 10000, title: "Migrate railway.json to config-as-code before 2026-12-01", warning: null, usd: 0.49, tokens: { input: 108000, output: 9000 } };
   const files = { "INTENT.md": "## Goal\n\nRun railway config migrate. Do not deploy; keep the same healthcheck.\n\n## Hard rules\n\n- Keep the same restart settings.\n" };
   assert.deepEqual(chips(goal, "acme/api", files, now).map((c) => [c.id, c.value, c.tone]), [
-    ["blueprint", "feature", null],
+    ["blueprint", "feature-lanes", null],
     ["source", "your goal", null],
     ["deadline", "deadline 2026-12-01 · 10 days", "warn"],
     ["spend", "$0.49 · 108k of 3M in", null],

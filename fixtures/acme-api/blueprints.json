@@ -1491,6 +1491,636 @@
       }
     },
     {
+      "name": "feature-lanes",
+      "start": "spec",
+      "orchestrator": "foreman",
+      "description": "A feature whose holdout checks and review run at the same time.",
+      "stages": [
+        {
+          "id": "spec",
+          "step": "write-spec",
+          "agent": "spec-writer",
+          "role": "spec",
+          "check": null,
+          "next": [
+            "plan",
+            "implement"
+          ],
+          "parallel": null,
+          "on_fail": null,
+          "gate": "auto",
+          "requires": null,
+          "output": "INTENT.md",
+          "label": null,
+          "irreversible": false,
+          "runs": 11,
+          "pass": 11,
+          "fail": 0,
+          "median_s": 750,
+          "last": [
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass"
+          ],
+          "recent": [
+            {
+              "ticket": 412,
+              "title": "Rate-limit login",
+              "outcome": "pass",
+              "started_at": "2026-11-21T05:24:36.796Z",
+              "duration_s": 780
+            },
+            {
+              "ticket": 300,
+              "title": "Retry failed webhooks",
+              "outcome": "pass",
+              "started_at": "2026-11-20T19:35:55.345Z",
+              "duration_s": 885
+            },
+            {
+              "ticket": 425,
+              "title": "Export API",
+              "outcome": "pass",
+              "started_at": "2026-11-20T08:34:06.947Z",
+              "duration_s": 989
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "pass",
+              "started_at": "2026-11-19T09:07:31.623Z",
+              "duration_s": 531
+            }
+          ]
+        },
+        {
+          "id": "plan",
+          "step": "plan-slices",
+          "agent": "planner",
+          "role": "plan",
+          "check": null,
+          "next": [
+            "implement"
+          ],
+          "parallel": null,
+          "on_fail": null,
+          "gate": "auto",
+          "requires": null,
+          "output": "SLICES.md",
+          "label": null,
+          "irreversible": false,
+          "runs": 11,
+          "pass": 11,
+          "fail": 0,
+          "median_s": 430,
+          "last": [
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass"
+          ],
+          "recent": [
+            {
+              "ticket": 412,
+              "title": "Rate-limit login",
+              "outcome": "pass",
+              "started_at": "2026-11-21T05:38:20.214Z",
+              "duration_s": 430
+            },
+            {
+              "ticket": 300,
+              "title": "Retry failed webhooks",
+              "outcome": "pass",
+              "started_at": "2026-11-20T19:52:16.380Z",
+              "duration_s": 398
+            },
+            {
+              "ticket": 425,
+              "title": "Export API",
+              "outcome": "pass",
+              "started_at": "2026-11-20T08:51:00.225Z",
+              "duration_s": 456
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "pass",
+              "started_at": "2026-11-19T09:19:01.793Z",
+              "duration_s": 353
+            }
+          ]
+        },
+        {
+          "id": "implement",
+          "step": "build",
+          "agent": "builder",
+          "role": "build",
+          "check": null,
+          "next": [
+            "verify"
+          ],
+          "parallel": null,
+          "on_fail": null,
+          "gate": "auto",
+          "requires": null,
+          "output": null,
+          "label": null,
+          "irreversible": false,
+          "runs": 17,
+          "pass": 16,
+          "fail": 0,
+          "median_s": 3024,
+          "last": [
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "running"
+          ],
+          "recent": [
+            {
+              "ticket": 412,
+              "title": "Rate-limit login",
+              "outcome": "running",
+              "started_at": "2026-11-21T05:47:19.734Z",
+              "duration_s": null
+            },
+            {
+              "ticket": 300,
+              "title": "Retry failed webhooks",
+              "outcome": "pass",
+              "started_at": "2026-11-20T20:01:09.820Z",
+              "duration_s": 3389
+            },
+            {
+              "ticket": 425,
+              "title": "Export API",
+              "outcome": "pass",
+              "started_at": "2026-11-20T08:59:41.669Z",
+              "duration_s": 3440
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "pass",
+              "started_at": "2026-11-19T10:45:06.363Z",
+              "duration_s": 3780
+            }
+          ]
+        },
+        {
+          "id": "verify",
+          "step": "check-evidence",
+          "agent": null,
+          "role": null,
+          "check": "evidence",
+          "next": [
+            "checks"
+          ],
+          "parallel": null,
+          "on_fail": "implement",
+          "gate": "auto",
+          "requires": null,
+          "output": null,
+          "label": null,
+          "irreversible": false,
+          "runs": 16,
+          "pass": 13,
+          "fail": 3,
+          "median_s": 173,
+          "last": [
+            "pass",
+            "pass",
+            "pass",
+            "fail",
+            "fail",
+            "pass",
+            "pass",
+            "pass",
+            "fail",
+            "pass"
+          ],
+          "recent": [
+            {
+              "ticket": 300,
+              "title": "Retry failed webhooks",
+              "outcome": "pass",
+              "started_at": "2026-11-20T20:59:16.235Z",
+              "duration_s": 213
+            },
+            {
+              "ticket": 425,
+              "title": "Export API",
+              "outcome": "fail",
+              "started_at": "2026-11-20T09:59:00.708Z",
+              "duration_s": 261
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "pass",
+              "started_at": "2026-11-19T11:48:40.370Z",
+              "duration_s": 264
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "pass",
+              "started_at": "2026-11-19T10:29:07.837Z",
+              "duration_s": 178
+            }
+          ]
+        },
+        {
+          "id": "checks",
+          "step": null,
+          "agent": null,
+          "role": null,
+          "check": null,
+          "next": [
+            "pr"
+          ],
+          "parallel": [
+            "holdout",
+            "review"
+          ],
+          "on_fail": "implement",
+          "gate": "auto",
+          "requires": null,
+          "output": null,
+          "label": null,
+          "irreversible": false,
+          "runs": 11,
+          "pass": 9,
+          "fail": 2,
+          "median_s": 734,
+          "last": [
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "fail",
+            "pass",
+            "pass",
+            "pass"
+          ],
+          "recent": [
+            {
+              "ticket": 300,
+              "title": "Retry failed webhooks",
+              "outcome": "pass",
+              "started_at": "2026-11-20T21:12:31.956Z",
+              "duration_s": 719
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "pass",
+              "started_at": "2026-11-19T12:02:20.379Z",
+              "duration_s": 639
+            },
+            {
+              "ticket": 307,
+              "title": "Fix timezone in digest",
+              "outcome": "pass",
+              "started_at": "2026-11-18T17:47:59.341Z",
+              "duration_s": 896
+            },
+            {
+              "ticket": 307,
+              "title": "Fix timezone in digest",
+              "outcome": "fail",
+              "started_at": "2026-11-18T14:51:03.660Z",
+              "duration_s": 709
+            }
+          ]
+        },
+        {
+          "id": "holdout",
+          "step": "holdout",
+          "agent": "checker",
+          "role": "verify",
+          "check": null,
+          "next": [],
+          "parallel": null,
+          "on_fail": null,
+          "gate": "auto",
+          "requires": null,
+          "output": null,
+          "label": null,
+          "irreversible": false,
+          "runs": 13,
+          "pass": 11,
+          "fail": 2,
+          "median_s": 634,
+          "last": [
+            "pass",
+            "fail",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "fail",
+            "pass",
+            "pass"
+          ],
+          "recent": [
+            {
+              "ticket": 300,
+              "title": "Retry failed webhooks",
+              "outcome": "pass",
+              "started_at": "2026-11-20T21:04:43.912Z",
+              "duration_s": 401
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "pass",
+              "started_at": "2026-11-19T11:54:46.493Z",
+              "duration_s": 414
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "fail",
+              "started_at": "2026-11-19T10:32:06.439Z",
+              "duration_s": 614
+            },
+            {
+              "ticket": 307,
+              "title": "Fix timezone in digest",
+              "outcome": "pass",
+              "started_at": "2026-11-18T17:36:41.102Z",
+              "duration_s": 634
+            }
+          ]
+        },
+        {
+          "id": "review",
+          "step": "review",
+          "agent": "reviewer",
+          "role": "review",
+          "check": null,
+          "next": [],
+          "parallel": null,
+          "on_fail": null,
+          "gate": "auto",
+          "requires": null,
+          "output": null,
+          "label": null,
+          "irreversible": false,
+          "runs": 11,
+          "pass": 9,
+          "fail": 2,
+          "median_s": 709,
+          "last": [
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "fail",
+            "pass",
+            "pass",
+            "pass"
+          ],
+          "recent": [
+            {
+              "ticket": 300,
+              "title": "Retry failed webhooks",
+              "outcome": "pass",
+              "started_at": "2026-11-20T21:12:31.956Z",
+              "duration_s": 719
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "pass",
+              "started_at": "2026-11-19T12:02:20.379Z",
+              "duration_s": 639
+            },
+            {
+              "ticket": 307,
+              "title": "Fix timezone in digest",
+              "outcome": "pass",
+              "started_at": "2026-11-18T17:47:59.341Z",
+              "duration_s": 896
+            },
+            {
+              "ticket": 307,
+              "title": "Fix timezone in digest",
+              "outcome": "fail",
+              "started_at": "2026-11-18T14:51:03.660Z",
+              "duration_s": 709
+            }
+          ]
+        },
+        {
+          "id": "pr",
+          "step": "write-pr",
+          "agent": "pr-writer",
+          "role": "build",
+          "check": null,
+          "next": [
+            "merge"
+          ],
+          "parallel": null,
+          "on_fail": null,
+          "gate": "auto",
+          "requires": "ready",
+          "output": "PR.md",
+          "label": null,
+          "irreversible": false,
+          "runs": 9,
+          "pass": 9,
+          "fail": 0,
+          "median_s": 183,
+          "last": [
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass"
+          ],
+          "recent": [
+            {
+              "ticket": 300,
+              "title": "Retry failed webhooks",
+              "outcome": "pass",
+              "started_at": "2026-11-20T21:24:40.483Z",
+              "duration_s": 174
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "pass",
+              "started_at": "2026-11-19T12:13:08.448Z",
+              "duration_s": 216
+            },
+            {
+              "ticket": 307,
+              "title": "Fix timezone in digest",
+              "outcome": "pass",
+              "started_at": "2026-11-18T18:04:11.783Z",
+              "duration_s": 229
+            },
+            {
+              "ticket": 302,
+              "title": "Fix login redirect loop",
+              "outcome": "pass",
+              "started_at": "2026-11-18T05:58:39.197Z",
+              "duration_s": 150
+            }
+          ]
+        },
+        {
+          "id": "merge",
+          "step": "merge",
+          "agent": null,
+          "role": null,
+          "check": null,
+          "next": [
+            "end"
+          ],
+          "parallel": null,
+          "on_fail": null,
+          "gate": "human",
+          "requires": null,
+          "output": null,
+          "label": "Merge PR",
+          "irreversible": false,
+          "runs": 9,
+          "pass": 9,
+          "fail": 0,
+          "median_s": 3821,
+          "last": [
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass",
+            "pass"
+          ],
+          "recent": [
+            {
+              "ticket": 300,
+              "title": "Retry failed webhooks",
+              "outcome": "pass",
+              "started_at": "2026-11-20T21:30:20.737Z",
+              "duration_s": 4707
+            },
+            {
+              "ticket": 304,
+              "title": "Cache user lookups",
+              "outcome": "pass",
+              "started_at": "2026-11-19T12:18:53.109Z",
+              "duration_s": 3593
+            },
+            {
+              "ticket": 307,
+              "title": "Fix timezone in digest",
+              "outcome": "pass",
+              "started_at": "2026-11-18T18:09:12.604Z",
+              "duration_s": 3299
+            },
+            {
+              "ticket": 302,
+              "title": "Fix login redirect loop",
+              "outcome": "pass",
+              "started_at": "2026-11-18T06:02:19.162Z",
+              "duration_s": 4661
+            }
+          ]
+        }
+      ],
+      "error": null,
+      "grooming_runs": 11,
+      "stats": {
+        "tickets": 11,
+        "clean": 0.545,
+        "ask_to_pr_min": 151,
+        "usd": 3.48
+      },
+      "grooming": {
+        "pass": 11,
+        "fail": 0,
+        "median_s": 218,
+        "last": [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        "recent": [
+          {
+            "ticket": 412,
+            "title": "Rate-limit login",
+            "outcome": "pass",
+            "started_at": "2026-11-21T05:20:04.823Z",
+            "duration_s": 249
+          },
+          {
+            "ticket": 300,
+            "title": "Retry failed webhooks",
+            "outcome": "pass",
+            "started_at": "2026-11-20T19:32:08.029Z",
+            "duration_s": 189
+          },
+          {
+            "ticket": 425,
+            "title": "Export API",
+            "outcome": "pass",
+            "started_at": "2026-11-20T08:30:00.560Z",
+            "duration_s": 137
+          },
+          {
+            "ticket": 304,
+            "title": "Cache user lookups",
+            "outcome": "pass",
+            "started_at": "2026-11-19T09:01:30.421Z",
+            "duration_s": 237
+          }
+        ]
+      }
+    },
+    {
       "name": "maintenance",
       "start": "maintain",
       "orchestrator": null,

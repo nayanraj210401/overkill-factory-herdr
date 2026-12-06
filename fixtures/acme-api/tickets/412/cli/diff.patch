@@ -1,0 +1,52 @@
+diff --git a/src/store/counter.ts b/src/store/counter.ts
+new file mode 100644
+--- /dev/null
++++ b/src/store/counter.ts
+@@ -0,0 +1,7 @@
++import { redis } from "./redis";
++
++export async function hit(key: string, windowS = 60) {
++  const n = await redis.incr(`limit:${key}`);
++  if (n === 1) await redis.expire(`limit:${key}`, windowS);
++  return n;
++}
+diff --git a/src/middleware/limit.ts b/src/middleware/limit.ts
+new file mode 100644
+--- /dev/null
++++ b/src/middleware/limit.ts
+@@ -0,0 +1,10 @@
++import { hit } from "../store/counter";
++
++export const MAX = 5;
++
++export async function limit(req, res, next) {
++  const key = req.body?.email ? `user:${req.body.email.toLowerCase()}` : `ip:${req.ip}`;
++  const n = await hit(key);
++  if (n > MAX) return res.status(429).set("Retry-After", "60").end();
++  next();
++}
+diff --git a/src/routes/login.ts b/src/routes/login.ts
+--- a/src/routes/login.ts
++++ b/src/routes/login.ts
+@@ -1,5 +1,6 @@
+ import { verify } from "../auth";
++import { limit } from "../middleware/limit";
+ 
+-router.post("/login", async (req, res) => {
++router.post("/login", limit, async (req, res) => {
+   const user = await verify(req.body.email, req.body.password);
+   if (!user) return res.status(401).json({ error: "bad credentials" });
+diff --git a/tests/limit.test.ts b/tests/limit.test.ts
+new file mode 100644
+--- /dev/null
++++ b/tests/limit.test.ts
+@@ -0,0 +1,12 @@
++test("6th attempt returns 429", async () => {
++  for (let i = 0; i < 5; i++) await post("a@x.com");
++  expect((await post("a@x.com")).status).toBe(429);
++});
++
++test("another user is unaffected", async () => {
++  for (let i = 0; i < 6; i++) await post("a@x.com");
++  expect((await post("b@x.com")).status).toBe(200);
++});

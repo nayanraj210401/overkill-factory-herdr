@@ -167,7 +167,7 @@ export class ChatView extends View {
     this.t = null;
     this.file = null;
     this.error = null;
-    if (!session || checking() || this.props?.daemon === false) return;
+    if (!session || checking() || (this.props?.daemon === false && !session.file)) return; // sample sessions carry a transcript file; the factory's own never come without the daemon
     if (session.file) return this.start(session.file, cx);
     if (!session.claude) return;
     const want = key;
