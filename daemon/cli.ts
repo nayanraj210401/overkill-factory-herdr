@@ -24,7 +24,7 @@ import { agentSkillErrors, validateAccount, validateDir, validateFile } from "./
 import { exampleStepFiles, exampleStepsDir, installExampleSteps, stepFiles } from "./steps.ts";
 import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, installExamples, installFactoryAgents } from "./agents.ts";
 import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
-import { findScript, listScripts, scriptChecks } from "./scripts.ts";
+import { findScript, listScripts, runScript, scriptChecks, scriptRuns, scriptsConfig } from "./scripts.ts";
 import { editorCommands, launch, openArgv, pickEditor, setEditor } from "./editors.ts";
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
 import { login, newTicket, pollQueue, spawnDenied } from "./intake.ts";
@@ -213,6 +213,9 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   validate [dir] [--json]            check .factory/ files (default ./.factory)
   script list [--json] [--all]       the scripts agents can run: the lead repo's .factory/scripts/ over ~/.factory/scripts/ (--all: archived too)
   script show <name> [--json]        one script: its header, where it is, and what validate finds wrong
+  script <name> [args…]              run a script (also: script run <name> …) in this folder, with FACTORY_TICKET, FACTORY_REPO and a temp
+                                     folder T; its output is capped at scripts.max_output_kb, its exit code is ours; each run is recorded
+  script runs <name> [--json]        the script's recent runs
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
   config editors [--json] | editor default <ide> | editor command <ide> <command…>  the IDEs for open (Config > Editors)
   config set V2_UI|V2_SIDEBAR true|false  (or ticket_lead.enabled on|off, in the lead repo's factory.yaml)  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
@@ -368,7 +371,31 @@ async function observe(cmd: string, sub: string | undefined, o: { name: string; 
   process.exitCode = 2;
 }
 
+// factory script <name> [args…] | script run <name> [args…]: everything after the name goes to the script
+// untouched (so its own --repo or --json stay its own); only a --name before the name picks the factory.
+function runScriptCommand(argv: string[], log: (s: string) => void) {
+  let rest = argv.slice(argv[1] === "run" ? 2 : 1);
+  let factory = process.env.FACTORY_NAME ?? basename(process.cwd());
+  if (rest[0] === "--name") { factory = rest[1]; rest = rest.slice(2); }
+  const [name, ...args] = rest;
+  if (!name) throw new Error("usage: factory script <name> [args…]");
+  const p = paths(factory);
+  const db = existsSync(p.db) ? open(p.db) : null;
+  try {
+    let repo: string | null = null;
+    if (db) {
+      const repos = listRepos(db);
+      repo = (process.env.FACTORY_REPO ? repos.find((r) => r.slug === process.env.FACTORY_REPO) : null)?.path ?? leadRepo(db)?.path ?? null;
+    }
+    const cfg = scriptsConfig(repo ? readFactory(repo) : undefined, readAccount());
+    const r = runScript(db, { name, args, repo, cwd: process.cwd(), maxKb: cfg.max_output_kb, env: { ...process.env, FACTORY_REPO: process.env.FACTORY_REPO ?? (db ? leadRepo(db)?.slug : undefined) } });
+    if (r.stdout) log(r.stdout.replace(/\n$/, ""));
+    process.exitCode = r.code;
+  } finally { db?.close(); }
+}
+
 export function main(argv: string[], log = console.log): void | Promise<void> {
+  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs"].includes(argv[1])) return runScriptCommand(argv, log);
   const args = [...argv];
   const name = flag(args, "name") ?? process.env.FACTORY_NAME ?? basename(process.cwd());
   const loginFlag = flag(args, "login");
@@ -431,7 +458,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   }
   // Factory scripts (scripts.ts): the lead repo's .factory/scripts/ over the account's.
   if (cmd === "script") {
-    if (sub !== "list" && sub !== "show") throw new Error("usage: factory script list [--json] [--all] | factory script show <name> [--json]");
+    if (sub !== "list" && sub !== "show" && sub !== "runs") throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json]");
     let repoPath: string | null = null;
     if (existsSync(p.db)) { const db = open(p.db); try { repoPath = leadRepo(db)?.path ?? null; } finally { db.close(); } }
     if (sub === "list") {
@@ -442,6 +469,16 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       return;
     }
     const name = rest[0];
+    if (sub === "runs") {
+      if (!name) throw new Error("usage: factory script runs <name> [--json]");
+      const db = existsSync(p.db) ? open(p.db) : null;
+      let runs: ReturnType<typeof scriptRuns> = [];
+      try { if (db) runs = scriptRuns(db, name); } finally { db?.close(); }
+      if (json) return log(JSON.stringify(runs));
+      if (!runs.length) return log(`no runs of ${name} yet`);
+      for (const r of runs) log(`${r.at.slice(0, 19)}  #${r.id}  exit ${r.exit}  ${r.ms}ms  ${r.output_bytes}B  ${r.ticket != null ? `ticket ${r.ticket}` : "no ticket"}${r.agent ? `  ${r.agent}` : ""}${r.args.length ? `  ${r.args.join(" ")}` : ""}`);
+      return;
+    }
     const s = name ? findScript(name, { repo: repoPath }) : null;
     if (!s) throw new Error(`no script "${name}": looked in .factory/scripts/${name} and ~/.factory/scripts/${name} (archived too)`);
     if (json) return log(JSON.stringify(s));

@@ -215,7 +215,7 @@ One feature per sub-agent. Each slice ends with its tests and `scripts/check.sh`
    - `factory script list|show`.
    - `factory validate`: the header, the executable bit, and guard rules on `effects: read` scripts.
    - Done when: validate catches a bad header and a `git push` in a read script; list shows both levels, with the repo's script winning.
-2. **Run and record.**
+2. **Run and record.** **Built** (`runScript`, `scriptRuns`, `scriptsConfig` in `daemon/scripts.ts`, the three tables in `daemon/db.ts`, `factory script <name>|runs` in `daemon/cli.ts`, the allow rule in `daemon/allow.ts`, `scripts.*` in `daemon/validate.ts`, tests in `daemon/scripts.test.ts`).
    - `factory script <name>` with the environment and output cap.
    - Migration for `script_runs`, `script_state` (state, trial start, request) and `script_decisions`.
    - `Bash(factory script:*)` in the session settings.

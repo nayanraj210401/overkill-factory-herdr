@@ -25,6 +25,8 @@ const gate = { enum: ["human", "auto"] };
 // away: in factory.yaml and in the account's config.yaml (daemon/away.ts).
 const AWAY: Rule = { object: { blueprints: strs, budget: str, review_rounds: num, never: strs, min_agreement: num } };
 // cloud: in factory.yaml and in the account's config.yaml (daemon/sleep.ts).
+// scripts: in factory.yaml and in the account's config.yaml (daemon/scripts.ts).
+const SCRIPTS: Rule = { object: { enabled: "boolean", max_output_kb: num } };
 const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
 export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];
@@ -54,7 +56,7 @@ export const KINDS: Record<string, Rule> = {
       queue: { object: { github_project: str, column: str, assignee: str } },
       grooming: { object: { agent: str, blueprints: strs, questions: strs, product_owner: str } },
       max_running: num, max_spawned: num, defaults: { object: { harness: str, model: str, effort: str } },
-      budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str, warn_at: "any" } }, plan: { object: { pause_at: "any", warn_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, maintainer: { object: { gate } },
+      budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str, warn_at: "any" } }, plan: { object: { pause_at: "any", warn_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, scripts: SCRIPTS, maintainer: { object: { gate } },
       attention: { object: { review_minutes_per_day: num } }, // the Reviews tab's line: your review minutes a day
       verify: { object: { features: str } }, memory: { object: { chunk_days: num } },
       ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, pr: { object: { draft: "boolean" } }, ticket_lead: { object: { enabled: "any", idle_minutes: num, escalate: "any", lead_cap: "any" } }, recovery: { object: { enabled: "any", idle_minutes: num, max_attempts: num, actions: strs, budget: { object: { done_percent: num, factor: num, ceiling: "any" } } } }, secrets: { map: "any" }, mcp: "any",
@@ -96,6 +98,7 @@ export const ACCOUNT: Rule = {
     away: AWAY,
     cloud: CLOUD,
     artifacts: ARTIFACTS,
+    scripts: SCRIPTS,
     profile: { object: { taste: strs, rules: strs } },
     claude: { object: { path: str } }, // which claude every session runs (claude-bin.ts)
     editors: { object: { default: str, commands: { map: str } } }, // Open in IDE (editors.ts)
@@ -110,7 +113,14 @@ export function validateAccount(text: string): string[] {
   const errors = duplicateKeys(text);
   if (doc != null) check(doc, ACCOUNT, "", errors);
   awayRange(doc, errors);
+  scriptsRange(doc, errors);
   return errors;
+}
+
+// scripts.max_output_kb: a positive number of kilobytes.
+function scriptsRange(doc: unknown, errors: string[]) {
+  const kb = (doc as any)?.scripts?.max_output_kb;
+  if (typeof kb === "number" && !(kb > 0)) errors.push("scripts.max_output_kb: kilobytes of output kept per run, above 0 (default 16)");
 }
 
 // A share, so 85 (meaning 85%) can't quietly close the gate for good.
@@ -269,6 +279,7 @@ export function validateFile(path: string, text: string): string[] {
       if (!Array.isArray(tunable) || !tunable.includes(k)) errors.push(`learn.arms.${k}: not in learn.tunable`);
       if (!Array.isArray(v) || v.length < 1) errors.push(`learn.arms.${k}: a list of values to try`);
     }
+    scriptsRange(doc, errors);
     const rb = (doc as any)?.review?.round_budget;
     if (rb !== undefined && !/^\s*(\d+(\.\d+)?\s*%|\d+(\.\d+)?\s*[kKmM]?(\s*\/\s*\d+(\.\d+)?\s*[kKmM]?)?)\s*$/.test(String(rb)))
       errors.push("review.round_budget: a share of the ticket's budget (25%) or tokens (200k, or 200k/20k for input/output)");
