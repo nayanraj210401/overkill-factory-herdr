@@ -1,5 +1,6 @@
 {
   "at": "2026-12-06T09:00:00Z",
+  "auto_create": "read",
   "totals": {
     "scripts_in_use": 4,
     "calls_saved": 1009,

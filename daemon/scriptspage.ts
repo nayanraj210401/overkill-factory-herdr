@@ -5,7 +5,9 @@ import type { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { openAsks } from "./ask.ts";
 import { scriptsBudget } from "./learner.ts";
-import { briefLines, listScripts, scriptRuns, type ScriptRun } from "./scripts.ts";
+import { readAccount } from "./account.ts";
+import { readFactory } from "./runner.ts";
+import { briefLines, listScripts, scriptRuns, scriptsConfig, type AutoCreate, type ScriptRun } from "./scripts.ts";
 import { scriptStats, windows, type ScriptStat } from "./scriptstats.ts";
 import { batchCandidates, callRuns, shape } from "./toolcalls.ts";
 
@@ -34,6 +36,7 @@ export type PageCandidate = {
 };
 export type ScriptsPage = {
   at: string;
+  auto_create: AutoCreate; // scripts.auto_create: which scripts the learner may build without asking
   totals: { scripts_in_use: number; calls_saved: number; output_saved_kb: number; runs: number; misses: number; calls_per_ticket: [number | null, number | null]; candidates: number };
   budget: ReturnType<typeof scriptsBudget> | null;
   scripts: PageScript[];
@@ -118,6 +121,7 @@ export function scriptsPage(db: Database, o: { repo?: string | null; now?: strin
   const t = stats.totals;
   return {
     at: nowIso,
+    auto_create: scriptsConfig(o.repo ? readFactory(o.repo) : undefined, readAccount()).auto_create,
     totals: { scripts_in_use: t.scripts_in_use, calls_saved: t.calls_saved, output_saved_kb: t.output_saved_kb, runs: t.runs, misses: t.misses, calls_per_ticket: callsPerTicket(db, now), candidates: candidates.filter((c) => !c.dependent).length },
     budget: o.repo ? scriptsBudget(db, o.repo, new Date(nowIso)) : null,
     scripts, candidates, decisions,

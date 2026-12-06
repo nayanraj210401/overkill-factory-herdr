@@ -21,7 +21,7 @@ import { reviewDigest } from "./review-outcomes.ts";
 import { parseTokens } from "../lib/model.js";
 import { batchCandidates, toolStats } from "./toolcalls.ts";
 import { readAccount } from "./account.ts";
-import { listScripts, scriptsConfig, type ScriptsSettings } from "./scripts.ts";
+import { listScripts, needsApproval, scriptsConfig, type ScriptsSettings } from "./scripts.ts";
 import { badSkillName } from "./skills.ts";
 import { scriptStats } from "./scriptstats.ts";
 
@@ -497,9 +497,9 @@ function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: 
   if ((v.verdict === "build" || v.verdict === "fix") && o.hold) {
     askId = toOverwatch(`script-ask:budget:${v.name}`, `Archive a script or raise budget.scripts? The learner wants to ${v.verdict} "${v.name}" but ${o.hold}.`, evidence([`- Wanted: ${v.verdict} ${v.name}.`, specText, numbers].filter(Boolean)));
     applied = "asked Overwatch (budget.scripts has nothing left)";
-  } else if (v.verdict === "build" && spec.effects === "write" && o.cfg.write_needs_approval) {
-    askId = toOverwatch(`script-ask:approve:${v.name}`, `Approve building the write script "${v.name}"? It changes things, so scripts.write_needs_approval holds it for you.`, evidence([specText]));
-    applied = "asked Overwatch (write script needs approval)";
+  } else if (v.verdict === "build" && needsApproval(o.cfg.auto_create, spec.effects)) {
+    askId = toOverwatch(`script-ask:approve:${v.name}`, `Build script "${v.name}"? scripts.auto_create is ${o.cfg.auto_create}, so this ${spec.effects === "write" ? "write " : ""}script waits for you.`, evidence([specText]));
+    applied = "asked Overwatch (script needs approval)";
   } else if (v.verdict === "build") {
     askId = toMaintainer(`script-build:${v.name}`, `Write factory script "${v.name}" (${spec.level} level, in ${spec.level === "global" ? "~/.factory/scripts/" : ".factory/scripts/"})`, evidence([`- Spec: ${specText}`]));
     applied = "requested from the maintainer";

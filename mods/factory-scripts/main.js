@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, readTextFile, watchFolder, checking, run } from "herdr";
-import { validateScriptsPage, headerTiles, budgetView, libraryGroups, libraryOrder, detailView, candidateRows, decisionRows, changeAsk, scriptKey } from "./lib/scripts.js";
+import { validateScriptsPage, headerTiles, budgetView, autoCreateLine, libraryGroups, libraryOrder, detailView, candidateRows, decisionRows, changeAsk, scriptKey } from "./lib/scripts.js";
 import { parseDoc } from "./lib/combine.js";
 import { root, ask } from "./lib/store.js";
 import { STACK } from "./lib/pages.js";
@@ -66,7 +66,7 @@ export default class FactoryScripts extends View {
       .child(div().text_size(12).text_color(t.dim).child(x.sub ?? ""))));
   }
 
-  budget(t, b) {
+  budget(t, b, auto) {
     if (!b) return this.card(t, "Scripts budget", null, div().text_color(t.muted).child("No scripts budget is set for this factory."));
     // One distinct colour per script (the top few), and one for "other".
     const colors = { accent: t.accent, done: t.ansi2, blocked: t.ansi3, working: t.ansi4, other: t.ansi8 };
@@ -76,7 +76,8 @@ export default class FactoryScripts extends View {
       .child(h_flex().gap(16).flex_wrap().text_size(12).text_color(t.muted)
         .children(b.segments.map((s) => h_flex().gap(6).items_center().child(div().w(10).h(10).rounded(2).bg(colors[s.tone] ?? t.accent)).child(`${s.label} ${s.tokens >= 1000 ? `${Math.round(s.tokens / 1000)}k` : s.tokens}`)))
         .child(`${b.left} · ${b.resets}`))
-      .child(div().text_size(12).text_color(t.dim).child("The scripts budget pays for the maintainer writing, fixing and checking scripts. The learner spends it greedily on the scripts that save the most per token; when it runs out or the learner can't decide, it asks you through Overwatch."));
+      .child(div().text_size(12).text_color(t.dim).child("The scripts budget pays for the maintainer writing, fixing and checking scripts. The learner spends it greedily on the scripts that save the most per token; when it runs out or the learner can't decide, it asks you through Overwatch."))
+      .child(div().text_size(12).text_color(t.muted).child(autoCreateLine(auto)));
   }
 
   render() {
@@ -103,7 +104,7 @@ export default class FactoryScripts extends View {
       .child(h_flex().gap(8).items_center().children(TABS.map((x, i) => this.chip(t, `tab-${x}`, `${x}${counts[x] !== "" ? ` ${counts[x]}` : ""}`, x === this.tab, (_e, cx) => { this.tab = x; this.pageHandle.focus(); cx.notify(); })))
         .child(div().flex_1()).child(div().text_size(12).text_color(t.dim).child("1–3 tabs · j/k select")));
     if (!doc) return page.child(div().text_color(t.muted).child(this.error ?? "Loading…"));
-    page.child(this.tiles(t, headerTiles(doc.totals))).child(this.budget(t, budgetView(doc.budget)));
+    page.child(this.tiles(t, headerTiles(doc.totals))).child(this.budget(t, budgetView(doc.budget), doc.auto_create));
     if (this.tab === "Candidates") return page.child(this.candidates(t, candidateRows(doc.candidates)));
     if (this.tab === "Decisions") return page.child(this.decisions(t, decisionRows(doc.decisions)));
     return page.child(h_flex().gap(12).items_start()

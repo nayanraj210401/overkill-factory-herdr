@@ -116,8 +116,8 @@ and one for each candidate worth building (at most a few). The daemon applies th
 | `archive` | No runs for `scripts.archive_unused_after` tickets (default 20), a saving below zero that a fix won't change, or a better script replaces it. |
 | `ask` | The numbers don't settle it, or the next step would use more than `scripts_budget.left`. Overwatch puts your question to the person with your evidence. |
 
-A script with a `write` effect may be built only when the person approves: say `EFFECTS: write` and the
-daemon asks. A `build` or `fix` the scripts budget can't pay for becomes a question to the person; prefer to answer
+Whether the person must approve a build is `scripts.auto_create`, which the daemon applies: `off` asks for every
+script, `read` (default) for one with a `write` effect, `all` for none. Always say `EFFECTS: read|write` truthfully. A `build` or `fix` the scripts budget can't pay for becomes a question to the person; prefer to answer
 `archive` for the weakest script yourself when that frees the budget.
 
 Each verdict is a block, after the proposals (or alone):

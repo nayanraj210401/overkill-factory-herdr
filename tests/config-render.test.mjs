@@ -48,9 +48,9 @@ test("header, both cards and the three tabs with counts; the old banner is gone"
 });
 
 test("Settings: nav with counts, the real switches, editors and the Claude binaries", () => {
-  const { ids, words } = draw((v) => { v.editors = { default: "code", commands: { code: "code -g", zed: "zed" } }; v.newUI = { account: true, factory: null, repo: null }; });
-  for (const id of ["settings", "search", "nav-all", "nav-interface", "nav-editors", "nav-claude", "new-ui", "new-ui-switch", "new-sidebar", "new-sidebar-switch", "ticket-lead-switch", "editors", "editors-zed", "claude", "store-line"]) assert.ok(ids.has(id), id);
-  assert.match(words, /All settings 5/);
+  const { ids, words } = draw((v) => { v.editors = { default: "code", commands: { code: "code -g", zed: "zed" } }; v.newUI = { account: true, factory: null, repo: null }; v.autoCreate = { value: "all" }; });
+  for (const id of ["settings", "search", "nav-all", "nav-interface", "nav-scripts", "scripts.auto_create-off", "scripts.auto_create-read", "scripts.auto_create-all", "nav-editors", "nav-claude", "new-ui", "new-ui-switch", "new-sidebar", "new-sidebar-switch", "ticket-lead-switch", "editors", "editors-zed", "claude", "store-line"]) assert.ok(ids.has(id), id);
+  assert.match(words, /All settings 6/);
   assert.match(words, /default/);
   assert.match(words, /in use/);
   assert.match(words, /2\.1\.3/);
