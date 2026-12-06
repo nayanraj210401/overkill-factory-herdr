@@ -289,6 +289,20 @@ test("triage that stops before GROOMING.md (killed, crashed) parks the ticket in
   expect(ticket().needs_kind).toBe(null);
 });
 
+test("a ticket whose triage keeps ending unsettled parks after max_starts instead of restarting every tick", () => {
+  const { db, dir, repo, ticket } = setup();
+  db.query("INSERT INTO tickets (id, title, state, updated_at) VALUES (412, 'x', 'grooming', ?)").run(now);
+  const quiet: Run = (argv, cwd) => (argv[0] === "hc" ? { code: 0, out: '{"address":"t1"}' } : sh(argv, cwd));
+  let starts = 0;
+  for (let i = 0; i < 10; i++) {
+    starts += startPendingGrooming(db, { dir, repo, run: quiet, now }).length;
+    db.query("UPDATE sessions SET ended_at = ? WHERE ended_at IS NULL").run(now); // ended without settling the ticket (the lead-mode bug)
+  }
+  expect(starts).toBe(3);
+  expect(ticket().needs_kind).toBe("parked");
+  expect(ticket().needs_text).toContain("factory groom 412");
+});
+
 test("grooming again withdraws the questions nobody answered and keeps the old GROOMING.md aside", () => {
   const { db, dir, repo, run, add, ticket } = setup();
   add(412);
