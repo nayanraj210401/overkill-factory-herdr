@@ -206,7 +206,7 @@
       "blocked_by": null,
       "needs": {
         "kind": "question",
-        "text": "3 questions · Q1: Should searches wait during a rebuild, or keep using the old index? (product: waiting on @dana)"
+        "text": "3 questions \u00b7 Q1: Should searches wait during a rebuild, or keep using the old index? (product: waiting on @dana)"
       },
       "questions": [
         {
@@ -315,7 +315,7 @@
         },
         {
           "kind": "stage",
-          "text": "entered Implement · builder agent · slice 3 of 3",
+          "text": "entered Implement \u00b7 builder agent \u00b7 slice 3 of 3",
           "at": "2026-11-20T15:10:00Z"
         },
         {
@@ -535,7 +535,7 @@
       "state": "ready",
       "blueprint": "chore",
       "stage": "merge",
-      "detail": "Review round 1: 2 fixed, 1 pushed back · 6 of 6 ready rules",
+      "detail": "Review round 1: 2 fixed, 1 pushed back \u00b7 6 of 6 ready rules",
       "updated_at": "2026-11-21T09:58:00Z",
       "tokens": {
         "input": 900000,
@@ -808,6 +808,172 @@
       "pr": null,
       "blocked_by": null,
       "needs": null
+    },
+    {
+      "blueprint": "peer-review",
+      "where": "local",
+      "pr": null,
+      "blocked_by": null,
+      "needs": null,
+      "budget": {
+        "input": 400000,
+        "output": 40000
+      },
+      "id": 10001,
+      "title": "Review acme/api#612: Add rate limiting to login",
+      "state": "queued",
+      "stage": null,
+      "detail": "does not fit the window \u00b7 run anyway?",
+      "updated_at": "2026-11-21T08:41:00Z",
+      "tokens": {
+        "input": 0,
+        "output": 0
+      },
+      "usd": 0,
+      "events": [
+        {
+          "kind": "created",
+          "text": "review of acme/api#612 queued by intake",
+          "at": "2026-11-21T08:41:00Z",
+          "who": "daemon"
+        }
+      ]
+    },
+    {
+      "blueprint": "peer-review",
+      "where": "local",
+      "pr": null,
+      "blocked_by": null,
+      "needs": null,
+      "budget": {
+        "input": 400000,
+        "output": 40000
+      },
+      "id": 10002,
+      "title": "Review acme/api#618: Paginate the audit log endpoint",
+      "state": "running",
+      "stage": "verify",
+      "agent": "peer-reviewer",
+      "detail": null,
+      "updated_at": "2026-11-21T09:50:00Z",
+      "tokens": {
+        "input": 96000,
+        "output": 5000
+      },
+      "usd": 0.9,
+      "stage_started_at": "2026-11-21T09:44:00Z",
+      "session": 4,
+      "terminal": "t9",
+      "progress": {
+        "done": 3,
+        "total": 5,
+        "now": "verify"
+      },
+      "events": [
+        {
+          "kind": "created",
+          "text": "review of acme/api#618 (peer-review blueprint)",
+          "at": "2026-11-21T09:00:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "session-start",
+          "text": "prep session 1 started (peer-reviewer)",
+          "at": "2026-11-21T09:01:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "stage-done",
+          "text": "prep done",
+          "at": "2026-11-21T09:12:00Z",
+          "who": "agent"
+        },
+        {
+          "kind": "stage-done",
+          "text": "story done",
+          "at": "2026-11-21T09:24:00Z",
+          "who": "agent"
+        },
+        {
+          "kind": "stage-done",
+          "text": "review done: 6 findings in the draft",
+          "at": "2026-11-21T09:43:00Z",
+          "who": "agent"
+        },
+        {
+          "kind": "session-start",
+          "text": "verify session 4 started (peer-reviewer)",
+          "at": "2026-11-21T09:44:00Z",
+          "who": "daemon"
+        }
+      ]
+    },
+    {
+      "blueprint": "peer-review",
+      "where": "local",
+      "pr": null,
+      "blocked_by": null,
+      "needs": null,
+      "budget": {
+        "input": 400000,
+        "output": 40000
+      },
+      "id": 10003,
+      "title": "Review acme/api#605: Retry failed webhook deliveries",
+      "state": "ready",
+      "stage": "post",
+      "agent": "peer-reviewer",
+      "detail": "review written \u00b7 pending on GitHub",
+      "updated_at": "2026-11-21T09:58:00Z",
+      "tokens": {
+        "input": 172000,
+        "output": 9000
+      },
+      "usd": 2.1,
+      "events": [
+        {
+          "kind": "created",
+          "text": "review of acme/api#605 (peer-review blueprint)",
+          "at": "2026-11-21T07:35:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "stage-done",
+          "text": "prep done",
+          "at": "2026-11-21T07:45:00Z",
+          "who": "agent"
+        },
+        {
+          "kind": "stage-done",
+          "text": "story done",
+          "at": "2026-11-21T07:58:00Z",
+          "who": "agent"
+        },
+        {
+          "kind": "stage-done",
+          "text": "review done: 6 findings in the draft",
+          "at": "2026-11-21T08:20:00Z",
+          "who": "agent"
+        },
+        {
+          "kind": "stage-done",
+          "text": "verify done: 2 dropped",
+          "at": "2026-11-21T08:38:00Z",
+          "who": "agent"
+        },
+        {
+          "kind": "stage-done",
+          "text": "post done: review.json published",
+          "at": "2026-11-21T08:44:00Z",
+          "who": "agent"
+        },
+        {
+          "kind": "ready",
+          "text": "ready: your review waits on GitHub",
+          "at": "2026-11-21T08:45:00Z",
+          "who": "daemon"
+        }
+      ]
     }
   ]
 }

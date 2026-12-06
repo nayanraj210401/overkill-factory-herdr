@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { oneLine } from "../lib/model.js";
 import { sumUsage, railView, initials, uniqueInitials, waitingOf, needsChip, avatarColor, allScope, EVERY, sidebarView, waitingLine, workingLine, quietLine, elapsed, age, tickMs, rowTitle, SETTLED_MAX, threadTarget, chatUnread, seenNext } from "../lib/sidebar.js";
 
-const status = JSON.parse(readFileSync(new URL("../fixtures/acme-api/status.json", import.meta.url)));
+const full = JSON.parse(readFileSync(new URL("../fixtures/acme-api/status.json", import.meta.url)));
+const status = { ...full, tickets: full.tickets.filter((t) => t.id < 10000) }; // the three peer-review sample tickets are tested in ticketreview.test.mjs
 const now = Date.parse("2026-11-21T10:00:00Z");
 const ticket = (o) => ({ id: 1, title: "T", state: "queued", blueprint: "feature", stage: null, detail: null, updated_at: "2026-11-21T09:00:00Z",
   tokens: { input: 0, output: 0 }, budget: { input: 1, output: 1 }, usd: 0, where: "local", pr: null, blocked_by: null, needs: null, ...o });

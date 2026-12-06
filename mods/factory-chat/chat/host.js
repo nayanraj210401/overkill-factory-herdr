@@ -15,7 +15,7 @@ import { ChatView } from "./chat.js";
 export class TicketChat {
   constructor() {
     this.entity = null;
-    this.slot = { flow: null, bar: null }; // the page's cards (your move, the daemon's rows) and the bar above the composer, built per draw
+    this.slot = { flow: null, head: null, bar: null }; // the page's cards (your move, the daemon's rows) and the bar above the composer, built per draw
     this.rows = null; // the ticket's sessions rows, or null before the CLI answers
     this.key = null;
     this.sent = null;
@@ -43,6 +43,9 @@ export class TicketChat {
     });
   }
 
+  // Fill the composer with `text` (a page's button): the view takes it the next time its props change.
+  prefill(text) { this.pre = { text, n: (this.pre?.n ?? 0) + 1 }; }
+
   // `active`: the chat shows now (it follows its terminal only then). `panel`: the page's Changes
   // panel ({ open, folded }), for the toggle in the chat's head; none on factory-chat's own page.
   render(ticket, s, cx, active = true, panel = null, slot = null) {
@@ -56,8 +59,10 @@ export class TicketChat {
       ...(v2UI(s) && ticket.id != null ? { files: true } : {}), // file names open the file popup
       ...(panel ? { panel } : {}),
       ...(slot ? { slotKey: slot.key } : {}), // what the page lays into the conversation changed: redraw
+      ...(this.pre ? { prefill: this.pre } : {}),
     };
     this.slot.flow = slot?.flow ?? null;
+    this.slot.head = slot?.head ?? null;
     this.slot.bar = slot?.bar ?? null;
     props.slot = this.slot;
     const text = JSON.stringify({ ...props, slot: undefined });

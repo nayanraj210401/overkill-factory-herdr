@@ -9,6 +9,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 import { V2_FILES } from "./lib/ticketv2.js";
 import { tabOf, RUN_TABS, PANEL_KEY, panelOpen, leadOn, leadStatus } from "./lib/ticketchat.js";
 import { TicketV2 } from "./v2.js";
+import { REVIEW_RUN_TABS } from "./lib/ticketreview.js";
 import { DraftPage } from "./draft.js";
 import { DRAFT_ID } from "./lib/draft.js";
 import { REVIEW_TABS, reviewTab, verdictText, key as prKey, label as prLabel, findingsTally } from "./lib/reviews.js";
@@ -29,13 +30,14 @@ export default class FactoryTicket extends View {
     const p = props() ?? {};
     if (p.tab) { this.tab = String(p.tab); this.runTab = RUN_TABS[Number(p.tab) - 1]?.id ?? "blueprint"; }
     if (p.session) this.v2.chat.first = Number(p.session); // the chat's session to open on (smoke runs)
+    if (p.rtab) this.runTab = p.rtab; // a review ticket's tab (smoke runs)
     this.v2.seed = { search: p.search ?? null, edit: Boolean(p.edit), budget: Boolean(p.budget) };
     if (!checking()) cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
         // ⌘⌥1–6: the V2 page's run panel tabs (it opens the panel); the old page's own tabs 1–4.
         const m = c.match(/tab-(\d)$/);
-        if (v2UI(status())) { if (tabOf(c)) { this.runTab = tabOf(c); setShared(PANEL_KEY, true); } }
+        if (v2UI(status())) { if (tabOf(c)) { this.runTab = this.v2.review ? REVIEW_RUN_TABS[RUN_TABS.findIndex((x) => x.id === tabOf(c))]?.id ?? tabOf(c) : tabOf(c); setShared(PANEL_KEY, true); } }
         else if (m && Number(m[1]) < 5) this.tab = m[1];
         // ⌘⌥0: the V2 page's run panel, open or closed (kept per viewer).
         if (c.endsWith("chat-panel") && v2UI(status())) setShared(PANEL_KEY, !panelOpen(shared(PANEL_KEY)));

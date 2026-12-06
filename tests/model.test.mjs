@@ -4,11 +4,13 @@ import { readFileSync } from "node:fs";
 import { validateStatus } from "../lib/status.js";
 import { prLinks, watchNote, groupTickets, needsYou, subtitle, compact, parseTokens, sharedLinks, healthLine, v2UI, oneLine } from "../lib/model.js";
 
-const status = JSON.parse(readFileSync(new URL("../fixtures/acme-api/status.json", import.meta.url)));
+const full = JSON.parse(readFileSync(new URL("../fixtures/acme-api/status.json", import.meta.url)));
+// The sample's three peer-review tickets (ids from 10000) have their own tests (ticketreview.test.mjs); these read the rest.
+const status = { ...full, tickets: full.tickets.filter((t) => t.id < 10000) };
 const now = Date.parse("2026-11-21T10:00:00Z");
 
 test("the fixture meets the status.json contract", () => {
-  assert.deepEqual(validateStatus(status), []);
+  assert.deepEqual(validateStatus(full), []);
 });
 
 test("the validator names each broken field in one line", () => {

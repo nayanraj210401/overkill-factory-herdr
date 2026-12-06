@@ -1,0 +1,50 @@
+[
+  {
+    "id": 1,
+    "stage": "prep",
+    "agent": "peer-reviewer",
+    "terminal": null,
+    "started_at": "2026-11-21T09:01:00Z",
+    "ended_at": "2026-11-21T09:12:00Z",
+    "usd": 0.1,
+    "claude_session": null,
+    "transcript": "transcripts/prep-1.jsonl",
+    "paused_ticket": false
+  },
+  {
+    "id": 2,
+    "stage": "story",
+    "agent": "peer-reviewer",
+    "terminal": null,
+    "started_at": "2026-11-21T09:13:00Z",
+    "ended_at": "2026-11-21T09:24:00Z",
+    "usd": 0.2,
+    "claude_session": null,
+    "transcript": "transcripts/story-1.jsonl",
+    "paused_ticket": false
+  },
+  {
+    "id": 3,
+    "stage": "review",
+    "agent": "peer-reviewer",
+    "terminal": null,
+    "started_at": "2026-11-21T09:25:00Z",
+    "ended_at": "2026-11-21T09:43:00Z",
+    "usd": 0.4,
+    "claude_session": null,
+    "transcript": "transcripts/review-1.jsonl",
+    "paused_ticket": false
+  },
+  {
+    "id": 4,
+    "stage": "verify",
+    "agent": "peer-reviewer",
+    "terminal": "t9",
+    "started_at": "2026-11-21T09:44:00Z",
+    "ended_at": null,
+    "usd": 0.2,
+    "claude_session": null,
+    "transcript": "transcripts/verify-1.jsonl",
+    "paused_ticket": false
+  }
+]
