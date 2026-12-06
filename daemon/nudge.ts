@@ -23,7 +23,7 @@ export function nudgeLine(listed: Listed[], input: { tool_name?: string; tool_in
   const label = shape(tool, command);
   const hit = listed.find((s) => s.replaces[0] === label && !seen.includes(s.name));
   if (!hit) return null;
-  return { name: hit.name, line: `\`${hit.name}\` does this and the next ${hit.replaces.length - 1} calls in one: factory script ${hit.usage}. Use it next time.` };
+  return { name: hit.name, line: `\`${hit.name}\` does this and ${hit.replaces.length === 2 ? "the next call" : `the next ${hit.replaces.length - 1} calls`} in one: factory script ${hit.usage}. Use it next time.` };
 }
 
 if (import.meta.main) {

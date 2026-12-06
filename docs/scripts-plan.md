@@ -253,9 +253,8 @@ Slices 1 → 2 → 3 are the minimum that saves calls: scripts the maintainer wr
 
 - **A memory layer for briefs.** The brief keeps growing: lessons, agent memory, the ticket digest, now scripts. `brief_max` holds this section for now. The longer-term fix is a layer the agent queries for what it needs instead of receiving everything up front.
 - **Better candidate grouping.** `shape()` labels a Bash call by its first word or two, so different `gh api` calls look the same. Group by more of the command, or give the learner two or three examples per candidate, if it proposes scripts that don't fit. The coarse label also means a script whose first `replaces` label is more specific than `shape()`'s never matches the reminder.
-- **The reminder's count.** It says "the next 1 calls" for a two-call run. It should say "the next call".
 - **Script work and cost.** The maintainer's script work can't be told apart from its other work in the same minutes, and a repo script and a global one with the same name share one cost.
-- **Write scripts.** A build with `effects: write` waits for Overwatch approval, and the learner emits it again on later runs until the person answers or the script exists.
+- **Write scripts.** A build with `effects: write` becomes an Overwatch question and is not asked again while that question is open. Nothing yet turns the person's yes into a request to the maintainer: once the question is answered, the learner's next `build` verdict asks again. Until that path exists, approve a write script by asking the maintainer directly (`factory ask maintainer`), which builds it with `factory script trial --approved`.
 - **The page in the app.** It was built and tested on fixture data, and not checked in the running Herdr app.
 - **Sharing scripts.** `.factory/` is local and never pushed, so a teammate's factory can't reuse your scripts. An export, like blueprint steps, could come later.
 
