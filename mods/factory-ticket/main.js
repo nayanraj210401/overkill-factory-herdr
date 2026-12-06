@@ -18,7 +18,7 @@ export default class FactoryTicket extends View {
     this.id = null;
     this.files = {};
     this.tab = "1";
-    this.view = "overview"; // the V2 page's Overview · Chat · Diff switch (lib/ticketchat.js)
+    this.view = ""; // the V2 page's Overview · Chat · Diff switch (lib/ticketchat.js); empty opens on its default view (Chat)
     this.handle = cx.focus_handle();
     this.v2 = new TicketV2(); // the V2_UI page (v2.js); drawn only while the gate is on
     this.v2.init();

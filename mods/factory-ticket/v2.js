@@ -443,7 +443,7 @@ export class TicketV2 {
     const strip = !picked ? interviewStrip() : grouped ? lanes.map((r) => ({ name: r.name, state: r.state, branches: r.branches,
       sub: r.state === "now" ? (nowOf?.sub ?? "") : r.state === "done" ? (base.find((x) => x.name.toLowerCase() === r.name)?.sub ?? "") : "",
       pulse: r.state === "now" && Boolean(nowOf?.pulse), asks: r.state === "now" && Boolean(nowOf?.asks) })) : base;
-    const stripEl = strip.length > 0 && h_flex().id("strip").rounded(8).border(1).border_color(t.border).overflow_hidden()
+    const stripEl = () => strip.length > 0 && h_flex().id("strip").rounded(8).border(1).border_color(t.border).overflow_hidden()
       .children(strip.map((st, i) => {
         const c = st.state === "now" ? (st.asks ? askC : t.accent) : st.state === "done" ? t.foreground : t.dim;
         // The stage in hand takes the room its name needs; the others share what's left.
@@ -580,7 +580,7 @@ export class TicketV2 {
         .child(div().text_size(12).text_color(t.dim).child("Shared on claude.ai"))
         .children(links.map((l) => div().id(`shared-${l.file}`).px(8).py(1).rounded(5).border(1).border_color(t.border).text_size(12)
           .text_color(t.accent).cursor_pointer().hover((st) => st.bg(t.hover)).on_click(() => exec("open", [l.url])).child(l.label)))))
-      .when(Boolean(stripEl), (el) => el.child(stripEl))
+      .when(strip.length > 0, (el) => el.child(stripEl()))
       .child(h_flex().id("tabs").gap(2).border_b(1).border_color(t.border)
         .children(V2_TABS.map((x) => h_flex().id(`tab-${x.key}`).flex_none().gap(4).px(10).py(6).cursor_pointer().border_b(2)
           .border_color(x.key === tab.key ? t.accent : t.background).text_color(x.key === tab.key ? t.foreground : t.muted)
@@ -810,7 +810,7 @@ export class TicketV2 {
     // The page focuses itself on mouse down; inside the chat (and its panel) that would pull focus
     // out of its message box right after a click puts it there, so the chat keeps its own clicks.
     const body = view === "chat" ? v_flex().id("chat-shell").flex_1().min_h(0)
-        .when(Boolean(stripEl), (el) => el.child(div().id("chat-strip").flex_none().px(16).py(8).border_b(1).border_color(t.border).child(stripEl)))
+        .when(strip.length > 0, (el) => el.child(div().id("chat-strip").flex_none().px(16).py(8).border_b(1).border_color(t.border).child(stripEl())))
         .child(h_flex().id("turn-banner").flex_none().gap(8).px(16).py(5).items_center().border_b(1).border_color(t.border).text_size(12)
           .child(div().size(7).flex_none().rounded_full().bg(banner.tone === "ask" ? askC : banner.tone === "work" ? t.accent : t.dim))
           .child(div().flex_1().min_w_0().truncate().text_color(banner.tone === "idle" ? t.muted : t.foreground).child(banner.text)))

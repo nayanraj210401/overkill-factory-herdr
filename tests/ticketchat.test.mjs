@@ -207,7 +207,7 @@ function page(v2, view) {
 }
 
 test("gate on: the Ticket page has Overview · Chat · Diff; Chat embeds the chat, Diff the diff", () => {
-  const ids = page(true);
+  const ids = page(true, "overview");
   for (const id of ["views", "view-overview", "view-chat", "view-diff", "overview", "ticket-left", "ticket-right"]) assert.ok(ids.has(id), id);
   const chatIds = page(true, "chat");
   assert.ok(chatIds.has("chat-view"));
@@ -782,4 +782,48 @@ test("the brief card pushes with factory start, names the blueprint and reason, 
   assert.equal(none.file, null);
   assert.ok(none.empty);
   assert.equal(none.blueprint, "quick");
+});
+
+// ── file names open the file popup (phase 11) ──────────────────────────────
+
+const WITH_FILES = [
+  ...LINES,
+  JSON.stringify({ type: "assistant", message: { id: "m3", model: "claude-opus-5-5", content: [{ type: "text", text: "I changed lib/limit.js and `src/app.ts:12`; see https://x.com/a.js" }] } }),
+];
+
+test("files on: file names in a reply are links and open the popup; other links keep default opening", () => {
+  fake.status = { ...structuredClone(fake.status ?? {}), source: "daemon", tickets: [] };
+  fake.overlays = [];
+  const { all } = (() => { const r = chat(props({ files: true, ticket: { id: 412, title: "Rate limiter", terminal: "t7", state: "running" } }), { lines: WITH_FILES }); return { all: find(r.v.render(cx), () => true), v: r.v }; })();
+  const md = all.find(({ n }) => n.kids.some((k) => typeof k === "string" && k.includes("I changed")));
+  assert.ok(md, "the reply is drawn");
+  const body = md.n.kids.find((k) => typeof k === "string");
+  assert.match(body, /\[lib\/limit\.js\]\(factory-file:lib\/limit\.js\)/);
+  assert.match(body, /\[`src\/app\.ts:12`\]\(factory-file:src\/app\.ts\)/);
+  assert.match(body, / https:\/\/x\.com\/a\.js/);
+  const [handler] = md.n.calls.on_link_click;
+  handler("factory-file:lib/limit.js", cx);
+  assert.equal(fake.overlays.length, 1);
+  assert.deepEqual([fake.overlays[0].mod, fake.overlays[0].props.id, fake.overlays[0].props.path], ["factory-file", 412, "lib/limit.js"]);
+});
+
+test("files on: a tool row's file name opens the popup", () => {
+  fake.status = { ...structuredClone(fake.status ?? {}), source: "daemon", tickets: [] };
+  fake.overlays = [];
+  const group = (v) => v.t.entries.find((e) => e.kind === "tools").key;
+  const r = chat(props({ files: true, ticket: { id: 412, title: "t", terminal: "t7", state: "running" } }), { prep: (v) => v.open.add(group(v)) });
+  const all = find(r.v.render(cx), () => true);
+  const row = all.find(({ n }) => n.calls.id?.[0]?.startsWith("tf-"));
+  assert.ok(row, "the Read row's summary is a link");
+  row.n.calls.on_click[0]({}, cx);
+  assert.equal(fake.overlays[0]?.props.path, "src/app.ts");
+});
+
+test("files off (V2 off, or no ticket): the chat draws no file links", () => {
+  for (const p of [props({ lines: 0 }), props({ files: true, ticket: { terminal: "t7", state: "running" } })]) {
+    const r = chat(p, { lines: WITH_FILES });
+    const all = find(r.v.render(cx), () => true);
+    assert.ok(!all.some(({ n }) => n.calls.on_link_click || n.calls.id?.[0]?.startsWith("tf-")));
+    assert.doesNotMatch(r.words, /factory-file:/);
+  }
 });
