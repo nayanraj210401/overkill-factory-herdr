@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { transcriptDir, parseTranscript, type Use } from "./usage.ts";
 import { flagFile, snapshotFile, withHandoffHook } from "./handoff-hook.ts";
 import { openAgent, withFactory } from "./herdr.ts";
-import { agentSettings, argvFor, brief, loadBlueprint, nudgeScriptsFor, readFactory, scriptsFor, shareFor, type Run } from "./runner.ts";
+import { agentSettings, argvFor, brief, loadBlueprint, nudgeScriptsFor, readFactory, recordBriefListings, scriptsFor, shareFor, type Run } from "./runner.ts";
 import { agentRepos, factoryMap, loadAgent } from "./agents.ts";
 import { publishStep } from "./artifacts.ts";
 import { loadPrompt, render } from "./prompts.ts";
@@ -296,6 +296,7 @@ function launch(db: Database, o: { dir: string; repo: string; run: Run; now: str
   // The next session goes on with the same slice.
   const session = Number(db.query("INSERT INTO sessions (ticket, stage, agent, terminal, argv, started_at, in_space, cwd, slice, claude_session, transcript) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(s.ticket, s.stage, s.agent, terminal, JSON.stringify(argv), o.now, made ? 1 : 0, s.worktree, s.slice ?? null, cs.id, cs.transcript).lastInsertRowid);
+  recordBriefListings(db, session, { repo: o.repo, repos: ticketRepos(db, s.ticket).flatMap((r) => r.worktree ?? []), role: agent?.role }, o.now);
   journalSessionStart(db, { ticket: s.ticket, session, stage: s.stage, agent: s.agent, transcript: cs.transcript, at: o.now, why: o.why });
   const detail = `${s.agent} agent · session ${n}`;
   db.query("UPDATE stages SET detail = ? WHERE ticket = ? AND ended_at IS NULL").run(detail, s.ticket);

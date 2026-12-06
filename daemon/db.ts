@@ -437,6 +437,8 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      trial_at TEXT, request TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (script, scope));
    CREATE TABLE IF NOT EXISTS script_decisions (
      id INTEGER PRIMARY KEY, script TEXT NOT NULL, verdict TEXT NOT NULL, why TEXT, run INTEGER, at TEXT NOT NULL, ask TEXT);`,
+  // The scripts a session's brief listed (scriptstats.ts): a miss counts only in a session that was told about the script.
+  `CREATE TABLE IF NOT EXISTS script_listings (session INTEGER NOT NULL, script TEXT NOT NULL, scope TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (session, script, scope));`,
 ];
 
 export function open(path: string): Database {
