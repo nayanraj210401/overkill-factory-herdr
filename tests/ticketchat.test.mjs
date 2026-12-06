@@ -207,7 +207,7 @@ function page(v2, view) {
 }
 
 test("gate on: the Ticket page has Overview · Chat · Diff; Chat embeds the chat, Diff the diff", () => {
-  const ids = page(true);
+  const ids = page(true, "overview");
   for (const id of ["views", "view-overview", "view-chat", "view-diff", "overview", "ticket-left", "ticket-right"]) assert.ok(ids.has(id), id);
   const chatIds = page(true, "chat");
   assert.ok(chatIds.has("chat-view"));
