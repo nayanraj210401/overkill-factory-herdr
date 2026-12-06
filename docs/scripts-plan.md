@@ -254,12 +254,28 @@ One feature per sub-agent. Each slice ended with its tests and `scripts/check.sh
 
 Slices 1 → 2 → 3 are the minimum that saves calls: scripts the maintainer writes by hand reach agents and get counted. Slices 4–8 close the loop. Slice 9 needs slice 5's stats and can start on fixtures after slice 2.
 
+## The learner's memory file
+
+The learner is a one-shot `claude -p` run, so it keeps what it must remember in a file: `<factory dir>/memory/learner.md` (next to `factory.db` and `scripts.json`). It is plain markdown, made with two headings on first write, and you can open and edit it. It is not the memory store (`factory memory search`, the `memories` table): that holds raw examples under lessons; this holds what you decided and what the learner wants its next run to know.
+
+```
+## Decisions
+- 2026-12-06 · script ticket-context · approved build · "yes, read-only is fine" (ask #123)
+
+## Notes
+- 2026-12-06 · held back gh-pr-diff: re-check its adoption after 10 tickets
+```
+
+- **You answer** with `factory learn decide <ask id> yes|no ["<why>"]` (Overwatch runs it for you). It must be an open question from the learner to Overwatch. It closes the question, adds a Decisions line, and keeps the answer as data (`learner:decision:<subject>`), so nothing parses the markdown. A yes on a build approval files the maintainer request the learner would have filed ("approved by the person (ask #N)", so the maintainer runs `factory script trial <name> --approved`). A no on a build is remembered: no new approval question for that script for `learn.memory_declined_days` (default 30). A yes or no on the budget question is only recorded; raising `budget.scripts` is your own config change. `factory asks done` on such a question still works, and prints a hint to use `decide`.
+- **The learner reads it**: the run's prompt has a "Your memory (memory/learner.md)" section with the newest entries that fit `learn.memory_max_kb` (default 8), oldest dropped first. Its answer may carry up to 3 `REMEMBER: <line>` lines a run, appended under Notes.
+- `factory learn memory [--json]` prints the file.
+
 ## Later
 
 - **A memory layer for briefs.** The brief keeps growing: lessons, agent memory, the ticket digest, now scripts. `brief_max` holds this section for now. The longer-term fix is a layer the agent queries for what it needs instead of receiving everything up front.
 - **Better candidate grouping.** `shape()` labels a Bash call by its first word or two, so different `gh api` calls look the same. Group by more of the command, or give the learner two or three examples per candidate, if it proposes scripts that don't fit. The coarse label also means a script whose first `replaces` label is more specific than `shape()`'s never matches the reminder.
 - **Script work and cost.** The maintainer's script work can't be told apart from its other work in the same minutes, and a repo script and a global one with the same name share one cost.
-- **Which builds ask.** `scripts.auto_create` decides: `off` asks for every build, `read` (default) for a `write` script, `all` for none. A held build becomes an Overwatch question and is not asked again while that question is open. Nothing yet turns the person's yes into a request to the maintainer: once the question is answered, the learner's next `build` verdict asks again. Until that path exists, approve a write script by asking the maintainer directly (`factory ask maintainer`), which builds it with `factory script trial --approved`.
+- **Which builds ask.** `scripts.auto_create` decides: `off` asks for every build, `read` (default) for a `write` script, `all` for none. A held build becomes an Overwatch question and is not asked again while that question is open. The person's answer is kept: see "The learner's memory file".
 - **The page in the app.** It was built and tested on fixture data, and not checked in the running Herdr app.
 - **Sharing scripts.** `.factory/` is local and never pushed, so a teammate's factory can't reuse your scripts. An export, like blueprint steps, could come later.
 

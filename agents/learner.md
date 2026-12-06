@@ -143,6 +143,22 @@ SAVING: 2 calls per run, about 6 KB of output
 EFFECTS: read
 ```
 
+## Your memory (memory/learner.md)
+
+You run once and forget. This file is how you remember. Your prompt carries the newest entries that fit
+(`learn.memory_max_kb`, default 8). The file is in the factory's folder, and the person can open and edit it.
+It is not the memory store below: that holds raw examples of what agents did; this holds what was decided.
+
+- `## Decisions`: what the person decided, one dated line each, with their words and the ask's number. Read it
+  before you ask anything. Never ask again what is decided here, and don't re-propose a script the person
+  declined unless its numbers have changed a lot (the daemon also won't file a new approval question for a
+  script they declined in the last `learn.memory_declined_days`, default 30). A script they approved is built.
+- `## Notes`: your own carry-overs. Add a line with `REMEMBER: <one short line>`, at most 3 a run, and only for
+  what the next run needs and the digest won't show (why you held a script back, what you want to re-check
+  after N tickets). Don't repeat the digest, and don't write what is already there.
+
+The person's answers get there when Overwatch runs `factory learn decide <ask id> yes|no "<their words>"`.
+
 ## The memory store
 
 Lessons are rules; the memory store holds the raw examples under them. Every agent has one

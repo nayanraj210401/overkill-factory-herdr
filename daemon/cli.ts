@@ -39,7 +39,8 @@ import { postReview } from "./review-post.ts";
 import { settleReviews } from "./review-outcomes.ts";
 import { backup, closeRetiredRequests, liveMaintainer, maintainer as startMaintainer, restore } from "./maintainer.ts";
 import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup } from "./cleanup.ts";
-import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, learningBudget, scriptsBudget, promoteOverrides, runLearner } from "./learner.ts";
+import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, learningBudget, scriptsBudget, promoteOverrides, runLearner, decide as learnDecide } from "./learner.ts";
+import { entries as memoryEntries, learnerMemoryFile, readLearnerMemory } from "./learnermemory.ts";
 import { noteAttention, waiting } from "./attention.ts";
 import { ciHistory, observedTickets, observePrs, watchPrs } from "./watch.ts";
 import { batchCandidates, toolStats } from "./toolcalls.ts";
@@ -166,6 +167,8 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   learn digest [--json]              what the learner agent reads: outcomes by setting, the target's trend, lessons, repeated comments, tool calls
   tools [ticket] [--json]            tool calls recorded from the agents' transcripts: by tool, big outputs, repeats, runs a script could batch
   learn run                          run the learner agent now (budget.learning, warmup and learn.pause_above still apply)
+  learn decide <ask id> yes|no ["<why>"]  record your answer to a question the learner put to Overwatch: closes it, remembers it in the learner's memory file
+  learn memory [--json]              the learner's memory file (<factory dir>/memory/learner.md): your decisions and its notes
   learn restore <id>                 undo the daily lesson upkeep (or lesson retire): a merged lesson takes its hits back, a retired one goes back into briefs
   lesson add <area> <text…> [--source s]  a lesson for code matching the area glob (src/auth/**); loaded when a ticket touches it
   lesson list [words…] | lesson retire <id>  the store (--json), searched by words / take one out of briefs
@@ -894,9 +897,12 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     } else if (cmd === "asks") {
       if (sub === "done") {
         if (!Number.isInteger(Number(rest[0]))) throw new Error("usage: factory asks done <note id>");
+        const a = openAsks(db).find((x) => x.id === Number(rest[0]));
         change(db, () => doneAsk(db, Number(rest[0]), now()));
         writeStatus(db, p.status);
-        return log(`note #${rest[0]} done`);
+        log(`note #${rest[0]} done`);
+        if (a && a.from === "learner" && a.to === "overwatch") log(`hint: to remember the answer, use factory learn decide ${a.id} yes|no "<their words>" instead`);
+        return;
       }
       const list = openAsks(db, sub);
       if (json) return log(JSON.stringify(list));
@@ -1383,12 +1389,23 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         log(`learner run: ${r.status}${r.status === "done" ? "" : ` (${r.why})`}`);
         for (const f of r.filed) log(`note #${f.id} for the maintainer: ${f.title}`);
         for (const x of r.skipped) log(`already asked: ${x}`);
+      } else if (sub === "decide") {
+        if (!Number.isInteger(Number(rest[0])) || !rest[0]) throw new Error('usage: factory learn decide <ask id> yes|no ["<why>"]');
+        let r!: ReturnType<typeof learnDecide>;
+        change(db, () => { r = learnDecide(db, { id: Number(rest[0]), answer: rest[1] ?? "", words: rest.slice(2).join(" ") || why, dir: p.dir, slug: lead.slug, run: sh, now: now() }); });
+        writeStatus(db, p.status);
+        log(`note #${rest[0]} closed; remembered in ${learnerMemoryFile(p.dir)}`);
+        if (r.request) log(`note #${r.request.id} for the maintainer: ${r.request.title}`);
+      } else if (sub === "memory") {
+        if (json) return log(JSON.stringify({ file: learnerMemoryFile(p.dir), ...memoryEntries(p.dir) }));
+        log(`# ${learnerMemoryFile(p.dir)}`);
+        log(readLearnerMemory(p.dir).trimEnd() || "(nothing remembered yet)");
       } else if (sub === "restore") {
         if (!Number.isInteger(Number(rest[0])) || !rest[0]) throw new Error("usage: factory learn restore <id>");
         let l!: ReturnType<typeof restoreLesson>;
         change(db, () => { l = restoreLesson(db, Number(rest[0]), now()); });
         log(l.dup_of != null ? `lesson ${l.id} restored: no longer merged into ${l.dup_of}; ${l.moved_hits} hit${l.moved_hits === 1 ? "" : "s"} back` : `lesson ${l.id} restored: back in briefs`);
-      } else throw new Error("usage: factory learn set|undo|list|export|suggest|digest|budget|run|restore");
+      } else throw new Error("usage: factory learn set|undo|list|export|suggest|digest|budget|run|decide|memory|restore");
     } else if (cmd === "memory") {
       // An agent's memory (memory.ts): it is the agent this session runs as, in the ticket's repo.
       const m = [...rest];

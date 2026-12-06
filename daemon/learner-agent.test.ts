@@ -8,10 +8,11 @@ import { open, setRepo } from "./db.ts";
 import type { Run } from "./runner.ts";
 import { addLesson, setOverride } from "./learn.ts";
 import { tokensToday } from "./budget.ts";
-import { learnerDigest, learnerDue, learnerHold, learningCap, learningSpent, parseProposals, parseVerdicts, runLearner } from "./learner.ts";
+import { decide, learnerDigest, learnerDue, learnerHold, learningCap, learningSpent, parseProposals, parseVerdicts, runLearner } from "./learner.ts";
 import { validateFile } from "./validate.ts";
 import { ask, openAsks } from "./ask.ts";
 import { transcriptDir } from "./usage.ts";
+import { appendDecision, appendNotes, forRun, learnerMemoryFile, readLearnerMemory } from "./learnermemory.ts";
 
 // Each test gets its own FACTORY_HOME; put the preload's back so other files never see one with agents in it.
 const HOME0 = process.env.FACTORY_HOME;
@@ -242,7 +243,7 @@ function scriptsSetup(yaml = "") {
   const verdict = (text: string) => { s.answer(text); return s.go(NOW, true); };
   const decisions = () => s.db.query("SELECT script, verdict, why, run, ask FROM script_decisions ORDER BY id").all() as { script: string; verdict: string; why: string; run: number; ask: string | null }[];
   const stateOf = (script: string) => (s.db.query("SELECT state FROM script_state WHERE script = ?").get(script) as { state: string } | null)?.state;
-  return { ...s, put, state, runs, calls, verdict, decisions, stateOf };
+  return { ...s, argvs: s.calls, put, state, runs, calls, verdict, decisions, stateOf };
 }
 const BUILD = ["SCRIPT: build ticket-context", "WHY: 3 calls in 2 tickets", "LEVEL: repo", `REPLACES: ${RUN3.join(" > ")}`, "ARGS: <n>", "PRINTS: title, PRs, commits", "SAVING: 2 calls per run", "EFFECTS: read"];
 
@@ -426,4 +427,104 @@ test("malformed blocks are skipped and counted; a good block beside them still a
   expect(validateFile("factory.yaml", "name: x\nscripts: { min_adoption: 2 }\n").join()).toContain("scripts.min_adoption");
   expect(validateFile("factory.yaml", "name: x\nscripts: { min_tickets: 1.5, trial_tickets: 10, write_needs_approval: false }\n").join()).toContain("scripts.min_tickets");
   expect(validateFile("factory.yaml", "name: x\nscripts: { min_tickets: 2, max_error_rate: 0.1, archive_unused_after: 30 }\n")).toEqual([]);
+});
+
+// ---- the learner's memory file (learnermemory.ts) ----
+const AWAY = () => ({ code: 1, out: "" });
+const asking = (t: ReturnType<typeof scriptsSetup>, yaml = "") => { t.many(2); return t.verdict(BUILD.join("\n")); }; // auto_create: off, so it asks
+const approveAsk = (t: ReturnType<typeof scriptsSetup>) => openAsks(t.db, "overwatch").find((a) => a.text.startsWith("Build script"))!;
+const DEC = (t: ReturnType<typeof scriptsSetup>, id: number, answer: string, words: string | null = null, now = at(HOUR)) => decide(t.db, { id, answer, words, dir: t.dir, slug: "acme/api", run: AWAY, now });
+
+test("forRun keeps both headings and the newest entries that fit, dropping the oldest first", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mem-"));
+  expect(readLearnerMemory(dir)).toBe("");
+  for (let i = 1; i <= 6; i++) appendDecision(dir, { at: `2026-12-0${i}T00:00:00Z`, subject: `script s${i}`, what: "approved build", words: "ok", ask: i });
+  appendNotes(dir, "2026-12-06T00:00:00Z", ["check s1 later"]);
+  const file = readFileSync(learnerMemoryFile(dir), "utf8");
+  expect(file).toContain("## Decisions");
+  expect(file).toContain("## Notes");
+  expect(file).toContain('- 2026-12-01 · script s1 · approved build · "ok" (ask #1)');
+  const all = forRun(dir, 100_000);
+  expect(all).toContain("script s1");
+  const small = forRun(dir, 330);
+  expect(small).toContain("## Decisions");
+  expect(small).toContain("## Notes");
+  expect(small).toContain("script s6");
+  expect(small).not.toContain("script s1 ");
+  expect(small).toContain("left out");
+  expect(Buffer.byteLength(small.split("\n\n(")[0])).toBeLessThanOrEqual(330);
+});
+
+test("decide yes on a build approval closes the ask, remembers it, and files the maintainer request with the approval", () => {
+  const t = scriptsSetup("scripts: { auto_create: off }\n");
+  asking(t);
+  const a = approveAsk(t);
+  const r = DEC(t, a.id, "yes", "read-only is fine");
+  expect(openAsks(t.db, "overwatch")).toEqual([]);
+  expect(r.request).not.toBeNull();
+  const m = openAsks(t.db, "maintainer");
+  expect(m).toHaveLength(1);
+  expect(m[0].text).toBe('Write factory script "ticket-context" (repo level, in .factory/scripts/)');
+  expect(m[0].why).toContain("Approved by the person (ask #" + a.id + ")");
+  expect(m[0].why).toContain("read-only is fine");
+  expect(m[0].why).toContain("factory script trial ticket-context --approved");
+  expect(m[0].why).toContain("replaces: " + RUN3.join(" > "));
+  const mem = readLearnerMemory(t.dir);
+  expect(mem).toContain(`script ticket-context · approved build · "read-only is fine" (ask #${a.id})`);
+  // the next run's build verdict doesn't ask again; the open request is the answer
+  const again = t.verdict(BUILD.join("\n"));
+  expect(openAsks(t.db, "overwatch")).toEqual([]);
+  expect(openAsks(t.db, "maintainer")).toHaveLength(1);
+  expect(again.scripts[0].applied).toBe("requested from the maintainer");
+});
+
+test("decide no records the decline and the learner doesn't re-ask for learn.memory_declined_days (30 by default)", () => {
+  const t = scriptsSetup("scripts: { auto_create: off }\n");
+  asking(t);
+  const a = approveAsk(t);
+  DEC(t, a.id, "no", "not worth it");
+  expect(openAsks(t.db, "maintainer")).toEqual([]);
+  expect(readLearnerMemory(t.dir)).toContain("declined build");
+  const soon = t.go(at(5 * 24 * HOUR), true);
+  expect(soon.scripts[0].applied).toContain("declined");
+  expect(openAsks(t.db, "overwatch")).toEqual([]);
+  t.answer(BUILD.join("\n"));
+  const later = t.go(at(40 * 24 * HOUR), true);
+  expect(later.scripts[0].applied).toContain("asked Overwatch");
+  expect(openAsks(t.db, "overwatch")).toHaveLength(1);
+});
+
+test("decide errors on a closed ask, an ask that isn't learner to overwatch, and a bad answer", () => {
+  const t = scriptsSetup("scripts: { auto_create: off }\n");
+  asking(t);
+  const a = approveAsk(t);
+  const other = ask(t.db, { to: "overwatch", from: "you", text: "hi", slug: "acme/api", run: AWAY, now: NOW });
+  const toMaint = ask(t.db, { to: "maintainer", from: "learner", text: "x", slug: "acme/api", run: AWAY, now: NOW });
+  expect(() => DEC(t, other.ask.id, "yes")).toThrow("isn't a question from the learner to Overwatch");
+  expect(() => DEC(t, toMaint.ask.id, "yes")).toThrow("isn't a question from the learner to Overwatch");
+  expect(() => DEC(t, a.id, "maybe")).toThrow("usage");
+  expect(() => DEC(t, 9999, "yes")).toThrow("no note");
+  DEC(t, a.id, "no");
+  expect(() => DEC(t, a.id, "no")).toThrow("already closed");
+});
+
+test("REMEMBER lines land under Notes, at most 3, and the next prompt carries the memory section", () => {
+  const t = scriptsSetup();
+  t.answer(["NONE", "REMEMBER: re-check ctx after 10 tickets", "REMEMBER: one", "REMEMBER: two", "REMEMBER: dropped"].join("\n"));
+  expect(t.go(NOW, true).status).toBe("done");
+  const mem = readLearnerMemory(t.dir);
+  const notes = mem.split("## Notes")[1];
+  expect(notes).toContain("re-check ctx after 10 tickets");
+  expect(notes).toContain("two");
+  expect(notes).not.toContain("dropped");
+  t.answer("NONE");
+  t.go(at(HOUR), true);
+  const prompt = t.argvs.filter((c) => c[0] === "claude").at(-1)!.at(-1)!;
+  expect(prompt).toContain("Your memory (memory/learner.md)");
+  expect(prompt).toContain("re-check ctx after 10 tickets");
+});
+
+test("learn.memory_max_kb and learn.memory_declined_days are valid factory.yaml keys", () => {
+  expect(validateFile("factory.yaml", "name: t\nlearn: { memory_max_kb: 4, memory_declined_days: 7 }\n")).toEqual([]);
+  expect(validateFile("factory.yaml", "name: t\nlearn: { memory_max_kb: lots }\n").join()).toContain("memory_max_kb");
 });

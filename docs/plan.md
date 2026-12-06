@@ -316,6 +316,7 @@ Each decision is a row: what was decided, the options, the choice, the context, 
 
 - Within `learn.tunable`, the learner changes settings itself, as overrides in SQLite, between tickets. No files change.
 - When an override has held for `learn.promote_after` merged tickets (default 30), the learner asks the maintainer to make it permanent (`factory ask maintainer`, from the learner). Its evidence goes with the request: the metric (`learn.target`), its value before and after, the ticket count and the override's id. The maintainer writes it into `.factory/` in place. There is one request per override, and none while another for the same setting is open.
+- The learner keeps a memory file, `<factory dir>/memory/learner.md` (Decisions: what you decided, via `factory learn decide <ask id> yes|no`; Notes: its own carry-overs), because its runs are one-shot. Its run reads the newest entries that fit `learn.memory_max_kb`, so it doesn't ask again what you've answered. This is not the memory store. See [docs/scripts-plan.md](scripts-plan.md).
 - Anything outside the tunables (a prompt change, a lesson that should be a lint rule or test, a new stage) is a suggestion. The learner sends it to the maintainer with its evidence (`factory learn suggest "<change>" --why "<evidence>"`; a lesson loaded into `learn.promote_after` briefs files one on its own). The maintainer makes it, running a benchmark against the current setup when it can.
 - Config's Pending changes lists each open request, saying who asked: you (in Overwatch) or the learner.
 - The learner never writes files and the maintainer never decides a setting by itself, so every change has one source of evidence and one place it is made, with a backup.
@@ -664,6 +665,8 @@ plan:
 learn:
   warmup_tickets: 20
   pause_above: 70%         # of the 5-hour window or the day's budget
+  memory_max_kb: 8         # of the learner's memory file its run reads (newest entries first)
+  memory_declined_days: 30 # a script you said no to isn't asked about again for this long
 ```
 
 **Account-wide settings.** What belongs to you rather than to one repo lives in `~/.factory/config.yaml`, which every factory reads. A repo's `factory.yaml` wins key by key where it sets the same thing (`plan.pause_at`, `away.*`). `budget.per_day` is checked at both levels: the factory's own cap, and the account's total over every factory today. `factory away on|off` applies to every factory, and `factory validate` checks the file.

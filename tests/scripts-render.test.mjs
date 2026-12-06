@@ -40,6 +40,8 @@ test("every tab and sub-tab renders from the sample scripts.json", () => {
   for (const sub of ["Source", "Runs"]) { view.sub = sub; seen[sub] = words(view.render()); }
   assert.match(seen.Source, /factory-script/);
   assert.match(seen.Runs, /exit 1/);
+  // Every script's Overview, whatever its state: a trial script's bars have no runs on some days.
+  for (const s of doc.scripts) { view.sel = `${s.scope}/${s.name}`; view.sub = "Overview"; assert.match(words(view.render()), new RegExp(s.name)); }
   view.sel = "repo/lint-explain";
   view.sub = "Overview";
   assert.match(words(view.render()), /Restore/);
