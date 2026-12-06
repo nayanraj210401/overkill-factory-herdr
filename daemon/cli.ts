@@ -25,7 +25,7 @@ import { exampleStepFiles, exampleStepsDir, installExampleSteps, stepFiles } fro
 import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, installExamples, installFactoryAgents } from "./agents.ts";
 import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
 import { scriptStats } from "./scriptstats.ts";
-import { findScript, listScripts, runScript, scriptChecks, scriptRuns, scriptsConfig } from "./scripts.ts";
+import { archiveScript, findScript, listScripts, restoreScript, runScript, scriptChecks, scriptRuns, scriptsConfig, trialScript } from "./scripts.ts";
 import { editorCommands, launch, openArgv, pickEditor, setEditor } from "./editors.ts";
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
 import { login, newTicket, pollQueue, spawnDenied } from "./intake.ts";
@@ -219,6 +219,11 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
                                      folder T; its output is capped at scripts.max_output_kb, its exit code is ours; each run is recorded
   script runs <name> [--json]        the script's recent runs
   script stats [--json] [--days n]   per script over the last n days (30): runs, errors, calls and output saved, misses, adoption
+  script trial <name> [--request <ask id>] [--approved]
+                                     the maintainer's: put a written script on trial (it must validate; a write script needs --approved
+                                     once the person approved it through Overwatch, while scripts.write_needs_approval holds)
+  script archive <name> | restore <name>
+                                     move a script into scripts/.archive/ (archived), or back from it (on trial from now)
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
   config editors [--json] | editor default <ide> | editor command <ide> <command…>  the IDEs for open (Config > Editors)
   config set V2_UI|V2_SIDEBAR true|false  (or ticket_lead.enabled on|off, in the lead repo's factory.yaml)  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
@@ -398,7 +403,7 @@ function runScriptCommand(argv: string[], log: (s: string) => void) {
 }
 
 export function main(argv: string[], log = console.log): void | Promise<void> {
-  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs", "stats"].includes(argv[1])) return runScriptCommand(argv, log);
+  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs", "stats", "trial", "archive", "restore"].includes(argv[1])) return runScriptCommand(argv, log);
   const args = [...argv];
   const name = flag(args, "name") ?? process.env.FACTORY_NAME ?? basename(process.cwd());
   const loginFlag = flag(args, "login");
@@ -461,7 +466,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   }
   // Factory scripts (scripts.ts): the lead repo's .factory/scripts/ over the account's.
   if (cmd === "script") {
-    if (sub !== "list" && sub !== "show" && sub !== "runs" && sub !== "stats") throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json] | stats [--json] [--days n]");
+    if (!["list", "show", "runs", "stats", "trial", "archive", "restore"].includes(sub ?? "")) throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json] | stats [--json] [--days n] | trial <name> [--request <ask id>] [--approved] | archive <name> | restore <name>");
     let repoPath: string | null = null;
     if (existsSync(p.db)) { const db = open(p.db); try { repoPath = leadRepo(db)?.path ?? null; } finally { db.close(); } }
     if (sub === "list") {
@@ -485,6 +490,18 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       return;
     }
     const name = rest[0];
+    if (sub === "trial" || sub === "archive" || sub === "restore") {
+      if (!name) throw new Error(`usage: factory script ${sub} <name>${sub === "trial" ? " [--request <ask id>] [--approved]" : ""}`);
+      if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
+      const db = open(p.db);
+      try {
+        if (sub === "archive") return log(archiveScript(db, { name, repo: repoPath }));
+        if (sub === "restore") return log(restoreScript(db, { name, repo: repoPath }));
+        const cfg = scriptsConfig(repoPath ? readFactory(repoPath) : undefined, readAccount());
+        const request = flag(args, "request");
+        return log(trialScript(db, { name, repo: repoPath, request, approved: args.includes("--approved"), needsApproval: cfg.write_needs_approval }));
+      } finally { db.close(); }
+    }
     if (sub === "runs") {
       if (!name) throw new Error("usage: factory script runs <name> [--json]");
       const db = existsSync(p.db) ? open(p.db) : null;
