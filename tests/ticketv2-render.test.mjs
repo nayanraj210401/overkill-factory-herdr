@@ -113,11 +113,11 @@ test("Memory: the digest as sections with its age, Edit and Rebuild, and the sea
     v2.memory = { id: 412, key: memoryKey(ticket), digest: { text: DIGEST, at: ago(12), event: 9, from: 412, edited: null } };
     v2.memoryKey = memoryKey(ticket);
   });
-  for (const id of ["run-tab-memory", "panel-scroll-memory", "memory-search", "search-box", "search-go", "digest-head", "digest", "digest-0", "digest-1", "digest-edit", "digest-rebuild"]) assert.ok(ids.has(id), id);
+  for (const id of ["run-tab-memory", "panel-scroll-memory", "memory-search", "search-box", "search-go", "mem-digest", "mem-answers", "mem-lessons", "digest-open", "digest-edit", "digest-rebuild"]) assert.ok(ids.has(id), id);
   assert.ok(!ids.has("digest-editor") && !ids.has("hits"));
   assert.match(words, /updated 12m ago/);
-  assert.match(words, /^Current state$/m);
-  assert.doesNotMatch(words, /^## /m);
+  assert.match(words, /Open digest\.md/);
+  assert.match(words, /^Ticket digest$/m);
   assert.equal(v2.memory.digest.text, DIGEST); // drawn from what it had; nothing re-read
 });
 
@@ -127,7 +127,7 @@ test("Memory: an inherited digest says whose; an edited one says so; Edit opens 
     v2.memory = { id: 412, key: memoryKey(ticket), digest: { text: DIGEST, at: ago(60 * 26), event: null, from: 401, edited: null } };
     v2.memoryKey = memoryKey(ticket);
   });
-  assert.match(inherited.words, /DIGEST · #401'S/);
+  assert.match(inherited.words, /Inherited from #401/);
   assert.match(inherited.words, /Inherited from #401/);
   const edited = draw(ticket, "memory", "daemon", (v2) => {
     v2.memory = { id: 412, key: memoryKey(ticket), digest: { text: DIGEST, at: ago(5), event: 9, from: 412, edited: ago(5) } };
