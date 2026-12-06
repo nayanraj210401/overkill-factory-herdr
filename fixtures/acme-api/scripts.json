@@ -14,32 +14,45 @@
   },
   "budget": {
     "limit": {
-      "input": 1000000,
+      "input": 2000000,
       "output": 100000
     },
     "spent": {
-      "input": 612000,
-      "output": 48000
+      "input": 412000,
+      "output": 30000
     },
     "left": {
-      "input": 388000,
-      "output": 52000
+      "input": 1588000,
+      "output": 70000
     },
-    "split": {
-      "learner": {
-        "input": 200000,
-        "output": 20000
+    "resets_at": "2026-12-07T00:00:00Z",
+    "by_script": [
+      {
+        "name": "worktree-state",
+        "input": 120000,
+        "output": 9000
       },
-      "script_work": {
-        "input": 250000,
-        "output": 20000
-      },
-      "benchmarks": {
-        "input": 162000,
+      {
+        "name": "pr-checks",
+        "input": 100000,
         "output": 8000
+      },
+      {
+        "name": "ticket-context",
+        "input": 90000,
+        "output": 6000
+      },
+      {
+        "name": "test-changed",
+        "input": 60000,
+        "output": 4000
+      },
+      {
+        "name": "lint-explain",
+        "input": 42000,
+        "output": 3000
       }
-    },
-    "resets_at": "2026-12-07T00:00:00Z"
+    ]
   },
   "scripts": [
     {
@@ -1002,7 +1015,7 @@
             "ask": {
               "id": 7,
               "to": "overwatch",
-              "text": "Archive worktree-state, or raise budget.learning?",
+              "text": "Archive worktree-state, or raise budget.scripts?",
               "state": "open"
             }
           }
@@ -1287,7 +1300,7 @@
       "ask": {
         "id": 7,
         "to": "overwatch",
-        "text": "Archive worktree-state, or raise budget.learning?",
+        "text": "Archive worktree-state, or raise budget.scripts?",
         "state": "open"
       }
     },

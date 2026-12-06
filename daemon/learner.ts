@@ -15,7 +15,7 @@ import { ask, notesSection, openAsks, takeNotes } from "./ask.ts";
 import { interactionsBefore, planKnown, planMeters } from "./metrics.ts";
 import { readFactory, type Run } from "./runner.ts";
 import { factoryMap, loadAgent } from "./agents.ts";
-import { accountDayCap, dayCap, learningSplit, learningUsage, tokensToday } from "./budget.ts";
+import { accountDayCap, dayCap, learningSplit, learningUsage, scriptsSplit, scriptsUsage, tokensToday } from "./budget.ts";
 import { pinModel } from "./models.ts";
 import { reviewDigest } from "./review-outcomes.ts";
 import { parseTokens } from "../lib/model.js";
@@ -128,6 +128,7 @@ export const REVIEW_EVERY = 10;
 export const WARMUP_TICKETS = 20;
 export const PAUSE_ABOVE = 0.7;
 export const LEARNING_SHARE = "10%";
+export const SCRIPTS_SHARE = "5%";
 const DAY = 86_400_000;
 const RETRY_AFTER = 3_600_000; // a failed call waits an hour, not a tick
 const DIGEST_TICKETS = 100; // the newest finished work tickets the digest looks at
@@ -144,18 +145,20 @@ function share(v: unknown, dflt: number) {
   return String(v).includes("%") || n > 1 ? n / 100 : n;
 }
 
-// budget.learning: a share of the day's budget ("10%", the default) or tokens ("2M",
-// "2M/100k" for input/output). A share of no day cap is no cap.
-export function learningCap(repo: string): Tokens | null {
-  const v = String(((readFactory(repo) as any).budget ?? {}).learning ?? LEARNING_SHARE).trim();
+// A budget key (budget.learning, budget.scripts): a share of the day's budget ("10%") or tokens
+// ("2M", "2M/100k" for input/output). A share of no day cap is no cap.
+function capOf(repo: string, key: "learning" | "scripts", dflt: string): Tokens | null {
+  const v = String(((readFactory(repo) as any).budget ?? {})[key] ?? dflt).trim();
   if (v.endsWith("%")) {
     const day = dayCap(repo) ?? accountDayCap();
-    const f = share(v, 0.1);
+    const f = share(v, parseFloat(dflt) / 100);
     return day && f > 0 ? { input: day.input * f, output: day.output * f } : null;
   }
   const [input, output] = v.split("/").map((x) => parseTokens(x.trim()));
   return input || output ? { input: input || Infinity, output: output || Infinity } : null;
 }
+export const learningCap = (repo: string) => capOf(repo, "learning", LEARNING_SHARE);
+export const scriptsCap = (repo: string) => capOf(repo, "scripts", SCRIPTS_SHARE);
 
 // What learning spent today: learner runs and benchmarks together (budget.ts).
 export const learningSpent = learningUsage;
@@ -166,6 +169,15 @@ export function learningHold(db: Database, repo: string, now: Date, need = 0): s
   if (!cap) return null;
   const spent = learningSpent(db, now);
   if (spent.input + Math.max(need, 1) > cap.input || spent.output >= cap.output) return `budget.learning is spent for today (${Math.round(spent.input)}/${Math.round(cap.input)} in, ${Math.round(spent.output)}/${Math.round(cap.output)} out)`;
+  return null;
+}
+
+// Why script work may take no more today, or null: budget.scripts used.
+export function scriptsHold(db: Database, repo: string, now: Date): string | null {
+  const cap = scriptsCap(repo);
+  if (!cap) return null;
+  const spent = scriptsUsage(db, now);
+  if (spent.input >= cap.input || spent.output >= cap.output) return `budget.scripts is spent for today (${Math.round(spent.input)}/${Math.round(cap.input)} in, ${Math.round(spent.output)}/${Math.round(cap.output)} out)`;
   return null;
 }
 
@@ -236,12 +248,18 @@ export type Digest = {
   tools: ReturnType<typeof toolStats> & { per_ticket: number | null; batch_candidates: ReturnType<typeof batchCandidates> };
   // Factory scripts (scriptstats.ts) with the numbers a verdict needs; empty when scripts.enabled is off.
   scripts: DigestScript[];
-  // budget.learning today: the cap, what learning spent, what is left (null: no cap). Slice 7 splits the spending.
+  // budget.learning today: the cap, what learning spent, what is left (null: no cap).
   budget: {
     limit: { input: number | null; output: number | null } | null; spent: Tokens; left: { input: number | null; output: number | null } | null;
-    // spent, by spender: learner runs, the maintainer's work on script requests, benchmarks and experiments; and when the day resets (UTC midnight).
-    split: { learner: Tokens; script_work: Tokens; benchmarks: Tokens }; resets_at: string;
+    // spent, by spender: learner runs, and benchmarks and experiments; and when the day resets (UTC midnight).
+    split: { learner: Tokens; benchmarks: Tokens }; resets_at: string;
   };
+  // budget.scripts today, apart from learning: what the maintainer's script work spent, by script. Read it for script decisions.
+  scripts_budget: ScriptsBudget;
+};
+export type ScriptsBudget = {
+  limit: { input: number | null; output: number | null } | null; spent: Tokens; left: { input: number | null; output: number | null } | null;
+  resets_at: string; by_script: { name: string; input: number; output: number }[];
 };
 export type DigestScript = { name: string; scope: string; state: string; runs: number; error_rate: number | null; calls_saved: number; output_saved_kb: number | null; misses: number; adoption: number | null; tickets_since_trial: number; effects: string | null };
 
@@ -262,6 +280,17 @@ export function learningBudget(db: Database, repo: string, now: Date): Digest["b
     left: cap && { input: side(Math.max(0, cap.input - spent.input)), output: side(Math.max(0, cap.output - spent.output)) },
     split: Object.fromEntries(Object.entries(learningSplit(db, now)).map(([k, t]) => [k, { input: Math.round(t.input), output: Math.round(t.output) }])) as Digest["budget"]["split"],
     resets_at: new Date(Date.parse(now.toISOString().slice(0, 10)) + 86400_000).toISOString(),
+  };
+}
+
+export function scriptsBudget(db: Database, repo: string, now: Date): ScriptsBudget {
+  const cap = scriptsCap(repo), spent = scriptsUsage(db, now);
+  return {
+    limit: cap && { input: side(cap.input), output: side(cap.output) },
+    spent: { input: Math.round(spent.input), output: Math.round(spent.output) },
+    left: cap && { input: side(Math.max(0, cap.input - spent.input)), output: side(Math.max(0, cap.output - spent.output)) },
+    resets_at: new Date(Date.parse(now.toISOString().slice(0, 10)) + 86400_000).toISOString(),
+    by_script: scriptsSplit(db, now).map((x) => ({ name: x.name, input: Math.round(x.input), output: Math.round(x.output) })),
   };
 }
 
@@ -334,7 +363,7 @@ export function learnerDigest(db: Database, repo: string, now = new Date()): Dig
       const n = (db.query("SELECT COUNT(DISTINCT ticket) AS n FROM tool_calls").get() as { n: number }).n;
       return { ...s, per_ticket: n ? +(s.calls / n).toFixed(1) : null, batch_candidates: batchCandidates(db).filter((c) => !replaced.has(c.run.join(" > "))) };
     })(),
-    scripts, budget: learningBudget(db, repo, now),
+    scripts, budget: learningBudget(db, repo, now), scripts_budget: scriptsBudget(db, repo, now),
   };
 }
 
@@ -466,8 +495,8 @@ function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: 
   const specText = `Level ${spec.level ?? scope}; replaces: ${spec.replaces ?? "?"}; args: ${spec.args ?? "none"}; prints: ${spec.prints ?? "?"}; saving: ${spec.saving ?? "?"}; effects: ${spec.effects ?? "read"}.`;
   let why = v.why;
   if ((v.verdict === "build" || v.verdict === "fix") && o.hold) {
-    askId = toOverwatch(`script-ask:budget:${v.name}`, `Archive a script or raise budget.learning? The learner wants to ${v.verdict} "${v.name}" but ${o.hold}.`, evidence([`- Wanted: ${v.verdict} ${v.name}.`, specText, numbers].filter(Boolean)));
-    applied = "asked Overwatch (budget.learning has nothing left)";
+    askId = toOverwatch(`script-ask:budget:${v.name}`, `Archive a script or raise budget.scripts? The learner wants to ${v.verdict} "${v.name}" but ${o.hold}.`, evidence([`- Wanted: ${v.verdict} ${v.name}.`, specText, numbers].filter(Boolean)));
+    applied = "asked Overwatch (budget.scripts has nothing left)";
   } else if (v.verdict === "build" && spec.effects === "write" && o.cfg.write_needs_approval) {
     askId = toOverwatch(`script-ask:approve:${v.name}`, `Approve building the write script "${v.name}"? It changes things, so scripts.write_needs_approval holds it for you.`, evidence([specText]));
     applied = "asked Overwatch (write script needs approval)";
@@ -539,8 +568,8 @@ export function runLearner(db: Database, o: { dir: string; repo: string; slug: s
       ].join("\n");
       out.filed.push(file(db, { keys: [key], text: p.change, evidence, slug: o.slug, run: o.run, now: o.now }));
     }
-    // Script verdicts: judged against the budget as it stands now, this run included.
-    const hold = learningHold(db, o.repo, now);
+    // Script verdicts: judged against budget.scripts as it stands now (not the learner's own hold).
+    const hold = scriptsHold(db, o.repo, now);
     for (const v of status === "done" ? found.verdicts : []) {
       const r = applyVerdict(db, v, { digest, cfg, repo: o.repo, run: id, model, slug: o.slug, runner: o.run, now: o.now, hold });
       if (!r) { out.malformed++; continue; }

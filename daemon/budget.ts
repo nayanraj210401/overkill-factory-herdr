@@ -9,7 +9,7 @@ import { compact, parseTokens } from "../lib/model.js";
 import { loadBlueprint, readFactory } from "./runner.ts";
 import { planKnown, planMeters } from "./metrics.ts";
 import { readAccount } from "./account.ts";
-import { scriptWorkToday } from "./scriptwork.ts";
+import { scriptWork, scriptWorkToday } from "./scriptwork.ts";
 
 type Tokens = { input: number; output: number };
 const HOUR = 3_600_000;
@@ -41,23 +41,16 @@ export function pauseAt(repo: string) {
   return String(v).includes("%") || n > 1 ? n / 100 : n;
 }
 
-// What learning spent today (UTC day): learner runs, the maintainer's work on script requests
-// (scriptwork.ts), benchmark runs and experiments (the tokens of tickets on a value other than the
-// one in force, experiments.ts), the one total budget.learning caps. An old database lacks a
-// table: nothing.
-const LEARNING_TABLES = ["learner_runs", "script_work", "bench_runs", "experiment_spend"];
-// Experiment tickets' tokens are in usage already; the day's total mustn't count them twice. Script
-// work isn't in usage (the maintainer's session is no ticket's), so the day's total counts it once.
+// What learning spent today (UTC day): learner runs, benchmark runs and experiments (the tokens
+// of tickets on a value other than the one in force, experiments.ts), the one total budget.learning
+// caps. Script work has its own budget (scriptsUsage). An old database lacks a table: nothing.
+const LEARNING_TABLES = ["learner_runs", "bench_runs", "experiment_spend"];
+// Experiment tickets' tokens are in usage already; the day's total mustn't count them twice.
 const IN_USAGE = ["experiment_spend"];
 export function learningUsage(db: Database, now: Date, tables = LEARNING_TABLES): Tokens {
   const day = now.toISOString().slice(0, 10);
   let input = 0, output = 0;
   for (const t of tables) {
-    if (t === "script_work") {
-      const w = scriptWorkToday(db, now);
-      input += w.input; output += w.output;
-      continue;
-    }
     try {
       const r = db.query(`SELECT SUM(tokens_in) AS i, SUM(tokens_out) AS o FROM ${t} WHERE started_at >= ?`).get(day) as { i: number | null; o: number | null };
       input += r.i ?? 0; output += r.o ?? 0;
@@ -66,24 +59,41 @@ export function learningUsage(db: Database, now: Date, tables = LEARNING_TABLES)
   return { input, output };
 }
 
-// The same spend by spender, for the learning meter: learner runs, script work, benchmarks and experiments.
+// The same spend by spender, for the learning meter: learner runs, benchmarks and experiments.
 export function learningSplit(db: Database, now: Date) {
   return {
     learner: learningUsage(db, now, ["learner_runs"]),
-    script_work: learningUsage(db, now, ["script_work"]),
     benchmarks: learningUsage(db, now, ["bench_runs", "experiment_spend"]),
   };
+}
+
+// What script work spent today (UTC day): the maintainer's tokens on script requests (scriptwork.ts),
+// the one total budget.scripts caps. It isn't in usage (the maintainer's session is no ticket's),
+// so the day's total counts it once, in tokensToday.
+export function scriptsUsage(db: Database, now: Date): Tokens {
+  return scriptWorkToday(db, now);
+}
+
+// The same spend by script, biggest first, for the scripts meter and `factory script budget`.
+export function scriptsSplit(db: Database, now: Date): { name: string; input: number; output: number }[] {
+  const day = now.toISOString().slice(0, 10);
+  const next = new Date(Date.parse(day) + 86400_000).toISOString();
+  return [...scriptWork(db, { now, from: day, to: next }).entries()]
+    .map(([name, t]) => ({ name, input: t.input, output: t.output }))
+    .sort((x, y) => y.input + y.output - (x.input + x.output) || x.name.localeCompare(y.name));
 }
 
 // Today's tokens: this factory's, or with every set, all the factories beside it under FACTORY_HOME.
 export function tokensToday(db: Database, now: Date, every = false): Tokens {
   const q = "SELECT SUM(input + cache_write_5m + cache_write_1h) AS i, SUM(output) AS o FROM usage WHERE at >= ?";
   const day = now.toISOString().slice(0, 10);
-  // Learning (the learner's calls, benchmarks) counts too: budget.learning is a share of the day.
+  // Learning (the learner's calls, benchmarks) and script work count too: budget.learning and
+  // budget.scripts are shares of the day, each counted once.
   const one = (d: Database) => {
     const r = d.query(q).get(day) as { i: number | null; o: number | null };
     const l = learningUsage(d, now, LEARNING_TABLES.filter((t) => !IN_USAGE.includes(t)));
-    return { i: (r.i ?? 0) + l.input, o: (r.o ?? 0) + l.output };
+    const w = scriptsUsage(d, now);
+    return { i: (r.i ?? 0) + l.input + w.input, o: (r.o ?? 0) + l.output + w.output };
   };
   const rows = [one(db)];
   if (every) {

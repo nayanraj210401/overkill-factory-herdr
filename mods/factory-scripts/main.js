@@ -12,7 +12,7 @@ const TABS = ["Library", "Candidates", "Decisions"];
 const SUBS = ["Overview", "Source", "Runs"];
 const BAR = 64; // the 30-day chart's height
 
-// Scripts: what the factory's scripts save, the learning budget they are paid from, and one script at a time,
+// Scripts: what the factory's scripts save, the scripts budget they are paid from, and one script at a time,
 // from the daemon's scripts.json (docs/prototypes/scripts/index.html). Every button asks an agent in its terminal
 // (a factory-ask dialog runs `factory ask ...`); the page never edits a script. Pure view logic: lib/scripts.js.
 export default class FactoryScripts extends View {
@@ -67,16 +67,16 @@ export default class FactoryScripts extends View {
   }
 
   budget(t, b) {
-    if (!b) return this.card(t, "Learning budget", null, div().text_color(t.muted).child("No learning budget is set for this factory."));
-    // One distinct colour per spender: learner runs, script work, benchmarks.
-    const colors = { accent: t.accent, done: t.ansi2, blocked: t.ansi3 };
+    if (!b) return this.card(t, "Scripts budget", null, div().text_color(t.muted).child("No scripts budget is set for this factory."));
+    // One distinct colour per script (the top few), and one for "other".
+    const colors = { accent: t.accent, done: t.ansi2, blocked: t.ansi3, working: t.ansi4, other: t.ansi8 };
     return v_flex().p(14).gap(8).rounded(10).bg(t.surface).border(1).border_color(t.border)
-      .child(h_flex().child(div().flex_1().text_color(b.over ? t.blocked : t.foreground).child(`Learning budget · ${b.title}`)).child(div().text_size(12).text_color(t.dim).child("budget.learning")))
+      .child(h_flex().child(div().flex_1().text_color(b.over ? t.blocked : t.foreground).child(`Scripts budget · ${b.title}`)).child(div().text_size(12).text_color(t.dim).child("budget.scripts")))
       .child(h_flex().h(8).rounded(4).bg(t.hover).overflow_hidden().children(b.segments.map((s) => div().h(8).w(`${(s.share * 100).toFixed(1)}%`).bg(colors[s.tone] ?? t.accent))))
       .child(h_flex().gap(16).flex_wrap().text_size(12).text_color(t.muted)
         .children(b.segments.map((s) => h_flex().gap(6).items_center().child(div().w(10).h(10).rounded(2).bg(colors[s.tone] ?? t.accent)).child(`${s.label} ${s.tokens >= 1000 ? `${Math.round(s.tokens / 1000)}k` : s.tokens}`)))
         .child(`${b.left} · ${b.resets}`))
-      .child(div().text_size(12).text_color(t.dim).child("One fixed budget for all of the factory's learning. The learner spends it greedily, keeping the scripts that save the most per token. When it can't decide or the budget runs out, it asks you through Overwatch."));
+      .child(div().text_size(12).text_color(t.dim).child("The scripts budget pays for the maintainer writing, fixing and checking scripts. The learner spends it greedily on the scripts that save the most per token; when it runs out or the learner can't decide, it asks you through Overwatch."));
   }
 
   render() {

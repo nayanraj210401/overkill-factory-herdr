@@ -16,7 +16,7 @@ The page design is `docs/prototypes/scripts/index.html` (published privately at 
 | Runs of 3–5 calls that two or more tickets made (`batch_candidates`) | `batchCandidates` in `daemon/toolcalls.ts`; computed on demand | Built |
 | The learner sees the candidates in its digest and may propose "a batch script" to the maintainer | `learnerDigest` and `runLearner` in `daemon/learner.ts`; `agents/learner.md` "Tool calls" | Built |
 | `learn.target: tool_calls_per_pr` | `ticketMetric` in `daemon/learner.ts` | Built |
-| `budget.learning` (default 10% of the day), with the learner held when it's spent | `daemon/budget.ts`, `learnerHold` | Built |
+| `budget.learning` (default 10% of the day), with the learner held when it's spent; script work now has its own `budget.scripts` (slice 11) | `daemon/budget.ts`, `learnerHold` | Built |
 | `factory ask overwatch`: a note in Waiting on you, typed into the live Overwatch terminal | `daemon/ask.ts` | Built |
 | Session settings with `permissions.allow` and a PreToolUse hook | `daemon/handoff-hook.ts`, `daemon/guard.ts` | Built |
 | The brief's `{{lessons}}` slot, filled per session | `fixtures/acme-api/.factory/prompts/stage.md`, `daemon/runner.ts` | Built |
@@ -27,9 +27,9 @@ What the scripts work added: where a script lives, how an agent finds and runs o
 
 1. **The learner proposes; the maintainer writes.** The learner never writes a file. Its proposal is a spec sent as a request to the maintainer. The maintainer edits `.factory/` and `~/.factory/` in place, with validate and backups, and never commits, pushes or opens a PR for it.
 2. **Two levels, like skills and steps.** A script for one repo lives in `<repo>/.factory/scripts/`. A script that works in any repo lives in `~/.factory/scripts/`. With the same name in both, the repo's script wins for that repo's agents. A new script starts at repo level, and the learner moves it to `~/.factory/` only when the same run shows up in tickets from two or more repos.
-3. **One fixed budget.** `budget.learning` pays for all learning work: learner runs, the maintainer writing and fixing scripts, script trials, and benchmarks. There is no separate scripts budget. Running a script costs no tokens.
+3. **A budget of its own.** `budget.scripts` (default 5% of the day) pays for script work only: the maintainer writing, fixing and checking scripts. `budget.learning` stays for learner runs and benchmarks, and script work doesn't count in it. Both count toward the day's overall cap, once. Running a script costs no tokens.
 4. **The learner is greedy and decides on its own.** Each run it ranks scripts by what they save per token they cost, then builds, keeps, fixes or archives them. It needs no approval for those calls.
-5. **When it can't decide, it asks the person through Overwatch.** For example when the numbers don't settle it, or when a step would go past the budget. The question goes through `factory ask overwatch` to Waiting on you. The person decides there, or raises `budget.learning`.
+5. **When it can't decide, it asks the person through Overwatch.** For example when the numbers don't settle it, or when a step would go past the scripts budget. The question goes through `factory ask overwatch` to Waiting on you. The person decides there, or raises `budget.scripts`.
 6. **The brief stays small.** The brief lists at most `scripts.brief_max` scripts (default 5), three lines each, about 200 tokens in all. A real memory layer for briefs is a later problem (see Later).
 7. **Policy is config.** Every threshold here is a key with today's value as the default.
 
@@ -114,7 +114,8 @@ Other subcommands:
 - `factory script stats [--json] [--days n]` (what the digest reads)
 - `factory script page [--json]` (everything the page shows; the daemon also writes it to `scripts.json`)
 - `factory script trial <name> [--request <ask id>] [--approved]`, `live <name>`, `archive <name>`, `restore <name>`: the maintainer's and the page's state changes. `trial` needs a script that validates, and refuses a `write` script without `--approved` while `scripts.write_needs_approval` holds. `live` records a promote "by the person".
-- `factory learn budget [--json]`: `budget.learning` today, with its split
+- `factory script budget [--json]`: `budget.scripts` today as `{limit, spent, left, resets_at, by_script: [{name, input, output}]}`
+- `factory learn budget [--json]`: `budget.learning` today (learner runs and benchmarks, no script work), with its split
 
 The hard-stop hook sees only `factory script <name>`, not the commands inside it. So `factory validate` checks each `effects: read` script's text against the guard's rules (`daemon/guard.ts`: push to main, destructive commands, writes outside the worktree) and refuses one that matches. Like the guard itself, this catches the usual forms, not every possible one.
 
@@ -133,7 +134,8 @@ Per script, over a window (30 days on the page, the newest finished tickets in t
 
 Digest additions (`learnerDigest`):
 - `scripts`: each script's state, scope, the numbers above, and its cost so far
-- `budget`: `budget.learning` today, what's spent, and by what
+- `budget`: `budget.learning` today, what's spent, and by what (learner runs, benchmarks)
+- `scripts_budget`: `budget.scripts` today, `{limit, spent, left, resets_at, by_script}`; the learner reads it for every script decision
 - the existing `batch_candidates`, minus runs a script already replaces.
 
 `agents/learner.md` gets a "Scripts" section that replaces today's "A batch script" bullet. Each run, the learner gives every script and the top candidates one verdict:
@@ -167,10 +169,11 @@ A `fix` request is the same, from step 2. A move request is `factory script arch
 
 ## Budget
 
-- `budget.learning` stays as is: a share of the day (`10%`) or tokens (`2M`), checked by `learnerHold`.
-- The new spender counted inside it is the maintainer's work on a script request (`daemon/scriptwork.ts`). Its tokens come from the maintainer's transcripts: the usage between the request reaching its terminal (`delivered_at`, else when it was filed) and the request being marked done. Where two requests overlap, each message's tokens are split evenly. These tokens are not in `usage` (which holds ticket folders), so the day's total counts them once. Trials cost nothing of their own.
-- While `budget.learning` has nothing left, the learner is held, and a `build` or `fix` goes to Overwatch as a question: archive a script or raise the budget.
-- `learningUsage` reports the split (learner runs, script work, benchmarks) for the page's meter and `factory learn budget`. Each script's `cost` in `scriptStats` is its share of the script work, by name.
+- `budget.scripts` is a separate budget, in the same format as `budget.learning`: a share of the day (`5%`, the default) or tokens (`500k`, or `500k/50k` for input and output). A share of no day cap is no cap.
+- It pays for the maintainer's work on a script request (`daemon/scriptwork.ts`). Its tokens come from the maintainer's transcripts: the usage between the request reaching its terminal (`delivered_at`, else when it was filed) and the request being marked done. Where two requests overlap, each message's tokens are split evenly. These tokens are not in `usage` (which holds ticket folders), so the day's total counts them once, and `budget.learning` doesn't count them. Trials cost nothing of their own.
+- `budget.learning` goes back to learner runs, benchmarks and experiments. The learner's own run is held by it as before, whatever script work has spent.
+- When script work has used `budget.scripts`, a `build` or `fix` goes to Overwatch as a question: "Archive a script or raise budget.scripts?". The learner keeps running; it can still keep, promote, archive and ask.
+- `scriptsUsage` and `scriptsSplit` (`daemon/budget.ts`) give the spend, in all and by script, for the page's meter, `factory script budget` and the digest's `scripts_budget`. Each script's `cost` in `scriptStats` is its share of the script work, by name.
 
 ## Config
 
@@ -178,6 +181,7 @@ In `factory.yaml`, or `~/.factory/config.yaml` for every factory. Validated, and
 
 | Key | Default | What it does |
 |---|---|---|
+| `budget.scripts` | `5%` | The scripts budget: a share of the day (`5%`) or tokens (`500k`, `500k/50k`). Script work only; not part of `budget.learning` |
 | `scripts.enabled` | `true` | Off: no brief section, no reminder, no learner verdicts; `factory script` still runs scripts |
 | `scripts.brief_max` | `5` | Scripts listed in one agent's brief |
 | `scripts.nudge` | `true` | The PostToolUse reminder |
@@ -194,7 +198,7 @@ In `factory.yaml`, or `~/.factory/config.yaml` for every factory. Validated, and
 `mods/factory-scripts` (⌘8, under Metrics in the menu; the entry is in `lib/pages.js`, and `node scripts/gen.mjs` writes the layout and keys). It reads `scripts.json` from the factory's folder, as Metrics reads `metrics.json`. The daemon writes that file from `scriptsPage` (`daemon/scriptspage.ts`, also `factory script page --json`), checked against `validateScriptsPage` in `lib/scripts.js`. The view logic is in `lib/scripts.js` with `tests/scripts.test.mjs`, and the mod only lays it out. RECIPE.md describes the page.
 
 - **Header strip:** scripts in use, calls saved (30 days), output kept out of context, change in tool calls per ticket, candidates waiting (not counting ones a script can't replace).
-- **Learning budget meter:** today's spend against `budget.learning`, split by learner runs, script work and benchmarks, what's left, the reset time.
+- **Scripts budget meter:** "Scripts budget · today X of Y", today's spend against `budget.scripts`, as one bar segmented by script (the top few by spend, then "other"), what's left, the reset time. The note under it: the scripts budget pays for the maintainer writing, fixing and checking scripts; the learner spends it greedily on the scripts that save the most per token, and asks through Overwatch when it runs out or can't decide.
 - **Library:** live, on trial and archived scripts in a list, and one script's detail beside it:
   - **Overview:** what it replaces → the one call, 30-day runs and misses, adoption, its three brief lines, its history.
   - **Source**
@@ -237,9 +241,9 @@ One feature per sub-agent. Each slice ended with its tests and `scripts/check.sh
    - Applying `keep`, `promote` and `archive`; filing `build` and `fix`; `ask` → Overwatch.
    - The learner.md section.
    - Done when: a fixture digest produces each verdict, and an over-budget build becomes an `ask`.
-7. **Budget accounting.** **Built** (`daemon/scriptwork.ts`: the maintainer's transcript tokens between a script request's delivery and done, split evenly where requests overlap; counted in `learningUsage` and the day's total once; `learningSplit`, `factory learn budget [--json]`, per-script `cost` in `scriptStats`).
-   - Maintainer usage on script requests counted in `budget.learning`; the spend split in `learningUsage`.
-   - Done when: a script request's tokens show under "script work" and the learner's hold sees them.
+7. **Budget accounting.** **Built** (`daemon/scriptwork.ts`: the maintainer's transcript tokens between a script request's delivery and done, split evenly where requests overlap; counted in the day's total once; per-script `cost` in `scriptStats`). Slice 11 moved them out of `budget.learning` into their own `budget.scripts` (`scriptsUsage`, `scriptsSplit`, `scriptsHold`, `factory script budget [--json]`, the digest's `scripts_budget`).
+   - Maintainer usage on script requests counted in `budget.scripts`, split by script.
+   - Done when: a script request's tokens show in the scripts budget and the learner's `build` and `fix` check it, not the learning hold.
 8. **The maintainer.** **Built** (`trialScript`, `archiveScript`, `restoreScript` in `daemon/scripts.ts`; `factory script trial|archive|restore`; "Writing a script" in `agents/maintainer.md`). "Writing a script" in `agents/maintainer.md`, and `factory script trial`. Done when: a dry run of a fixture spec ends with the script on trial.
 9. **The page.** **Built** (`mods/factory-scripts`, view logic in `lib/scripts.js`, the Scripts entry in `lib/pages.js`, key ⌘8).
    - `mods/factory-scripts`, `lib/scripts.js` with tests, `pages.js` entry, sidebar item.

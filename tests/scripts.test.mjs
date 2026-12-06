@@ -20,14 +20,15 @@ test("header tiles: five, the change in calls per ticket reads as good when it f
   assert.equal(headerTiles({ ...doc.totals, output_saved_kb: -5 })[2].tone, "warn");
 });
 
-test("budget meter: three spends sum to spent, shares are of the limit", () => {
+test("budget meter: the top scripts and \"other\" sum to spent, shares are of the limit", () => {
   const b = budgetView(doc.budget);
-  assert.equal(b.segments.length, 3);
+  assert.deepEqual(b.segments.map((s) => s.label), ["worktree-state", "pr-checks", "ticket-context", "test-changed", "other"]);
+  assert.equal(new Set(b.segments.map((s) => s.tone)).size, 5);
   assert.equal(b.segments.reduce((a, s) => a + s.tokens, 0), b.spent);
-  assert.equal(b.limit, 1100000);
+  assert.equal(b.limit, 2100000);
   assert.ok(Math.abs(b.segments.reduce((a, s) => a + s.share, 0) - b.spent / b.limit) < 1e-9);
-  assert.equal(b.title, "today 612k of 1M in, 48k of 100k out");
-  assert.equal(b.left, "left 440k");
+  assert.equal(b.title, "today 412k of 2M in, 30k of 100k out");
+  assert.equal(b.left, "left 1.7M");
   assert.equal(b.resets, "resets 00:00 UTC");
   assert.equal(b.over, false);
 });
@@ -39,7 +40,7 @@ test("budget meter without a cap: shares are of the spend, the line says so; no 
   assert.match(b.title, /no cap/);
   assert.ok(Math.abs(b.segments.reduce((a, s) => a + s.share, 0) - 1) < 1e-9);
   assert.equal(budgetView(null), null);
-  assert.equal(budgetView({ ...doc.budget, limit: { input: 1000, output: null } }).title.includes("48k out"), true);
+  assert.equal(budgetView({ ...doc.budget, limit: { input: 1000, output: null } }).title.includes("30k out"), true);
 });
 
 test("library: Live, On trial, Archived; best saver first; empty groups dropped", () => {
