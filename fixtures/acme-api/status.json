@@ -278,6 +278,30 @@
       },
       "events": [
         {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-20T13:58:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-20T13:58:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-20T13:58:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-sleep",
+          "text": "lead slept after 2 min, 3000 tokens in, 900 out",
+          "at": "2026-11-20T13:58:00Z",
+          "who": "lead"
+        },
+        {
           "kind": "created",
           "text": "created from GitHub issue #425",
           "at": "2026-11-20T13:58:00Z",
@@ -357,6 +381,36 @@
       "session": 2,
       "terminal": "t7",
       "events": [
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-21T09:05:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-21T09:05:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-21T09:05:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-21T09:05:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-sleep",
+          "text": "lead slept after 2 min, 3000 tokens in, 900 out",
+          "at": "2026-11-21T09:05:00Z",
+          "who": "lead"
+        },
         {
           "kind": "groomed",
           "text": "groomed: runs the feature-lanes blueprint",
@@ -503,6 +557,48 @@
       "blocked_by": null,
       "needs": null,
       "events": [
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke: an agent finished",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-sleep",
+          "text": "lead slept after 2 min, 3000 tokens in, 900 out",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "lead"
+        },
         {
           "kind": "created",
           "text": "created from GitHub issue #409",

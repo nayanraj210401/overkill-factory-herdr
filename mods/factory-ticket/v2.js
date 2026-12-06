@@ -658,6 +658,7 @@ export class TicketV2 {
     const open = panelOpen(shared(PANEL_KEY));
     const panel = panelShown(open, this.chatW);
     if (read && !checking() && (panel || this.tabOf(page) === "memory")) this.loadMemory(ticket, cx);
+    if (s.source === "fixture") this.chat.load(ticket, false, cx, true); // the Sessions tab reads these rows even when the lead's chat shows
     // A smoke run's props (main.js): a search to run, or the digest editor to open once it is read.
     if (daemon && !checking() && panel && this.tabOf(page) === "memory") {
       if (this.seed?.search) { this.search.set_value?.(this.seed.search); this.query = this.seed.search; this.seed.search = null; this.recall(cx, true); }
@@ -780,9 +781,14 @@ export class TicketV2 {
       activity: () => activityTab({ t, mono, ticket, run, now, askC: run.askC }),
       brief: () => briefTab({ t, mono, ticket, files: run.files, repo: s.factory.repo, waiting: run.waiting, askC: run.askC, liveAsk: run.kind === "asks" ? (ticket.needs?.text || "Its agent asks you in its terminal.") : null, readyRules: Boolean(this.rules?.length) && this.rules.every((r) => r.result === "pass") }),
       // A real factory: the full memory (digest, its search, Edit and Rebuild). Sample data: the short digest, read-only.
-      memory: () => s.source === "daemon" ? run.extra.memory() : memoryTab({ t, mono, ticket, status: state().status, rows, sample: true,
-        m: { digest: { text: g.sections.flatMap((x) => x.lines).join("\n") } }, v: { sections: g.sections, age: g.age, notes: g.note ? [g.note] : [] },
-        editing: false, hitsEl: [], searchEl: null, noteEls: [], onOpen: (cx) => { showFile(ticket, "digest.md"); cx.notify(); } }),
+      memory: () => {
+        if (s.source === "daemon") return run.extra.memory();
+        // Sample data: the ticket's sample digest (cli/digest.json), read-only, and a lead that has cost something per wake.
+        const m = this.memory?.id === ticket.id ? this.memory : null, v = m && !m.error ? digestView(m.digest, ticket.id, now) : null;
+        const wakes = leadSleep(state().status, ticket)?.wakes ?? 0;
+        return memoryTab({ t, mono, ticket, status: state().status, rows: [...rows, ...(wakes ? [{ agent: "lead", stage: "lead", usd: Math.round(wakes * 12) / 100 }] : [])], sample: true,
+          m, v, editing: false, hitsEl: [], searchEl: null, noteEls: [], onOpen: (cx) => { showFile(ticket, "digest.md"); cx.notify(); } });
+      },
       changes: () => changesTab({ t, mono, ticket, p, rules: this.rules, readyCount: readyCount(ticket), prs: () => section("run-prs", label("Pull requests", run.prs.length > 1 ? String(run.prs.length) : ""), ...run.extra.pr()), askC: run.askC }),
     };
     // The page's mouse-down focuses the page, which would take focus from the chat's message box.

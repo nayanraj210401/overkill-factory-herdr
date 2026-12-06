@@ -28,7 +28,7 @@ test("the validator names each broken field in one line", () => {
 
 test("a ticket's journal events are optional, and each needs kind, text and at", () => {
   const t412 = status.tickets.find((t) => t.id === 412);
-  assert.ok(t412.events.length > 0 && t412.events.length <= 8, "the fixture shows #412's newest events");
+  assert.ok(t412.events.length > 0 && t412.events.length <= 16, "the fixture shows #412's newest events");
   const bad = structuredClone(status);
   const t = bad.tickets.find((x) => x.id === 412);
   t.events = [{ kind: "stage", text: "", at: "2026-11-21T09:06:00Z" }, { kind: "check", text: "tests PASS", at: "yesterday" }];
