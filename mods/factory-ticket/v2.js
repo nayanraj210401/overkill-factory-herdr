@@ -23,7 +23,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
-import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadStatus, leadSend, leadEvents, leadLine, daemonActions, diffPrs, diffArgs, askedView, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, diffPrs, diffArgs, askedView, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { laneRows, laneStates } from "./lib/blueprints.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
@@ -333,6 +333,7 @@ export class TicketV2 {
     return v_flex().id("lead-chat").flex_1().min_w_0().min_h(0)
       .child(v_flex().id("lead-scroll").flex_1().min_h(0).overflow_y_scroll().px(16).py(12).gap(8)
         .child(div().text_size(12).text_color(t.dim).child("You talk to the ticket lead here. It reads what you write at its next run; agents on the ticket stay out of this chat."))
+        .when(Boolean(leadSleep(state().status, ticket)?.asleep), (el) => el.child(div().id("lead-asleep").font_family(t.typography?.mono ?? "Menlo").text_size(12).text_color(t.muted).child(leadSleep(state().status, ticket).text)))
         .child(page.files["LEAD.md"] ? TextView.markdown(`md-lead-${ticket.id}-${page.files["LEAD.md"].length}`, page.files["LEAD.md"]) : div().text_color(t.dim).child("No LEAD.md yet: the daemon writes it once the lead sees the ticket."))
         .children(evs.map((e, i) => h_flex().id(`le-${i}`).gap(10).text_size(12).child(div().w(48).flex_none().text_color(t.dim).child(e.time)).child(div().flex_1().min_w_0().text_color(t.foreground).child(e.text)))))
       .child(h_flex().id("lead-box").flex_none().gap(8).px(16).py(10).border_t(1).border_color(t.border)
@@ -556,7 +557,9 @@ export class TicketV2 {
             div().px(4).text_size(11.5).text_color(t.dim).child("Fix what's wrong, delete what isn't true. Saved as yours: every rewrite after keeps your corrections and leaves out what you removed.")]
           : !m ? [empty("Reading the digest…")] : m.error ? [empty(m.error)]
           : v.state === "none" ? [] : [v_flex().id("digest").px(4).gap(2).children(sections("digest", v.text))];
-        return [searchEl, ...hitsEl, head, ...notes, ...body];
+        const sl = leadSleep(state().status, ticket);
+        const wakeEl = sl ? [div().id("lead-wakes").px(4).font_family(t.typography?.mono ?? "Menlo").text_size(12).text_color(t.muted).child(`${sl.memory} · ${sl.asleep ? "asleep" : "awake"}`)] : [];
+        return [searchEl, ...hitsEl, ...wakeEl, head, ...notes, ...body];
       },
     };
     const links = sharedLinks(ticket);

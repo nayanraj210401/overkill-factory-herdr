@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
-import { TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, daemonActions, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, defaultView, turnBanner, yourMove, RUN_TABS, runTab, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
+import { leadSleep, LEAD_ASLEEP, TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, daemonActions, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, defaultView, turnBanner, yourMove, RUN_TABS, runTab, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
 
 // The V2 Chat view (mods/factory-chat): which session it shows, the transcript it reads and the
 // terminal it types into, then its real render() against tests/fake-gpui.mjs, and the gate.
@@ -680,4 +680,17 @@ test("the Sessions tab draws the rows, Attach, yours badge and + Session; Close 
   ({ ids, words } = draw());
   assert.match(words, /yours/);
   assert.ok(ids.has("sess-close") && !ids.has("sess-new"));
+});
+
+test("lead sleeps: text and wake count only in sleep mode", () => {
+  const on = { ui: { v2: true }, ticket_lead: { enabled: true, mode: "sleep" } };
+  const ev = (kind) => ({ kind, text: kind, at: "2026-11-30T10:00:00Z" });
+  assert.equal(leadSleep({ ui: { v2: true }, ticket_lead: { enabled: true } }, { events: [] }), null);
+  assert.equal(leadSleep({ ...on, ui: { v2: false } }, { events: [] }), null);
+  assert.equal(LEAD_ASLEEP, "Ticket lead asleep · wakes when you send");
+  assert.deepEqual(leadSleep(on, { events: [] }), { asleep: true, wakes: 0, text: LEAD_ASLEEP, memory: "Lead woke 0 times" });
+  const woke = leadSleep(on, { events: [ev("lead-wake"), ev("lead-sleep"), ev("lead-wake")] });
+  assert.equal(woke.asleep, false); assert.equal(woke.wakes, 2); assert.equal(woke.memory, "Lead woke 2 times");
+  assert.equal(leadSleep(on, { events: [ev("lead-wake"), ev("lead-sleep")] }).text, LEAD_ASLEEP);
+  assert.equal(leadSleep(on, { events: [ev("lead-wake")] }).memory, "Lead woke 1 time");
 });

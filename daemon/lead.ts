@@ -34,6 +34,22 @@ export function leadConfig(repo: string): LeadConfig {
   };
 }
 
+export const LEAD_MODES = ["always", "sleep"] as const;
+export type LeadSleep = { mode: "always" | "sleep"; keep: number; sleep_minutes: number };
+
+// ticket_lead.mode: always (default: one lead session kept until merge or close) or sleep (no standing
+// session: the lead wakes on an event, acts and ends). keep: how many recent journal events a wake loads.
+// sleep_minutes: how long a woken lead sits idle, with nothing waiting for it, before it is put to sleep.
+// Read apart from leadConfig so the default config reads exactly as before.
+export function leadSleepConfig(repo: string): LeadSleep {
+  const c = ((readFactory(repo) as any).ticket_lead ?? {}) as Record<string, any>;
+  return {
+    mode: c.mode === "sleep" ? "sleep" : "always",
+    keep: Number.isInteger(c.keep) && c.keep > 0 ? c.keep : 12,
+    sleep_minutes: Number(c.sleep_minutes) > 0 ? Number(c.sleep_minutes) : 2,
+  };
+}
+
 // Where the ticket lead is on, the lead drives: it starts each step, reads each result and decides
 // what follows. The daemon records a run's end and tells the lead; it never advances the ticket.
 // Where it is off, the engine advances tickets itself, as before. Every branch of that split asks this.
@@ -49,6 +65,9 @@ export function leadErrors(doc: any): string[] {
   if (c.idle_minutes !== undefined && !(typeof c.idle_minutes === "number" && c.idle_minutes > 0)) errors.push("ticket_lead.idle_minutes: minutes, more than 0");
   if (c.escalate !== undefined && !(Array.isArray(c.escalate) && c.escalate.every((r: unknown) => RISKS.includes(r as string))))
     errors.push(`ticket_lead.escalate: a list of ${RISKS.join(", ")}`);
+  if (c.mode !== undefined && !(LEAD_MODES as readonly unknown[]).includes(c.mode)) errors.push(`ticket_lead.mode: ${LEAD_MODES.join(" or ")}`);
+  if (c.keep !== undefined && !(Number.isInteger(c.keep) && c.keep > 0)) errors.push("ticket_lead.keep: how many recent events a wake loads, a whole number above 0");
+  if (c.sleep_minutes !== undefined && !(typeof c.sleep_minutes === "number" && c.sleep_minutes > 0)) errors.push("ticket_lead.sleep_minutes: minutes, more than 0");
   if (c.lead_cap !== undefined && !(parseFloat(String(c.lead_cap)) > 0 && parseFloat(String(c.lead_cap)) <= 100)) errors.push("ticket_lead.lead_cap: a share of budget.per_ticket, like 10%");
   return errors;
 }
@@ -131,13 +150,20 @@ export function recordStageDone(db: Database, o: { id: number; failed?: string |
 }
 
 // What the lead session knows: it owns the ticket's thread, and the person talks only to it.
-export function leadPrimer(o: { id: number; title: string; folder: string; worktrees: string[]; digest: string; role: string; escalate: string[] }) {
+export function leadPrimer(o: { id: number; title: string; folder: string; worktrees: string[]; digest: string; role: string; escalate: string[]; wake?: { why: string; events: string[] } }) {
   return [
     `## You are the lead of factory ticket #${o.id}: ${o.title}`,
-    "One long-lived session for this ticket, kept until it merges or closes. Every other agent works under you. The person talks only to you; blueprint agents never prompt them.",
+    o.wake
+      ? "You have no standing session: the factory woke you for one event and you end when you have acted. Every other agent works under you. The person talks only to you; blueprint agents never prompt them."
+      : "One long-lived session for this ticket, kept until it merges or closes. Every other agent works under you. The person talks only to you; blueprint agents never prompt them.",
+    ...(o.wake ? [
+      `Why you were woken: ${o.wake.why}. The digest below and the recent events are all you remember; ${o.folder}/LEAD.md has your earlier decisions.`,
+      o.wake.events.length ? `The last ${o.wake.events.length} events:\n${o.wake.events.join("\n")}` : "",
+      `Act on what woke you (start a run, answer, park), then update ${o.folder}/LEAD.md with what you decided and why, and run \`factory digest ${o.id} --rebuild\` so the next wake reads it. After that, exit with /exit: the factory wakes you again on the next event.`,
+    ] : []),
     "Your duties: (1) answer the questions and blockers of the ticket's agents, and anything a park leaves waiting: from the blueprint, digest, plan and memory. Answer a parked ticket with `factory answer " + o.id + " <text>`; answer a live agent with `factory ask <repo>:<agent> \"<answer>\" --ticket " + o.id + "`. (2) Log each decision in " + o.folder + "/LEAD.md and say why. (3) Unstick an agent that went idle. (4) Groom: decide what the goal already settles.",
     `Escalate to the person only for ${o.escalate.join(" or ")} decisions, once, with a recommendation, or when the ticket's direction leaves its boundaries: \`factory ask overwatch "<what they should decide>" --why "<evidence>"\`. Never run \`factory question\`. Low-risk calls are yours.`,
-    `You drive the ticket: the daemon never moves it on its own. Run its blueprint as a checklist. Read the blueprint's steps, then for each one start its worker with \`factory run start ${o.id} <agent> --step <name>\`. Wait with \`factory wait ${o.id} --for run-ended\`, never a sleep loop. Read what the run left and rerun the checks with \`factory check ${o.id}\`. Nudge a live worker with \`factory msg run:<id> "<text>"\`, restart a stuck one with \`factory run restart run:<id>\`, and list the ticket's runs with \`factory runs ${o.id}\`. Then move on to the next step, or loop back to an earlier one yourself, and log the call in LEAD.md.`,
+    `You drive the ticket: the daemon never moves it on its own. Run its blueprint as a checklist. Read the blueprint's steps, then for each one start its worker with \`factory run start ${o.id} <agent> --step <name>\`. ${o.wake ? "Do not wait for a run: you are woken when it ends. Read what" : `Wait with \`factory wait ${o.id} --for run-ended\`, never a sleep loop. Read what`} the run left and rerun the checks with \`factory check ${o.id}\`. Nudge a live worker with \`factory msg run:<id> "<text>"\`, restart a stuck one with \`factory run restart run:<id>\`, and list the ticket's runs with \`factory runs ${o.id}\`. Then move on to the next step, or loop back to an earlier one yourself, and log the call in LEAD.md.`,
     `Agents push their branch and open the PR themselves with \`gh pr create\` (no factory text in the PR body); the daemon opens none. \`factory ready ${o.id}\` is the checklist: run it before you ask for a merge, and it changes nothing. You never merge: the person does, with \`factory merge ${o.id}\` or on GitHub.`,
     `PRs are linked to the ticket and observed, never gated: nothing parks or moves the ticket for a PR, and you hear of each change as a pr-* event. \`pr-comments\`: read the brief file the event names, then start \`factory run start ${o.id} babysitter --step babysit --brief "work from <brief>"\`; the babysitter fixes what is right and answers the rest with \`factory comment ${o.id} C<n> fix|pushback|escalate <reason>\`. \`pr-ci-red\`: fetch the log with \`gh run view --log-failed\` and start the same babysit run with the failing log in its brief. \`pr-conflict\`: start a builder run to merge the base branch in (\`factory run start ${o.id} builder --step merge-base\`). \`pr-merged\`: when every linked PR has merged the daemon settles the ticket itself.`,
     `The ticket's code is in ${o.worktrees.join(", ")}; its files are in ${o.folder}. You never edit code: that is the builder's. When notes arrive, handle each and run the \`factory asks done <id>\` line it gives.`,
@@ -145,8 +171,49 @@ export function leadPrimer(o: { id: number; title: string; folder: string; workt
   ].filter(Boolean).join("\n\n");
 }
 
+// The last `keep` journal lines of a ticket, oldest first, one line each, for a woken lead's primer.
+function recentEvents(db: Database, id: number, keep: number) {
+  const rows = db.query("SELECT kind, text, at FROM ticket_events WHERE ticket = ? ORDER BY id DESC LIMIT ?").all(id, keep) as { kind: string; text: string; at: string }[];
+  return rows.reverse().map((r) => `- ${r.at} [${r.kind}] ${r.text.replace(/\s+/g, " ").slice(0, 240)}`);
+}
+
+// Sleep mode: what would wake this ticket's lead. A note waiting for it (every run-ended, question,
+// failure, pr-* event and person message is queued as one by routeToLead and routeEvents), or a
+// started ticket the lead has never had a session on. Null: nothing, stay asleep.
+export function wakeReason(db: Database, id: number): string | null {
+  const notes = db.query("SELECT text FROM asks WHERE to_agent = ? AND about = ? AND request IS NULL AND delivered_at IS NULL AND done_at IS NULL ORDER BY id").all(LEAD, id) as { text: string }[];
+  if (notes.length) return `${notes.length} event${notes.length > 1 ? "s" : ""} waiting, first: ${notes[0].text.replace(/\s+/g, " ").slice(0, 160)}`;
+  if (!db.query("SELECT 1 FROM sessions WHERE ticket = ? AND agent = ?").get(id, LEAD)) return "the ticket started and has no lead yet";
+  return null;
+}
+
+// Sleep mode, one ticket: end a lead session that is gone, or settled (not working, nothing waiting
+// for it, sleep_minutes since its last tokens); then start one if something is waiting. Starting
+// only when no session is open is what makes two events at once wake it once.
+function sleepStep(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; live: Map<string, { status?: string }> | null; escalate: string[]; sleep: LeadSleep }) {
+  if (!o.live) return; // Herdr can't be read: never end or start on a guess
+  const reason = wakeReason(db, o.id);
+  const open = db.query(`SELECT s.id, s.terminal, s.started_at, s.tokens_in AS i, s.tokens_out AS o,
+      (SELECT MAX(u.at) FROM usage u WHERE u.ticket = s.ticket AND u.at >= s.started_at) AS last_usage
+    FROM sessions s WHERE s.ticket = ? AND s.agent = ? AND s.ended_at IS NULL`).all(o.id, LEAD) as { id: number; terminal: string; started_at: string; i: number; o: number; last_usage: string | null }[];
+  for (const s of open) {
+    const here = s.terminal ? o.live.get(s.terminal) : undefined;
+    if (here) {
+      const last = [s.started_at, s.last_usage].filter(Boolean).sort().pop()!;
+      if (reason || !isIdle({ status: here.status, lastTokenAt: last, now: o.now, idleMinutes: o.sleep.sleep_minutes })) continue;
+      o.run(["hc", "kill", s.terminal]);
+    }
+    endSessions(db, { ticket: o.id, id: s.id, at: o.now, why: here ? "lead slept: nothing left to act on" : "lead slept: it finished and exited", outcome: "done" });
+    const u = db.query("SELECT tokens_in AS i, tokens_out AS o FROM sessions WHERE id = ?").get(s.id) as { i: number; o: number } | null;
+    journal(db, { ticket: o.id, session: s.id, kind: "lead-sleep", text: `lead slept after ${Math.max(0, Math.round((Date.parse(o.now) - Date.parse(s.started_at)) / 60000))} min${u ? `, ${u.i} tokens in, ${u.o} out` : ""}`, ref: `sleep:${s.id}`, at: o.now, who: "lead" });
+  }
+  if (open.some((s) => o.live.has(s.terminal) && !isGone(db, s.id)) || !reason) return;
+  ensureLead(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, live: o.live, escalate: o.escalate, sleep: { keep: o.sleep.keep, why: reason } });
+}
+const isGone = (db: Database, session: number) => !!(db.query("SELECT ended_at FROM sessions WHERE id = ?").get(session) as { ended_at: string | null } | null)?.ended_at;
+
 // The ticket's lead session: the live one, or a new one. Idempotent; the runner never waits on it.
-export function ensureLead(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; live?: Map<string, unknown> | null; escalate: string[] }) {
+export function ensureLead(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; live?: Map<string, unknown> | null; escalate: string[]; sleep?: { keep: number; why: string } }) {
   const t = db.query("SELECT * FROM ticket_lead WHERE id = ?").get(o.id) as Record<string, any> | null;
   if (!t?.worktree || ["merged", "closed"].includes(t.state)) return null;
   const open = db.query("SELECT id, terminal FROM sessions WHERE ticket = ? AND agent = ? AND ended_at IS NULL ORDER BY id DESC").all(o.id, LEAD) as { id: number; terminal: string }[];
@@ -160,9 +227,10 @@ export function ensureLead(db: Database, o: { dir: string; repo: string; id: num
   try { agent = loadAgent(agentRepos(db, o.id, o.repo), LEAD); } catch {} // a broken lead.md never stops the tick
   const use = agentSettings(t, LEAD, agent, { harness: "claude", model: DEFAULT_MODEL });
   if (use.harness !== "claude") return null;
-  const primer = leadPrimer({ id: o.id, title: t.title, folder, worktrees: repos.flatMap((r) => r.worktree ?? []), digest: digestBlock(db, o.id), role: agent?.prompt ?? "", escalate: o.escalate });
+  const primer = leadPrimer({ id: o.id, title: t.title, folder, worktrees: repos.flatMap((r) => r.worktree ?? []), digest: digestBlock(db, o.id), role: agent?.prompt ?? "", escalate: o.escalate,
+    ...(o.sleep ? { wake: { why: o.sleep.why, events: recentEvents(db, o.id, o.sleep.keep) } } : {}) });
   const dirs = [...repos.flatMap((r) => r.worktree ?? []).slice(1), folder].map((d) => `--add-dir=${d}`);
-  const cs = claudeSession(["claude", "--model", pinModel(use.model ?? DEFAULT_MODEL)!, ...dirs, `--append-system-prompt=${primer}`, `You are the lead of ticket #${o.id}. Read ${folder}/LEAD.md and wait for notes.`], t.worktree);
+  const cs = claudeSession(["claude", "--model", pinModel(use.model ?? DEFAULT_MODEL)!, ...dirs, `--append-system-prompt=${primer}`, o.sleep ? `You are the lead of ticket #${o.id}, woken for: ${o.sleep.why}. Read ${folder}/LEAD.md, act, and exit.` : `You are the lead of ticket #${o.id}. Read ${folder}/LEAD.md and wait for notes.`], t.worktree);
   const cmd = withFactory(cs.argv, o.dir, { agent: LEAD, ticket: o.id, repo: repos[0]?.repo });
   const hc = o.run(["hc", "run", "--bg", "--json", "--no-parent", "--outlive-parent", "--name", `f${o.id}-lead`, "--cwd", t.worktree, "--label", `factory.ticket=${o.id}`, "--label", "factory.stage=lead", ...cmd]);
   if (hc.code !== 0) return null;
@@ -170,7 +238,8 @@ export function ensureLead(db: Database, o: { dir: string; repo: string; id: num
   try { terminal = JSON.parse(hc.out).address; } catch { return null; }
   const session = Number(db.query("INSERT INTO sessions (ticket, stage, agent, terminal, argv, started_at, cwd, claude_session, transcript) VALUES (?, 'lead', ?, ?, ?, ?, ?, ?, ?)")
     .run(o.id, LEAD, terminal, JSON.stringify(cs.argv), o.now, t.worktree, cs.id, cs.transcript).lastInsertRowid);
-  journalSessionStart(db, { ticket: o.id, session, stage: LEAD, agent: LEAD, transcript: cs.transcript, at: o.now, why: "the ticket's lead, kept until merge or close" });
+  journalSessionStart(db, { ticket: o.id, session, stage: LEAD, agent: LEAD, transcript: cs.transcript, at: o.now, why: o.sleep ? "the ticket's lead, woken for one event" : "the ticket's lead, kept until merge or close" });
+  if (o.sleep) journal(db, { ticket: o.id, session, kind: "lead-wake", text: `lead woke: ${o.sleep.why}`, ref: `wake:${session}`, at: o.now, who: "lead" });
   return terminal;
 }
 
@@ -188,6 +257,7 @@ export function leadTick(db: Database, o: { dir: string; now: string; run: Run }
   const cfg = leadConfig(repo.path);
   if (!cfg.enabled) return;
   const live = liveTerminals(o.run);
+  const sleep = leadSleepConfig(repo.path);
   // One lead per started ticket: started once, kept until it merges or closes, then ended.
   for (const t of db.query("SELECT id, state, repo FROM ticket_lead WHERE worktree IS NOT NULL").all() as { id: number; state: string; repo: string | null }[]) {
     if (t.state === "merged" || t.state === "closed") {
@@ -197,7 +267,8 @@ export function leadTick(db: Database, o: { dir: string; now: string; run: Run }
       }
       continue;
     }
-    ensureLead(db, { dir: o.dir, repo: repo.path, id: t.id, run: o.run, now: o.now, live, escalate: cfg.escalate });
+    if (sleep.mode === "sleep") sleepStep(db, { dir: o.dir, repo: repo.path, id: t.id, run: o.run, now: o.now, live: live as any, escalate: cfg.escalate, sleep });
+    else ensureLead(db, { dir: o.dir, repo: repo.path, id: t.id, run: o.run, now: o.now, live, escalate: cfg.escalate });
     // A park waiting on the person goes to the lead first, once per park.
     const w = db.query("SELECT state, needs_kind, needs_text, updated_at FROM tickets WHERE id = ?").get(t.id) as any;
     if (w.state === "parked" && w.needs_text && t.repo && !db.query("SELECT 1 FROM ticket_events WHERE ticket = ? AND kind = 'lead-park' AND ref = ?").get(t.id, `park:${w.updated_at}`)) {
