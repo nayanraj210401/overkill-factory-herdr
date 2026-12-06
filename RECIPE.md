@@ -45,6 +45,16 @@ The theme is `factory` in dark mode (`#1b1e24` background; `accent` and `working
 - Herdr functions: `layout()`, `layout.select`, `layout.switch`, `shared`/`setShared`, `readTextFile`, `watchFolder`, `exec` (`find`, `open`), `nextCommand` (`factory-header.open`, `factory-ticket.tab-N`), `agents()`, `theme()`, `appHome()`, `checking()`. gpui-base: `InputState`/`Input`, `EditorState`/`Editor`, `TextView.markdown`.
 - Art: the shipped `mods/workspace-chrome/*.svg` icons, the mockups copied to `mods/factory-soon/previews/`, and `layouts/factory.svg`.
 
+## Scripts page
+
+`factory-scripts` (⌘8, under Metrics in the menu) reads `scripts.json` from the factory's folder, as Metrics reads `metrics.json`: validated by `validateScriptsPage` (`lib/scripts.js`), reloaded on `watchFolder` and every 5 s. All view logic is in `lib/scripts.js` (`tests/scripts.test.mjs`); the mod only lays it out.
+
+- Header strip: five tiles (scripts in use, calls saved over 30 days, output kept out of context, change in tool calls per ticket, candidates waiting). A negative output saving draws in the `blocked` colour.
+- Learning budget meter: today's spend as one bar of three segments (learner runs, script work, benchmarks) against `budget.learning`, with what is left and the reset time. With no cap the segments share the spend itself and the line says "no cap"; with no budget at all, one line says so.
+- Tabs Library, Candidates, Decisions (keys 1 to 3). Library is a list (Live, On trial, Archived, best saver first; j/k move) beside one script's detail with sub-tabs Overview (what it replaces as one call with KB, 30-day runs against misses as div bars, adoption, the brief's three lines, history), Source and Runs.
+- Buttons never edit a script. Each opens the `factory-ask` dialog, which on confirm runs `factory ask <agent> "<request>" --why "..."` (the text lands in that agent's terminal) and toasts: Make live (trial), Archive, Restore, Ask maintainer to change (`e`, what you type is the why), Ask learner for a spec (a new candidate that isn't dependent). A decision with an open Overwatch question has Open Overwatch, which selects that page.
+- Under `herdr-app check` the page draws `fixtures/acme-api/scripts.json` (`sync.sh` copies it into the mod as `lib/sample-scripts.js`).
+
 ## Watch out
 
 - **Installing from this repo:** don't copy `layouts/` and `mods/` by hand. Clone the repo and run `scripts/sync.sh`: it copies `lib/` into each mod, writes each mod's `lib/cli.js` with this checkout's path, and installs the theme and sample data. The mods also need the factory daemon for real data; [docs/setup.md](docs/setup.md) sets it up. Without it they show a "start a factory here" Home, or the sample.
