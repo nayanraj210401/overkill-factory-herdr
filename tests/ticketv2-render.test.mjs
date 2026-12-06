@@ -74,7 +74,7 @@ test("asks: the Your move card answers (Send types into the terminal); the quest
 });
 
 test("parked: Your move answers and resumes; Talk it through / Close; the source is in Brief", () => {
-  const { ids, words } = draw(t(425, { questions: [{ n: 1, kind: "engineering", text: "Skip the flaky upload test?" }] }), "brief");
+  const { ids, words } = draw(t(425, { needs: { kind: "parked", text: "Verify retries used up: the upload test is flaky" }, questions: [{ n: 1, kind: "engineering", text: "Skip the flaky upload test?" }] }), "brief");
   for (const id of ["your-move", "move-send", "btn-answer", "btn-close", "run-source"]) assert.ok(ids.has(id), id);
   assert.match(words, /Answer & resume/);
   assert.match(words, /Skip the flaky upload test\?/);
@@ -232,4 +232,39 @@ test("blueprint tab: a parallel group draws as a bracket with a card per branch,
   const sub = all.find(({ n }) => n.calls.id?.[0] === "bp-sub-2-1").n;
   sub.calls.on_click[0]({}, { notify() {} });
   assert.equal(page.bpSel, "b2");
+});
+
+test("budget: the pinned card sits above the tabs; the header chip carries the bar", () => {
+  const { ids, words } = draw(t(418));
+  for (const id of ["budget-card", "budget-head", "chip-spend"]) assert.ok(ids.has(id), id);
+  assert.ok(!ids.has("budget-detail"), "collapsed until clicked");
+  assert.match(words, /Budget/);
+  assert.match(words, /35% of token budget/);
+  assert.ok(!ids.has("dbud-0") && !ids.has("budget-move"));
+});
+
+test("budget: expanded it shows where it went and the real config keys", () => {
+  const { ids, words } = draw(t(412), null, "fixture", (v2) => { v2.budOpen = true; });
+  for (const id of ["budget-detail", "budget-limit", "budget-warn", "budget-keys"]) assert.ok(ids.has(id), id);
+  assert.match(words, /Where it went/i);
+  assert.match(words, /budget\.per_ticket/);
+  assert.match(words, /budget\.warn_at/);
+  assert.match(words, /recovery\.budget/);
+});
+
+test("budget: near the limit adds the daemon's warning row and the banner's percent", () => {
+  const { ids, words } = draw(t(412));
+  assert.ok(ids.has("dbud-0"));
+  assert.match(words, /Budget warning: 83% of the ticket's token budget used/);
+  assert.match(words, /Nothing for you to do yet/);
+  assert.match(words, /budget 83% used/);
+});
+
+test("budget: spent and parked by it, Your move is the budget card (raise is disabled by sample data, Close stays)", () => {
+  const { ids, words } = draw(t(425));
+  for (const id of ["budget-move", "budget-raise", "budget-close", "dbud-0"]) assert.ok(ids.has(id), id);
+  assert.ok(!ids.has("your-move"), "the budget card takes its place");
+  assert.match(words, /Add budget and resume/);
+  assert.match(words, /Close, keep the commits/);
+  assert.match(words, /Out of budget/);
 });

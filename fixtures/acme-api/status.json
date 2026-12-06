@@ -258,23 +258,23 @@
       "state": "parked",
       "blueprint": "feature",
       "stage": "verify",
-      "detail": "retries used up",
+      "detail": "budget used up",
       "updated_at": "2026-11-21T09:12:00Z",
       "tokens": {
-        "input": 2400000,
-        "output": 110000
+        "input": 3000000,
+        "output": 118000
       },
       "budget": {
         "input": 3000000,
         "output": 150000
       },
-      "usd": 2.6,
+      "usd": 3.2,
       "where": "local",
       "pr": null,
       "blocked_by": null,
       "needs": {
         "kind": "parked",
-        "text": "Verify retries used up: the upload test is flaky"
+        "text": "Budget used up (3M/3M in, 118k/150k out). Raise the budget or drop the ticket"
       },
       "events": [
         {
@@ -513,14 +513,14 @@
       "detail": null,
       "updated_at": "2026-11-21T09:29:00Z",
       "tokens": {
-        "input": 1500000,
-        "output": 71000
+        "input": 1050000,
+        "output": 48000
       },
       "budget": {
         "input": 3000000,
         "output": 150000
       },
-      "usd": 2.1,
+      "usd": 1.05,
       "where": "cloud",
       "pr": null,
       "blocked_by": null,
