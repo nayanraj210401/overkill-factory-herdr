@@ -95,7 +95,7 @@ export function inside(path: string, g: Guard) {
 const WRITES = new Set(["cp", "mv", "rm", "rmdir", "mkdir", "touch", "ln", "tee", "install", "chmod", "chown", "truncate", "dd", "rsync", "shred", "patch"]);
 const stop = (stop: Hit["stop"], reason: string): Hit => ({ stop, reason });
 
-function bashHit(cmd: string, g: Guard): Hit | null {
+export function bashHit(cmd: string, g: Guard): Hit | null {
   const on = (s: string) => g.stops.includes(s);
   for (const w of segments(cmd)) {
     const local = g.local ? localHit(w, g) : null;
