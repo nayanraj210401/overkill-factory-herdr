@@ -22,6 +22,7 @@ import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
 import { turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, blankStart, startPaths, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_BLUEPRINT, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { laneRows, laneStates } from "./lib/blueprints.js";
+import { blueprintStages } from "./panel-blueprint.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
 // A memory hit that belongs to a ticket tab (lib/ticketv2.js hitRows names the old numbers): the run panel tab that holds it now.
@@ -758,9 +759,7 @@ export class TicketV2 {
         note("sessions-yours", "Your own session runs your claude in the ticket's worktree. The factory never restarts or answers it."),
       ],
       blueprint: () => !run.picked ? [section("run-stages", label("Stages"), note("stages-none", NO_BLUEPRINT))] : [
-        section("run-stages", label("Stages"),
-          ...(run.grouped ? run.lanes.flatMap((r, i) => r.branches ? [bracket(i, r)] : [line(`run-st-${i}`, MARK[r.state] ?? MARK.next, r.label ? `${r.name} · ${r.label}` : r.name, [r.irreversible ? "can't be undone" : null, r.gate === "human" ? "waits for you" : null].filter(Boolean).join(" · "), null)])
-          : run.strip.length ? run.strip.map((st, i) => line(`run-st-${i}`, MARK[st.state] ?? MARK.next, st.name, st.sub, null)) : [note("stages-empty", "No stages yet.")])),
+        blueprintStages({ t, mono, run, ticket, page }),
         section("run-plan", label("Plan", run.sl.length ? `${run.sl.filter((x) => x.state === "done").length} of ${run.sl.length}` : ""),
           ...(run.sl.length ? [...run.sl.slice(0, VIRTUAL_ROWS).map((x) => line(`run-slice-${x.n}`, MARK[x.state] ?? MARK.next, x.title, x.note, x.state === "done" ? "done" : x.state === "now" ? "now" : null)),
             ...(run.sl.length > VIRTUAL_ROWS ? [note("plan-more", `and ${run.sl.length - VIRTUAL_ROWS} more in SLICES.md`)] : [])]

@@ -221,3 +221,18 @@ test("lead on: a sleeping lead keeps its note in the shell; a blank ticket gets 
   for (const id of ["lead-chat", "brief-card", "brief-push"]) assert.ok(brief.ids.has(id), id);
   assert.ok(!brief.ids.has("start-paths"));
 });
+
+test("blueprint tab: a parallel group draws as a bracket with a card per branch, then the end step; a click selects a branch", () => {
+  const bp = { name: "par", stages: [
+    { id: "plan", next: "impl" },
+    { id: "impl", parallel: ["b1", "b2"], next: "merge" },
+    { id: "b1", agent: "builder", branchOf: "impl" }, { id: "b2", agent: "builder", branchOf: "impl" },
+    { id: "merge", gate: "human", label: "Accept" }] };
+  const { ids, words, page, all } = draw(t(412, { blueprint: "par", stage: "b1" }), "blueprint", "fixture", (v2) => { v2.bps = [bp]; });
+  for (const id of ["run-stages", "bp-stage-0", "bp-par-2", "bp-sub-2-0", "bp-sub-2-1", "bp-after-3", "bp-stage-4"]) assert.ok(ids.has(id), id);
+  assert.match(words, /parallel · both must finish/);
+  assert.match(words, /Merge · Accept|Accept/);
+  const sub = all.find(({ n }) => n.calls.id?.[0] === "bp-sub-2-1").n;
+  sub.calls.on_click[0]({}, { notify() {} });
+  assert.equal(page.bpSel, "b2");
+});
