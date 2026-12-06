@@ -11,6 +11,8 @@
       "acme/web"
     ]
   },
+  "ui": { "v2": true, "sidebar": false },
+  "ticket_lead": { "enabled": true },
   "plan": {
     "window_5h": 0.42,
     "week": 0.18

@@ -192,7 +192,7 @@ test("lead on: the panel's Activity shows the lead and its PRs; the chat talks o
 });
 
 test("lead off: none of the lead's parts", () => {
-  for (const sx of [{}, { ticket_lead: { enabled: false } }]) {
+  for (const sx of [{ ticket_lead: undefined }, { ticket_lead: { enabled: false } }]) {
     const ov = draw(twoPrs(), "activity", "fixture", () => {}, {}, sx);
     assert.ok(!ov.ids.has("lead-line") && !/web #9 open/.test(ov.words));
     assert.ok(!ov.ids.has("lead-chat"));
@@ -205,7 +205,7 @@ test("lead on: the page has the same shell as the regular chat (banner, run pane
     { kind: "action", text: "daemon restarted implement", at: "2026-11-22T11:05:00Z" }] });
   const on = draw(tk(), "1", "fixture", () => {}, { "LEAD.md": "# Lead notes" }, LEAD);
   for (const id of ["chat-shell", "turn-banner", "lead-chat", "lead-box", "lead-send", "chat-panel", "run-tab-sessions"]) assert.ok(on.ids.has(id), id);
-  const off = draw(tk(), "1", "fixture", () => {}, {}, {});
+  const off = draw(tk(), "1", "fixture", () => {}, {}, { ticket_lead: undefined });
   for (const id of ["chat-shell", "turn-banner", "chat-panel"]) assert.ok(off.ids.has(id), id);
   assert.ok(!off.ids.has("lead-chat"));
 });
