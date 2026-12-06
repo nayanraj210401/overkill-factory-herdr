@@ -244,6 +244,7 @@ One feature per sub-agent. Each slice ends with its tests and `scripts/check.sh`
 9. **The page.**
    - `mods/factory-scripts`, `lib/scripts.js` with tests, `pages.js` entry, sidebar item.
    - Done when: `herdr-app check factory-scripts` passes and the page matches the prototype on fixture data.
+   - 9a **Built**: `scriptsPage` (`daemon/scriptspage.ts`) gives the page one data source, `factory script page --json` and `scripts.json` beside `metrics.json` (checked by `lib/scripts.js`), plus `factory script live <name>` for "Make live".
 10. **Docs.** `docs/plan.md` (Learning loop and Budgets sections point here), `RECIPE.md` for the page, the settings reference.
 
 Slices 1 → 2 → 3 are the minimum that saves calls: scripts the maintainer writes by hand reach agents and get counted. Slices 4–8 close the loop. Slice 9 needs slice 5's stats and can start on fixtures after slice 2.

@@ -43,7 +43,8 @@ why holds the spec: level, what it replaces, args, what it prints, effects.
 5. Answer the request with what you checked: the two tickets, what matched, what you left out.
 A fix starts from step 2 (`factory script show <name>` lists what is wrong). A move ("Move factory
 script "<name>" to <dir>/.archive/") is `factory script archive <name>`; `factory script restore
-<name>` undoes it. Never commit, push or open a PR for a script.
+<name>` undoes it. "Make live" from the Scripts page is `factory script live <name>`, which records it as the
+person's decision. Never commit, push or open a PR for a script.
 
 **Migrations:** flow-stack, old sessions, and the factory's own schema versions.
 
