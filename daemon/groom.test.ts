@@ -126,6 +126,7 @@ test("a ticket with no questions is groomed at once, and waits for room under ma
   startGrooming(db, { dir, repo, id: 10000, run, now });
   expect(advance(db, { dir, repo, id: 10000, run, now })).toEqual({ groomed: true, started: false });
   expect(ticket(10000)).toMatchObject({ state: "queued", groomed_at: now });
+  expect(db.query("SELECT who FROM ticket_events WHERE ticket = 10000 AND kind = 'groomed'").get()).toEqual({ who: "triage" });
   expect(startGroomed(db, { dir, repo, run, now })).toEqual([]);
   db.query("UPDATE tickets SET state = 'ready' WHERE id = 412").run();
   expect(startGroomed(db, { dir, repo, run, now })).toEqual([10000]);
