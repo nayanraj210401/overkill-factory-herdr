@@ -185,8 +185,14 @@ test("lead on: Overview shows the lead and its PRs; Chat talks only to the lead;
 });
 
 test("lead off: none of the lead's parts, and Chat and Diff are as before", () => {
+  // No ticket_lead reported (no lead repo): no lead line at all.
+  assert.ok(!draw(twoPrs(), "1", "fixture", () => {}, {}, {}).ids.has("lead-line"));
+  // Reported and off (#277): only the OFF indicator, none of the lead's last event or PR lines.
+  const off = draw(twoPrs(), "1", "fixture", () => {}, {}, { ticket_lead: { enabled: false } });
+  assert.ok(off.ids.has("lead-line"));
+  assert.match(off.words, /OFF · agents advance the ticket themselves/);
+  assert.ok(![...off.ids].some((id) => id.startsWith("lp-")));
   for (const sx of [{}, { ticket_lead: { enabled: false } }]) {
-    assert.ok(!draw(twoPrs(), "1", "fixture", () => {}, {}, sx).ids.has("lead-line"));
     assert.ok(!draw(twoPrs(), "1", "fixture", () => {}, { view: "chat" }, sx).ids.has("lead-chat"));
     assert.ok(!draw(twoPrs(), "1", "fixture", () => {}, { view: "diff" }, sx).ids.has("pr-7"));
   }
