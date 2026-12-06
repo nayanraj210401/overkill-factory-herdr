@@ -6,7 +6,8 @@
 //   # description: ...
 // A repo's .factory/scripts/ wins over <FACTORY_HOME>/scripts/ by name; archived ones sit in
 // scripts/.archive/ and are found only when asked for. Same two-level lookup as skills.ts.
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import type { Database } from "bun:sqlite";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { bashHit } from "./guard.ts";
@@ -104,4 +105,54 @@ export function scriptChecks(dir: string): { path: string; errors: string[] }[] 
     const file = fileOf(d, n)!;
     return { path: file.replace(homedir(), "~"), errors: scriptErrors(file, n) };
   }));
+}
+
+// scripts.enabled and scripts.max_output_kb: the repo's factory.yaml over the account's config.yaml.
+export type ScriptsConfig = { enabled?: boolean; max_output_kb?: number };
+export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefined)[]): { enabled: boolean; max_output_kb: number } {
+  const pick = <K extends keyof ScriptsConfig>(k: K) => layers.map((l) => l?.scripts?.[k]).find((v) => v !== undefined);
+  const kb = pick("max_output_kb");
+  return { enabled: pick("enabled") ?? true, max_output_kb: typeof kb === "number" && kb > 0 ? kb : 16 };
+}
+
+// The session an agent runs a script from: its ticket's open session (the one of its stage when FACTORY_AT names it).
+export function sessionOf(db: Database, ticket: number | null, at?: string | null): { id: number; agent: string | null } | null {
+  if (ticket === null) return null;
+  const open = (db.query("SELECT id, agent, stage FROM sessions WHERE ticket = ? AND ended_at IS NULL ORDER BY id DESC").all(ticket) as { id: number; agent: string | null; stage: string }[]);
+  return open.find((s) => s.stage === at) ?? open[0] ?? null;
+}
+
+export type RunResult = { code: number; stdout: string; script: Script; ms: number; bytes: number; cut: number };
+
+// Runs a live script (never an archived one) in `cwd`, with FACTORY_TICKET, FACTORY_REPO and a fresh T folder
+// in its environment, and writes its script_runs row. stdout is capped at `maxKb`; stderr goes straight through.
+export function runScript(db: Database | null, o: { name: string; args: string[]; repo?: string | null; cwd: string; maxKb: number; env?: Record<string, string | undefined>; now?: string }): RunResult {
+  const env = o.env ?? process.env;
+  const script = badSkillName(o.name) ? null : listScripts({ repo: o.repo }).find((s) => s.name === o.name) ?? null;
+  if (!script) throw new Error(`no script "${o.name}": looked in .factory/scripts/${o.name} and ~/.factory/scripts/${o.name} (archived scripts don't run; factory script list)`);
+  const ticket = env.FACTORY_TICKET && Number.isInteger(Number(env.FACTORY_TICKET)) ? Number(env.FACTORY_TICKET) : null;
+  const T = mkdtempSync(join(tmpdir(), "factory-script-"));
+  const at = o.now ?? new Date().toISOString();
+  const t0 = Date.now();
+  let r: ReturnType<typeof Bun.spawnSync>;
+  try {
+    r = Bun.spawnSync([script.path, ...o.args], { cwd: o.cwd, env: Object.fromEntries(Object.entries({ ...env, ...(ticket !== null ? { FACTORY_TICKET: String(ticket) } : {}), ...(env.FACTORY_REPO ? { FACTORY_REPO: env.FACTORY_REPO } : {}), T }).filter(([, v]) => v !== undefined)), stdin: "inherit", stdout: "pipe", stderr: "inherit" });
+  } finally { rmSync(T, { recursive: true, force: true }); }
+  const ms = Date.now() - t0;
+  const out = Buffer.from(r.stdout ?? []);
+  const cap = Math.floor(o.maxKb * 1024);
+  const cut = Math.max(0, out.length - cap);
+  const stdout = out.subarray(0, cap).toString("utf8") + (cut ? `${out.subarray(0, cap).toString("utf8").endsWith("\n") ? "" : "\n"}[factory script: output cut at ${o.maxKb} KB; ${cut} more bytes not shown]` : "");
+  const code = r.exitCode ?? 1;
+  if (db) {
+    const s = sessionOf(db, ticket, env.FACTORY_AT);
+    db.query("INSERT INTO script_runs (script, scope, ticket, session, agent, at, ms, exit, output_bytes, args) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(script.name, script.scope, ticket, s?.id ?? null, env.FACTORY_AGENT ?? s?.agent ?? null, at, ms, code, out.length, JSON.stringify(o.args));
+  }
+  return { code, stdout, script, ms, bytes: out.length, cut };
+}
+
+export type ScriptRun = { id: number; script: string; scope: string; ticket: number | null; session: number | null; agent: string | null; at: string; ms: number; exit: number; output_bytes: number; args: string[] };
+export function scriptRuns(db: Database, name: string, limit = 20): ScriptRun[] {
+  return (db.query("SELECT * FROM script_runs WHERE script = ? ORDER BY id DESC LIMIT ?").all(name, limit) as any[]).map((r) => ({ ...r, args: JSON.parse(r.args) }));
 }

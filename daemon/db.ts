@@ -427,6 +427,16 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      PRIMARY KEY (repo, number));
    CREATE INDEX IF NOT EXISTS pr_times_ticket ON pr_times(ticket);`,
   (db: Database) => { backfillPrTimes(db); },
+  // Factory scripts (scripts.ts, docs/scripts-plan.md): every run, each script's lifecycle state, and the learner's verdicts.
+  `CREATE TABLE IF NOT EXISTS script_runs (
+     id INTEGER PRIMARY KEY, script TEXT NOT NULL, scope TEXT NOT NULL, ticket INTEGER, session INTEGER, agent TEXT,
+     at TEXT NOT NULL, ms INTEGER NOT NULL, exit INTEGER NOT NULL, output_bytes INTEGER NOT NULL, args TEXT NOT NULL);
+   CREATE INDEX IF NOT EXISTS script_runs_script ON script_runs(script, at);
+   CREATE TABLE IF NOT EXISTS script_state (
+     script TEXT NOT NULL, scope TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('trial', 'live', 'archived')),
+     trial_at TEXT, request TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (script, scope));
+   CREATE TABLE IF NOT EXISTS script_decisions (
+     id INTEGER PRIMARY KEY, script TEXT NOT NULL, verdict TEXT NOT NULL, why TEXT, run INTEGER, at TEXT NOT NULL, ask TEXT);`,
 ];
 
 export function open(path: string): Database {

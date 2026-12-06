@@ -17,4 +17,4 @@ export function benchAllow(commands: string[]) {
 // reports through (stage-done, verdict, question, pick…), committing on its branch, and
 // reading its issue. Not git push: only the daemon opens PRs.
 export const agentAllow = (commands: string[]) =>
-  [...benchAllow(commands), "Bash(factory:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(gh issue view:*)"];
+  [...benchAllow(commands), "Bash(factory:*)", "Bash(factory script:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(gh issue view:*)"];
