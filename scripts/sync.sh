@@ -30,6 +30,7 @@ for dir in mods/factory-*/; do
   printf 'export default %s;\n' "$(cat fixtures/acme-api/status.json)" > "$home/mods/$name/lib/sample.js"
   printf 'export default %s;\n' "$(cat fixtures/acme-api/reviews.json)" > "$home/mods/$name/lib/sample-reviews.js"
   printf 'export default %s;\n' "$(cat fixtures/acme-api/prs.json)" > "$home/mods/$name/lib/sample-prs.js"
+  printf 'export default %s;\n' "$(cat fixtures/acme-api/scripts.json)" > "$home/mods/$name/lib/sample-scripts.js"
   # How the window runs the factory CLI: bun + this checkout's source, so it can't go
   # stale the way a dist/factory built from an older commit can.
   printf 'export default ["%s", "%s"];\n' "$bun" "$PWD/daemon/cli.ts" > "$home/mods/$name/lib/cli.js"

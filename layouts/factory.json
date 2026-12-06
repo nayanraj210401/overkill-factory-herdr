@@ -54,7 +54,7 @@
           "id": "sidebar-menu",
           "type": "block",
           "size": {
-            "px": 340
+            "px": 370
           },
           "content": {
             "mod": "factory-menu"
@@ -171,6 +171,13 @@
               "type": "block",
               "content": {
                 "mod": "factory-metrics"
+              }
+            },
+            {
+              "id": "scripts",
+              "type": "block",
+              "content": {
+                "mod": "factory-scripts"
               }
             },
             {

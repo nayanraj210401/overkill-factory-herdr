@@ -7,7 +7,7 @@ import { keyAction } from "./lib/keys.js";
 import { cliCommand, talkable } from "./lib/actions.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 import { V2_FILES } from "./lib/ticketv2.js";
-import { viewOf, PANEL_KEY, panelOpen, leadOn } from "./lib/ticketchat.js";
+import { viewOf, PANEL_KEY, panelOpen, leadOn, leadStatus } from "./lib/ticketchat.js";
 import { TicketV2 } from "./v2.js";
 import { REVIEW_TABS, reviewTab, verdictText, key as prKey, label as prLabel, findingsTally } from "./lib/reviews.js";
 
@@ -191,6 +191,8 @@ export default class FactoryTicket extends View {
           .child(div().text_size(17).font_semibold().text_color(t.foreground).child(`#${ticket.id} ${ticket.title}`))
           .when(!!badge, (el) => el.child(div().px(8).py(1).rounded(10).border(1).border_color(t.accent).text_size(12).text_color(t.accent).child(badge))))
         .child(div().text_color(t.muted).child(summary || `${ticket.state} · no STATUS.md yet`))
+        .when(!!leadStatus(s), (el) => { const ls = leadStatus(s); return el.child(h_flex().id("lead-status").gap(8).items_center().text_size(12)
+          .child(div().text_color(t.muted).child("Ticket lead")).child(div().text_color(ls.on ? t.done : t.dim).child(ls.text))); })
         .when(!!prRow, (el) => el.child(prRow))
         .when(Boolean(ticket.warning), (el) => el.child(div().id("budget-warning").px(10).py(6).rounded(6).border(1).border_color(t.blocked).text_color(t.blocked).child(`Budget: ${ticket.warning}`)))
         .when(!live && actions.length > 0, (el) => el.child(h_flex().gap(8).flex_wrap().children(actions)))

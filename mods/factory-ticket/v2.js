@@ -23,7 +23,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
-import { ticketViews, leadOn, leadSend, leadEvents, leadLine, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { ticketViews, leadOn, leadStatus, leadSend, leadEvents, leadLine, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
 const TAIL_MS = 2000; // the live terminal's tail, while it shows
@@ -656,8 +656,10 @@ export class TicketV2 {
     const right = v_flex().id("ticket-right").flex_1().min_w_0().h_full().bg(t.surface).border_l(1).border_color(t.border)
       .child(v_flex().id("right-scroll").flex_1().min_h(0).overflow_y_scroll()
         .child(agentEl)
-        .when(leadOn(s), (el) => { const l = leadLine(ticket); return el.child(v_flex().id("lead-line").px(16).py(10).gap(3).border_b(1).border_color(t.border).text_size(12)
-          .child(label("Ticket lead")).child(div().text_color(t.muted).child(l.last)).children(l.prs.map((x, i) => div().id(`lp-${i}`).text_color(t.dim).child(x)))); })
+        .when(Boolean(leadStatus(s)), (el) => { const ls = leadStatus(s), l = leadOn(s) ? leadLine(ticket) : null;
+          return el.child(v_flex().id("lead-line").px(16).py(10).gap(3).border_b(1).border_color(t.border).text_size(12)
+            .child(label("Ticket lead", div().text_color(ls.on ? t.done : t.dim).child(ls.text)))
+            .when(Boolean(l), (e) => e.child(div().text_color(t.muted).child(l.last)).children(l.prs.map((x, i) => div().id(`lp-${i}`).text_color(t.dim).child(x))))); })
         .when(Boolean(termEl), (el) => el.child(termEl))
         .when(Boolean(qEl), (el) => el.child(qEl))
         .when(Boolean(rules), (el) => el.child(rules))

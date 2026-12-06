@@ -88,7 +88,7 @@ test("asking the learner or the babysitter queues a note for its next run", () =
 
 test("ask refuses an unknown agent, an empty note and asking yourself", () => {
   const s = setup();
-  expect(() => ask(s.db, { ...s.base, to: "builder", from: "you", text: "x" })).toThrow(/no agent builder; you may ask: overwatch, babysitter, maintainer, learner$/);
+  expect(() => ask(s.db, { ...s.base, to: "builder", from: "you", text: "x" })).toThrow(/no agent builder; you may ask: overwatch, babysitter, maintainer, learner, scripter$/);
   expect(() => ask(s.db, { ...s.base, to: "learner", from: "you", text: "  " })).toThrow(/say what you need/);
   expect(() => ask(s.db, { ...s.base, to: "learner", from: "learner", text: "x" })).toThrow(/can't ask itself/);
   expect(() => ask(s.db, { ...s.base, to: "acme/api:learner", from: "you", text: "x" })).toThrow(/learner is a factory agent/);
@@ -137,7 +137,7 @@ test("a repo agent asks its own repo's agents and the globals; another repo's is
     .toThrow(/builder works in acme\/api and can't ask acme\/web:designer: .* Ask overwatch instead: factory ask overwatch/);
   expect(() => ask(s.db, { ...asBuilder, to: "acme/web:nobody", text: "x" })).toThrow(/can't ask acme\/web:nobody/);
   // A bare name only another repo has is unknown to it; the error lists whom it may ask.
-  expect(() => ask(s.db, { ...asBuilder, to: "designer", text: "x" })).toThrow(/no agent designer in acme\/api; builder may ask: overwatch, babysitter, maintainer, learner, builder, reviewer$/);
+  expect(() => ask(s.db, { ...asBuilder, to: "designer", text: "x" })).toThrow(/no agent designer in acme\/api; builder may ask: overwatch, babysitter, maintainer, learner, scripter, builder, reviewer$/);
   expect(s.db.query("SELECT COUNT(*) AS n FROM asks").get()).toEqual(before);
   // Every ask is in the decision log, its target named.
   expect(s.db.query("SELECT what FROM decisions WHERE who = 'builder' ORDER BY id").all().map((d: any) => d.what))
@@ -152,7 +152,7 @@ test("a global agent, or you, asks any agent in any repo", () => {
   expect(ask(s.db, { ...s.base, from: "overwatch", to: "reviewer", text: "x" }).ask.toRepo).toBe("acme/api");
   expect(() => ask(s.db, { ...s.base, from: "overwatch", to: "builder", text: "x" })).toThrow(/builder is in acme\/api and acme\/web: say which, as acme\/api:builder/);
   expect(() => ask(s.db, { ...s.base, from: "overwatch", to: "acme/web:reviewer", text: "x" }))
-    .toThrow(/no agent reviewer in acme\/web; overwatch may ask: overwatch, babysitter, maintainer, learner, acme\/api:builder, acme\/api:reviewer, acme\/web:builder, acme\/web:designer$/);
+    .toThrow(/no agent reviewer in acme\/web; overwatch may ask: overwatch, babysitter, maintainer, learner, scripter, acme\/api:builder, acme\/api:reviewer, acme\/web:builder, acme\/web:designer$/);
   expect(() => ask(s.db, { ...s.base, from: "you", to: "shop/x:builder", text: "x" })).toThrow(/no repo shop\/x in this factory/);
   expect(buildStatus(s.db).asks.map((a: any) => a.to)).toContain("acme/web:designer");
 });

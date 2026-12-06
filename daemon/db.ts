@@ -427,6 +427,29 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      PRIMARY KEY (repo, number));
    CREATE INDEX IF NOT EXISTS pr_times_ticket ON pr_times(ticket);`,
   (db: Database) => { backfillPrTimes(db); },
+  // Factory scripts (scripts.ts, docs/scripts-plan.md): every run, each script's lifecycle state, and the learner's verdicts.
+  `CREATE TABLE IF NOT EXISTS script_runs (
+     id INTEGER PRIMARY KEY, script TEXT NOT NULL, scope TEXT NOT NULL, ticket INTEGER, session INTEGER, agent TEXT,
+     at TEXT NOT NULL, ms INTEGER NOT NULL, exit INTEGER NOT NULL, output_bytes INTEGER NOT NULL, args TEXT NOT NULL);
+   CREATE INDEX IF NOT EXISTS script_runs_script ON script_runs(script, at);
+   CREATE TABLE IF NOT EXISTS script_state (
+     script TEXT NOT NULL, scope TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('trial', 'live', 'archived')),
+     trial_at TEXT, request TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (script, scope));
+   CREATE TABLE IF NOT EXISTS script_decisions (
+     id INTEGER PRIMARY KEY, script TEXT NOT NULL, verdict TEXT NOT NULL, why TEXT, run INTEGER, at TEXT NOT NULL, ask TEXT);`,
+  // The scripts a session's brief listed (scriptstats.ts): a miss counts only in a session that was told about the script.
+  `CREATE TABLE IF NOT EXISTS script_listings (session INTEGER NOT NULL, script TEXT NOT NULL, scope TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (session, script, scope));`,
+  // The scripter's queue (scriptjobs.ts, scripter.ts): one job per script to write or fix, with the exact tokens of the runs that did it.
+  `CREATE TABLE IF NOT EXISTS script_jobs (
+     id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('build', 'fix')), name TEXT NOT NULL, scope TEXT NOT NULL CHECK (scope IN ('repo', 'global')),
+     spec TEXT NOT NULL, why TEXT, status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'done', 'failed', 'held')), approval TEXT, ask INTEGER,
+     tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, usd REAL, runs INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL, started_at TEXT, done_at TEXT, result TEXT);
+   CREATE INDEX IF NOT EXISTS script_jobs_open ON script_jobs(name) WHERE status IN ('queued', 'running', 'held');
+   CREATE TABLE IF NOT EXISTS script_job_runs (
+     id INTEGER PRIMARY KEY, job INTEGER NOT NULL REFERENCES script_jobs(id), at TEXT NOT NULL, model TEXT NOT NULL,
+     tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, usd REAL, outcome TEXT NOT NULL, note TEXT);
+   CREATE INDEX IF NOT EXISTS script_job_runs_at ON script_job_runs(at);`,
 ];
 
 export function open(path: string): Database {

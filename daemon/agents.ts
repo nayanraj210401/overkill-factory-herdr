@@ -1,7 +1,7 @@
 // Agent files, in two tiers (plan: The agents). Repo agents (triage, spec, planner,
 // builder, reviewer…) live in each repo's .factory/agents/ and can differ per repo: a
 // stage's agent loads from the repo it works in, then the lead repo, and nowhere else. The
-// factory agents (Overwatch, babysitter, maintainer, learner) are one set for every repo:
+// factory agents (Overwatch, babysitter, maintainer, learner, scripter) are one set for every repo:
 // <FACTORY_HOME>/agents/<name>.md, else the default shipped in this repo's agents/. A
 // repo's own copy of a factory agent is never read; `factory validate` warns about it.
 //
@@ -17,7 +17,7 @@ import { applySteps } from "./steps.ts";
 import type { Database } from "bun:sqlite";
 import { listRepos, ticketRepos } from "./db.ts";
 
-export const FACTORY_AGENTS = ["overwatch", "babysitter", "maintainer", "learner"] as const;
+export const FACTORY_AGENTS = ["overwatch", "babysitter", "maintainer", "learner", "scripter"] as const;
 export type FactoryAgent = (typeof FACTORY_AGENTS)[number];
 export const isFactoryAgent = (name: string): name is FactoryAgent => (FACTORY_AGENTS as readonly string[]).includes(name);
 
@@ -148,13 +148,14 @@ const ROLE_TERRITORY: Record<string, string> = {
   triage: "Grooming one ticket before it starts", spec: "INTENT.md for its ticket", plan: "SLICES.md for its ticket",
   build: "Its ticket's work, in the ticket's worktree", review: "The review verdict on its ticket's diff", verify: "Hidden checks and the holdout verdict for its ticket",
   scorer: "Scoring benchmark runs", maintain: "The factory itself", overwatch: "Talking with you, and the state of every ticket",
-  babysit: "Every PR the factory opened", learn: "What would move learn.target",
+  babysit: "Every PR the factory opened", learn: "What would move learn.target", script: "Writing and fixing factory scripts",
 };
 const HOW: Record<FactoryAgent, string> = {
   overwatch: 'factory ask overwatch "<what the person should hear or decide>"; the only agent that talks to the person',
   babysitter: 'factory ask babysitter "<text>"; read on its next run',
   maintainer: 'factory ask maintainer "<the change, and why>" --why "<evidence>"; any change to the factory, a new agent or blueprint included; it comes back as a PR',
   learner: 'factory ask learner "<text>" --why "<evidence>"; read on its next run',
+  scripter: 'factory ask scripter "<what the script should do, and why>"; read on its next run (jobs come from the learner; factory scripter jobs lists them)',
 };
 
 const territoryOf = (a: Agent | null) => (a?.territory ?? (a?.role ? ROLE_TERRITORY[a.role] : undefined) ?? "Its own stage of its own ticket").replace(/\.$/, "");

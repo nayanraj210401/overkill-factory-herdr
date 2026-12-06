@@ -65,13 +65,13 @@ body{background:var(--bg);color:var(--fg);font:13px/1.45 var(--sans);padding-blo
 .desc{color:var(--muted);margin-top:-8px;max-width:80ch}
 .usage{font:12.5px var(--mono);background:var(--raise);border-radius:7px;padding:8px 12px;display:flex;gap:10px;align-items:center}
 .usage .p{color:var(--dim)}
-.grid2{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px}
+.grid2{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px}
 @media (max-width:1300px){.grid2{grid-template-columns:1fr}}
 .card{border:1px solid var(--line);border-radius:9px;padding:12px 14px;min-width:0}
 .card h3{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:flex;gap:8px;align-items:center}
 .card h3 .r{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:400;color:var(--dim)}
 /* before / after */
-.ba{display:grid;grid-template-columns:minmax(0,1fr) 28px minmax(0,.8fr);gap:8px;align-items:center}
+.ba{display:grid;grid-template-columns:minmax(0,1.5fr) 24px minmax(0,.7fr);gap:8px;align-items:center}
 .calls{display:flex;flex-direction:column;gap:4px}
 .call{font:11.5px var(--mono);border:1px solid var(--line);border-radius:6px;padding:4px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--bg)}
 .call .kb{float:right;color:var(--dim);margin-left:8px}
@@ -84,7 +84,7 @@ body{background:var(--bg);color:var(--fg);font:13px/1.45 var(--sans);padding-blo
 .kv div b{display:block;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums} .kv div span{font-size:11.5px;color:var(--muted)}
 .kv .good b{color:var(--good)} .kv .warn b{color:var(--warn)}
 .bars{display:flex;align-items:flex-end;gap:3px;height:54px;margin-top:12px}
-.bars i{flex:1;background:var(--accent);opacity:.75;border-radius:2px 2px 0 0;min-height:2px}
+.bars i{flex:none;background:var(--accent);opacity:.75;border-radius:2px 2px 0 0;min-height:2px}
 .bars i.miss{background:var(--warn)}
 .legend{display:flex;gap:14px;font-size:11.5px;color:var(--muted);margin-top:6px}
 .legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;background:var(--accent);opacity:.75}
@@ -120,6 +120,18 @@ pre.src .cm{color:var(--dim)} pre.src .hd{color:var(--accent)}
 .cand .meta b{color:var(--fg);font-variant-numeric:tabular-nums}
 .cand .spec{margin-top:8px;font-size:12px;color:var(--muted);border-left:2px solid var(--line);padding-left:10px}
 .cand .spec b{color:var(--fg);font-weight:500}
+.bud{margin:10px 20px 0;padding:10px 14px;border:1px solid var(--line);border-radius:8px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 18px;align-items:center}
+.bud .t{font-size:12.5px} .bud .t b{font-variant-numeric:tabular-nums}
+.bud .t .k{font:11.5px var(--mono);color:var(--dim);margin-left:6px}
+.bud .seg{grid-column:1/2;display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--line)}
+.bud .seg i{display:block;height:100%}
+.bud .lg{grid-column:1/2;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--muted)}
+.bud .lg span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;background:var(--c)}
+.bud .side{grid-row:1/4;grid-column:2;font-size:12px;color:var(--muted);max-width:330px;border-left:1px solid var(--line);padding-left:16px}
+.bud .side b{color:var(--fg);font-weight:500}
+@media (max-width:1100px){.bud{grid-template-columns:1fr}.bud .side{grid-row:auto;grid-column:1;border-left:0;padding-left:0}}
+pre.brief{margin:0;font:12px/1.55 var(--mono);background:var(--bg);border:1px dashed var(--line);border-radius:8px;padding:10px 12px;white-space:pre-wrap}
+.verdict{font-weight:600} .verdict.keep{color:var(--good)} .verdict.archive{color:var(--dim)} .verdict.ask{color:var(--human)} .verdict.fix{color:var(--warn)}
 .hint{font-size:12px;color:var(--dim);max-width:80ch}
 </style>
 <style>
@@ -159,26 +171,28 @@ pre.src .cm{color:var(--dim)} pre.src .hd{color:var(--accent)}
 </style>
 <script>
 function fsSidebar(el,{on=10000,page="",onPick}={}){
-  const T=[["wait","ask",10000,"Migrate railway.json before Dec 1","builder asks you · implement","14m"],["wait","ok",409,"Bump deps","PR #52 ready to merge · 6 of 6 rules","1h"],["wait","park",425,"Export API","parked · retries used up in verify","3h"],
+  const T=[["wait","ask","ow","Overwatch","learner asks: archive worktree-state, or raise budget?","20m"],["wait","ask",10000,"Migrate railway.json before Dec 1","builder asks you · implement","14m"],["wait","ok",409,"Bump deps","PR #52 ready to merge · 6 of 6 rules","1h"],["wait","park",425,"Export API","parked · retries used up in verify","3h"],
     ["work","",412,"Rate-limit login","builder · implement S2 of 3","12:04"],["work","","maint","maintainer","refreshing irctc-mcp prompts","0:41"],["work","",418,"Timezone in reports","checker · verify · ☁ cloud","5:30"]];
   const I=[["Home",'<path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/>'],["Tickets",'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>'],["Reviews",'<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v4a5 5 0 0 0 5 5h4.5"/>',3],["Overwatch",'<path d="m5 8 4 4-4 4"/><path d="M12 17h7"/>'],["Blueprint",'<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 8 11 16M16.5 8 13 16"/>'],["Metrics",'<path d="M5 20V11M12 20V5M19 20v-6"/>'],["Scripts",'<path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m13.5 5-3 14"/>'],["Repo config",'<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="2.5"/>'],["Config",'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>']];
   const g=(k,kind)=>kind==="work"?'<span class="g"><span class="spin"></span></span>':k==="ask"?'<span class="g ask">?</span>':k==="ok"?'<span class="g ok">✓</span>':'<span class="g park">⏸</span>';
-  const row=([kind,k,id,t,s,r])=>`<div class="row ${k==="ask"?"ask":""} ${kind} ${id===on?"on":""}" tabindex="0" data-fs="${id}">${g(k,kind)}<span class="t">${id==="maint"?"":`<b>#${id}</b>`}${t}</span><span class="r">${r}</span><span class="s">${s}</span></div>`;
+  const row=([kind,k,id,t,s,r])=>`<div class="row ${k==="ask"?"ask":""} ${kind} ${id===on?"on":""}" tabindex="0" data-fs="${id}">${g(k,kind)}<span class="t">${id==="maint"||id==="ow"?"":`<b>#${id}</b>`}${t}</span><span class="r">${r}</span><span class="s">${s}</span></div>`;
   el.innerHTML=`<div class="brand"><div class="n">irctc-mcp ▾</div><small>nayanraj/irctc-mcp · main</small><div class="dm"><span style="width:7px;height:7px;border-radius:50%;background:var(--good)"></span>daemon on · 5h 54%</div></div>
     <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search tickets</div>
-    <div class="list"><div class="gh wait">Waiting on you<span class="c">3</span></div>${T.filter(x=>x[0]==="wait").map(row).join("")}
+    <div class="list"><div class="gh wait">Waiting on you<span class="c">4</span></div>${T.filter(x=>x[0]==="wait").map(row).join("")}
     <div class="gh">Working<span class="c">3</span></div>${T.filter(x=>x[0]==="work").map(row).join("")}
     <div class="quiet">4 queued · 1 blocked by #412 →</div><div class="gh fold">Settled<span class="c">5 ›</span></div></div>
     <nav class="bottom">${I.map(([n,p,b],i)=>`<div class="mi ${n===page?"on":""}" tabindex="0"><svg viewBox="0 0 24 24">${p}</svg><span>${n}${n==="Scripts"?' <span class="new">new</span>':""}</span>${b?`<span class="bd">${b}</span>`:"<span></span>"}<span class="k">⌘${i+1}</span></div>`).join("")}
     <div class="foot"><span>Today 4.1M / 10M in</span><span>$0.00</span></div><div class="fbar"><b></b></div></nav>`;
   el.querySelectorAll("[data-fs]").forEach(r=>r.onclick=()=>{el.querySelectorAll("[data-fs]").forEach(x=>x.classList.toggle("on",x===r));onPick&&onPick(r.dataset.fs)});
 }
+</script>
+
 
 <div class="win"><aside class="fs" id="fs"></aside><div class="wmain">
   <div class="top">
     <span class="crumb">irctc-mcp › <b>Scripts</b></span>
     <span class="sample">sample data</span>
-    <span class="keys">j/k script · 1–3 tabs · e edit with maintainer · o open file</span>
+    <span class="keys">j/k script · 1–4 tabs (3 Decisions, 4 Scripter) · e edit with maintainer · o open file</span>
   </div>
   <div class="ph">
     <div><h1>Scripts</h1>
@@ -186,10 +200,11 @@ function fsSidebar(el,{on=10000,page="",onPick}={}){
     <div class="tabs" role="tablist" id="tabs"></div>
   </div>
   <div class="stats" id="stats"></div>
+  <div class="bud" id="bud"></div>
   <div class="body" id="body"></div>
   <div class="status"><span>● 3 agents · 0 in cloud</span><span>5h window 54%</span><span>week 61%</span><span style="margin-left:auto">learner last ran 2h ago · next in 4h</span></div>
 </div></div>
-<p class="note">Prototype, beside the factory sidebar (Scripts sits under Metrics in its menu). Click a script, switch to Candidates or Activity, or open a script's Source. Numbers are made up.</p>
+<p class="note">Prototype, beside the factory sidebar (Scripts sits under Metrics in its menu). Click a script, switch to Candidates, Decisions or Scripter, or open a script's Source. Numbers are made up.</p>
 
 <script>
 const S=[
@@ -197,6 +212,8 @@ const S=[
   usage:"factory script ticket-context <issue> [--repo owner/name]",
   before:[["Bash","gh issue view 412","3.1"],["Bash","gh issue view 412 --comments","8.4"],["Bash","gh pr list --search \"412\"","1.2"],["Bash","gh api repos/…/issues/412/timeline","14.6"],["Bash","git log --oneline --grep \"#412\"","0.6"]],
   after:"2.9 KB · body, 6 comments in brief, 1 linked PR, 3 commits",
+  fn:["ticket-context(issue) -> the issue, its comments, linked PRs and commits as one short answer",[["issue","the issue number"]]],
+  cost:{build:"Built for 48k tokens ($0.62)",fix:"",total:"Total 48k tokens ($0.62)",pay:"≈7 runs: ≈7k tokens kept out of the context per run"},
   uses:184,saved:736,kb:"5.0 MB",err:"0.5%",adopt:91,missed:18,bars:[6,9,11,8,14,12,10,15,13,17,16,19,18,16],miss:[3,2,2,1,2,1,1,1,1,0,1,1,1,1],
   life:[["candidate","seen in 14 tickets · Nov 2"],["learner spec","request #88 · Nov 3"],["maintainer built","Nov 3 · checked on #398, #401"],["trial","10 tickets · Nov 4–9"],["live","since Nov 9"]],cur:4,
   runs:[["#418","checker","2m ago","1.1 s","2.7 KB",0],["#412","builder","24m ago","0.9 s","3.0 KB",0],["#425","planner","1h ago","1.4 s","2.2 KB",0],["#409","spec-writer","3h ago","—","0.2 KB",1],["#407","builder","5h ago","1.0 s","3.3 KB",0]]},
@@ -204,6 +221,8 @@ const S=[
   usage:"factory script pr-checks <pr> [--lines 40]",
   before:[["Bash","gh pr checks 52","1.4"],["Bash","gh run list --branch …","2.2"],["Bash","gh run view 9182 --log-failed","61.0"]],
   after:"3.8 KB · 2 failed checks, 40 lines each",
+  fn:["pr-checks(pr) -> each failed check with its first failing lines",[["pr","the PR number"]]],
+  cost:{build:"Built for 60k tokens ($0.74)",fix:"",total:"Total 60k tokens ($0.74)",pay:"≈11 runs: ≈14k tokens kept out of the context per run"},
   uses:97,saved:194,kb:"5.5 MB",err:"2.1%",adopt:78,missed:27,bars:[2,4,3,6,5,7,6,8,7,9,8,7,9,10],miss:[3,3,2,2,3,2,2,2,1,2,2,1,1,2],
   life:[["candidate","seen in 9 tickets · Oct 28"],["learner spec","request #71"],["maintainer built","Oct 29"],["trial","Oct 29–Nov 4"],["live","since Nov 4"]],cur:4,
   runs:[["#52 PR","babysitter","12m ago","3.2 s","4.1 KB",0],["#412","builder","1h ago","2.8 s","3.6 KB",0]]},
@@ -211,6 +230,8 @@ const S=[
   usage:"factory script test-changed [--base main]",
   before:[["Bash","git diff --name-only main…","0.4"],["Grep","from \"./booking\" src/**/*.test.ts","1.8"],["Read","package.json","2.1"],["Bash","bun test src/booking.test.ts …","22.5"]],
   after:"0.9 KB · 3 files run, 1 failure with its assertion",
+  fn:["test-changed() -> pass or fail per test file that covers the branch's changes",[]],
+  cost:{build:"Built for 38k tokens ($0.48)",fix:"Fixed once for 24k tokens ($0.31)",total:"Total 62k tokens ($0.79)",pay:"≈84 runs: ≈0.7k tokens kept out of the context per run"},
   uses:11,saved:33,kb:"296 KB",err:"9%",adopt:55,missed:9,bars:[0,0,0,0,0,0,0,0,0,1,2,3,2,3],miss:[3,2,4,3,2,3,2,2,3,1,1,1,0,1],
   life:[["candidate","seen in 7 tickets · Nov 20"],["learner spec","request #104"],["maintainer built","Nov 27 · checked on #415"],["trial","4 of 10 tickets"],["live",""]],cur:3,
   runs:[["#412","builder","40m ago","8.1 s","0.8 KB",0],["#418","checker","2h ago","—","0.3 KB",1]]},
@@ -218,15 +239,19 @@ const S=[
   usage:"factory script worktree-state",
   before:[["Bash","git status","0.7"],["Bash","git log --oneline -3","0.2"],["Bash","git diff --stat","1.1"]],
   after:"0.8 KB · one block",
+  fn:null,
+  cost:{build:"Building now: 129k tokens so far ($1.10)",fix:"",total:"",pay:""},
   uses:23,saved:46,kb:"18 KB",err:"0%",adopt:40,missed:34,bars:[0,0,0,0,0,0,0,0,2,3,4,5,4,5],miss:[6,7,5,6,8,7,6,5,5,4,5,4,5,4],
   life:[["candidate","seen in 22 tickets"],["learner spec","request #109"],["maintainer built","Dec 1"],["trial","6 of 10 tickets"],["live",""]],cur:3,
   runs:[["#425","checker","3h ago","0.2 s","0.8 KB",0]]},
- {id:"lint-explain",st:"retired",scope:"irctc-mcp",eff:"read",roles:"build",desc:"Retired Nov 22: its answer (avg 18 KB) was bigger than the calls it replaced (11 KB).",
+ {id:"lint-explain",st:"retired",scope:"irctc-mcp",eff:"read",roles:"build",desc:"Archived Nov 22: its answer (avg 18 KB) was bigger than the calls it replaced (11 KB).",
   usage:"factory script lint-explain <file>",
   before:[["Bash","bun run lint","6.2"],["Read","biome.json","1.4"],["Read","src/…","3.4"]],
   after:"18 KB · every rule's docs inlined",
+  fn:["lint-explain(file) -> lint problems for the file, each with its rule explained",[["file","the file to lint"]]],
+  cost:{build:"Built for 34k tokens ($0.44)",fix:"",total:"Total 34k tokens ($0.44)",pay:""},
   uses:31,saved:62,kb:"−217 KB",err:"0%",adopt:60,missed:0,bars:[3,4,3,2,4,3,2,0,0,0,0,0,0,0],miss:[0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-  life:[["candidate",""],["learner spec","request #77"],["maintainer built","Nov 10"],["trial","10 tickets"],["retired","learner request #96 · Nov 22"]],cur:4,
+  life:[["candidate",""],["learner spec","request #77"],["maintainer built","Nov 10"],["trial","10 tickets"],["archived","learner · Nov 22"]],cur:4,
   runs:[]},
 ];
 const C=[
@@ -245,16 +270,20 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",
 const pill=(st,t=st)=>`<span class="pill ${st}">${t}</span>`;
 function render(){
   const live=S.filter(s=>s.st!=="retired");
-  $("tabs").innerHTML=[["library","Library",live.length],["candidates","Candidates",C.length],["activity","Activity",""]].map(([k,n,c])=>`<button role="tab" class="${tab===k?"on":""}" data-t="${k}">${n}${c!==""?`<span class="c">${c}</span>`:""}</button>`).join("");
+  $("tabs").innerHTML=[["library","Library",live.length],["candidates","Candidates",C.length],["activity","Decisions",""],["scripter","Scripter",3]].map(([k,n,c])=>`<button role="tab" class="${tab===k?"on":""}" data-t="${k}">${n}${c!==""?`<span class="c">${c}</span>`:""}</button>`).join("");
   $("tabs").querySelectorAll("button").forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
   $("stats").innerHTML=[["4","scripts in use"],["1,009","calls saved · 30 days"],["10.8 MB","output kept out of context"],["−6.1","tool calls per PR (48 → 42)"],["2","candidates waiting"]]
     .map(([b,s],i)=>`<div class="stat ${i===1||i===3?"good":""}"><b>${b}</b><span>${s}</span></div>`).join("");
-  if(tab==="library") library(); else if(tab==="candidates") candidates(); else activity();
+  $("bud").innerHTML=`<div class="t"><b>Scripts budget</b> · today <b>412k</b> of <b>2.0M</b> tokens in · <b>30k</b> of 100k out<span class="k">budget.scripts: 5%</span></div>
+    <div class="seg">${[["var(--accent)",6],["var(--good)",5],["var(--warn)",4.5],["var(--human)",3],["var(--dim)",2.1]].map(([c,w])=>`<i style="width:${w}%;background:${c}"></i>`).join("")}</div>
+    <div class="lg"><span style="--c:var(--accent)">worktree-state 120k</span><span style="--c:var(--good)">pr-checks 100k</span><span style="--c:var(--warn)">ticket-context 90k</span><span style="--c:var(--human)">test-changed 60k</span><span style="--c:var(--dim)">other 42k</span><span>left 1.7M · resets 05:30</span></div>
+    <div class="side">The scripts budget is spent by the scripter, which writes and fixes scripts; every token it uses is here. <b>The learner spends it greedily</b> on the scripts that save the most per token; when it runs out or the learner can't decide, <b>it asks you through Overwatch</b>.<br>Auto-create: <b>read-only scripts</b> · change in Config</div>`;
+  if(tab==="library") library(); else if(tab==="candidates") candidates(); else if(tab==="scripter") scripter(); else activity();
 }
 function library(){
   const grp=(t,f)=>{const xs=S.filter(f);return xs.length?`<div class="lbl"><span>${t}</span><span>${xs.length}</span></div>`+xs.map(s=>`<button class="it ${s.id===sel?"on":""} ${s.st}" data-s="${s.id}"><div class="n">${s.id}<span class="c">${s.st==="retired"?"":s.uses+" runs"}</span></div><div class="d">${s.scope==="global"?"all repos":s.scope} · ${s.desc}</div></button>`).join(""):""};
   const s=S.find(x=>x.id===sel);
-  $("body").innerHTML=`<nav class="lst" aria-label="Scripts">${grp("Live",x=>x.st==="live")}${grp("On trial",x=>x.st==="trial")}${grp("Retired",x=>x.st==="retired")}
+  $("body").innerHTML=`<nav class="lst" aria-label="Scripts">${grp("Live",x=>x.st==="live")}${grp("On trial",x=>x.st==="trial")}${grp("Archived",x=>x.st==="retired")}
     <div class="hint" style="padding:12px 10px">Scripts live in <span class="mono">~/.factory/scripts/</span> (all repos) and <span class="mono">.factory/scripts/</span> (this repo, wins).</div></nav>
     <main class="dt">${detail(s)}</main>`;
   $("body").querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{sel=b.dataset.s;sub="overview";render()});
@@ -262,8 +291,8 @@ function library(){
 }
 function detail(s){
   const kbIn=s.before.reduce((a,c)=>a+ +c[2],0).toFixed(1);
-  const head=`<div class="dh"><h2>${s.id}</h2>${pill(s.st,s.st==="trial"?"trial · "+s.life[3][1]:s.st)}${pill(s.eff,s.eff==="read"?"read-only":"writes")}<span class="scope">${s.scope==="global"?"all repos":s.scope} · ${s.roles}</span>
-    <div class="acts">${s.st==="retired"?`<button class="btn">Ask maintainer to restore</button>`:`<button class="btn">Ask maintainer to change<kbd>e</kbd></button><button class="btn">${s.st==="trial"?"Make live now":"Retire"}</button>`}</div></div>
+  const head=`<div class="dh"><h2>${s.id}</h2>${pill(s.st,s.st==="trial"?"trial · "+s.life[3][1]:s.st==="retired"?"archived":s.st)}${pill(s.eff,s.eff==="read"?"read-only":"writes")}<span class="scope">${s.scope==="global"?"all repos":s.scope} · ${s.roles}</span>
+    <div class="acts">${s.st==="retired"?`<button class="btn">Ask learner to restore</button>`:`<button class="btn">Ask maintainer to change<kbd>e</kbd></button><button class="btn">${s.st==="trial"?"Make live now":"Archive"}</button>`}</div></div>
     <div class="desc">${esc(s.desc)}</div>
     <div class="usage"><span class="p">$</span>${esc(s.usage)}</div>
     <div class="sub">${["overview","source","runs"].map(k=>`<button class="${sub===k?"on":""}" data-sub="${k}">${k[0].toUpperCase()+k.slice(1)}</button>`).join("")}</div>`;
@@ -281,10 +310,18 @@ function detail(s){
       <div class="legend"><span>used the script</span><span class="m">made the calls by hand instead</span></div>
       <div class="adopt">Adoption <b style="color:var(--fg)">${s.adopt}%</b> · ${s.missed} sessions made the calls by hand${s.missed?" · the learner sees these":""}<div class="meter"><b style="width:${s.adopt}%"></b></div></div></div>
     </div>
+    <div class="card"><h3>Function</h3>${s.fn?`<pre class="brief">${esc(s.fn[0])}</pre>${s.fn[1].length?s.fn[1].map(p=>`<div class="hint"><span class="mono">${p[0]}</span> ${esc(p[1])}</div>`).join(""):`<div class="hint">No parameters.</div>`}`:`<div class="hint">No params or output in its header.</div>`}</div>
+    <div class="card"><h3>Cost<span class="r">paid from budget.scripts</span></h3>
+      <div class="hint" style="color:var(--muted)">${[s.cost.build,s.cost.fix].filter(Boolean).map(esc).join("<br>")}</div>
+      ${s.cost.total?`<div style="font-weight:600;margin-top:6px">${esc(s.cost.total)}</div>`:""}
+      ${s.cost.pay?`<div class="hint" style="margin-top:4px">Pays back after ${esc(s.cost.pay)} (1 KB ≈ 250 tokens)</div>`:""}</div>
+    <div class="card"><h3>In the agent's brief<span class="r">${s.st==="retired"?"not in any brief":s.st==="trial"?"~40 tokens · "+s.roles:"~40 tokens · rank "+(S.indexOf(s)+1)+" of 5 shown"}</span></h3>
+      <pre class="brief">${s.st==="retired"?"Archived scripts aren't in the brief. factory script list still shows them.":esc(`- factory script ${s.usage.replace("factory script ","")}\n  ${s.desc}\n  Use instead of: ${[...new Set(s.before.map(c=>c[1].split(" ").slice(0,3).join(" ")))].join(", ")}`)}</pre>
+      <div class="hint" style="margin-top:8px">The brief lists at most <span class="mono">scripts.brief_max</span> (5) scripts for the agent's role and repo, best saving first: three lines each, about 200 tokens in all. The others are only in <span class="mono">factory script list</span>.</div></div>
     <div class="card"><h3>History</h3><div class="life">${s.life.map((l,i)=>`<div class="s ${i<s.cur?"done":i===s.cur?"cur":""}"><b>${l[0]}</b><span>${esc(l[1])||"—"}</span></div>`).join("")}</div></div>`;
 }
 function runs(r){
-  if(!r.length) return `<div class="hint">No runs since it was retired.</div>`;
+  if(!r.length) return `<div class="hint">No runs since it was archived.</div>`;
   return `<table><tr><th>Ticket</th><th>Agent</th><th>When</th><th style="text-align:right">Time</th><th style="text-align:right">Output</th><th>Result</th></tr>${r.map(([t,a,w,ms,kb,e])=>`<tr><td><a>${t}</a></td><td>${a}</td><td>${w}</td><td class="num">${ms}</td><td class="num">${kb}</td><td class="${e?"bad":""}">${e?"exit 1 · issue not found":"ok"}</td></tr>`).join("")}</table>`;
 }
 function source(s){
@@ -316,14 +353,37 @@ function candidates(){
     ${c.req?`<span>${c.req}</span>`:""}
     ${c.st==="new"&&!/depends/.test(c.hint)?`<button class="btn pri">Ask learner for a spec</button>`:c.st==="new"?`<button class="btn">Dismiss</button>`:`<button class="btn">Open maintainer</button>`}</div></div>`).join("")}</div>`;
 }
+function scripter(){
+  const J=[["running","build","worktree-state","129k tokens ($1.10)","started 20m ago","the learner's spec: branch, last commits and changed files in one block",[]],
+    ["queued","fix","pr-checks","no tokens yet","","its answer was cut at the first failing log; the learner wants the first 20 lines",["Run now","Cancel"]],
+    ["held","build","pr-comments","no tokens yet","","budget.scripts has nothing left",["Run now","Cancel"]],
+    ["failed","build","ci-summary","44k tokens ($0.58)","1d ago","failed: the script printed more than it replaced (9.1 KB against 3.4 KB)",[]],
+    ["done","fix","test-changed","24k tokens ($0.31)","3d ago","fixed: it now exits 0 with 'no tests' when there is no package.json (test-changed)",[]],
+    ["done","build","test-changed","38k tokens ($0.48)","10d ago","wrote test-changed (repo script, read-only, 11 lines)",[]],
+    ["done","build","pr-checks","60k tokens ($0.74)","24d ago","wrote pr-checks (global script, read-only)",[]],
+    ["done","build","ticket-context","48k tokens ($0.62)","1mo ago","wrote ticket-context (global script, read-only)",[]]];
+  const col={running:"var(--accent)",queued:"var(--fg)",held:"var(--human)",failed:"var(--bad)",done:"var(--good)"};
+  $("body").innerHTML=`<div class="cands"><div class="hint">The scripter writes and fixes scripts from the learner's specs. Every token it spends is script cost.</div>
+  <div class="card"><h3>Scripter jobs<span class="r">${J.length}</span></h3><table>
+  <tr><th>Status</th><th>Kind</th><th>Script</th><th>Spent</th><th>Result</th><th></th></tr>
+  ${J.map(([st,k,n,sp,w,r,b])=>`<tr><td style="font-weight:600;color:${col[st]}">${st}</td><td>${k}</td><td class="mono" style="white-space:nowrap">${n}</td><td style="white-space:nowrap">${sp}<div style="color:var(--dim)">${w}</div></td><td style="color:${st==="failed"?"var(--bad)":"var(--muted)"}">${esc(r)}</td><td style="white-space:nowrap">${b.map((x,i)=>`<button class="btn ${i?"":"pri"}">${x}</button>`).join(" ")}</td></tr>`).join("")}</table></div></div>`;
+}
 function activity(){
-  const A=[["2m ago","#418 checker ran ticket-context","ok · 2.7 KB"],["9m ago","maintainer started verify-local","from learner request #113"],["1h ago","learner: test-changed failed on 1 of 4 runs","asked the maintainer for a fix · #114"],["2h ago","learner sent ticket-brief spec","request #112"],["Dec 1","worktree-state went on trial","maintainer · 10 tickets"],["Nov 27","test-changed went on trial","maintainer · 10 tickets"],["Nov 22","lint-explain retired","output grew: 11 KB → 18 KB per run"]];
-  $("body").innerHTML=`<div class="cands"><div class="card"><h3>What happened to scripts<span class="r">factory journal --kind script</span></h3><table>${A.map(a=>`<tr><td style="width:90px;color:var(--muted)">${a[0]}</td><td>${esc(a[1])}</td><td style="color:var(--muted)">${esc(a[2])}</td></tr>`).join("")}</table></div></div>`;
+  const D=[["ask","worktree-state","Can't call it. Saves 2 calls a run, but adoption is 40% after 6 of 10 trial tickets, and a longer trial needs about 60k a day I don't have.","Asked you through Overwatch: archive it, or raise budget.learning to 12%?","20m ago"],
+    ["keep","ticket-context","4.0 calls and 25 KB saved per run · 91% adoption · 0.5% errors. Best saving per token of all scripts.","Kept · ranked 1st in the brief","2h ago"],
+    ["fix","test-changed","1 of 4 trial runs failed (exit 1: no test file for src/types.ts).","Asked the maintainer for a fix · ~30k","2h ago"],
+    ["keep","pr-checks","2 calls and 57 KB saved per run · 78% adoption.","Kept","2h ago"],
+    ["build","ticket-brief","12 tickets · 30 runs · 41 KB of output. Worth about 4 calls a run for a ~50k build.","Spec sent to the maintainer · request #112","2h ago"],
+    ["archive","lint-explain","Its answer (18 KB) was bigger than the calls it replaced (11 KB).","Archived · out of every brief","Nov 22"]];
+  $("body").innerHTML=`<div class="cands"><div class="hint">Every learner run judges each script on what it saves for what it costs, keeps the best, and archives the rest. It needs nobody's approval for those calls. When the numbers don't settle it, or the budget would run out, it asks you through Overwatch.</div>
+  <div class="card"><h3>Learner decisions<span class="r">last run 2h ago · used 38k</span></h3><table>
+  <tr><th>Verdict</th><th>Script</th><th>Why</th><th>What happened</th><th>When</th></tr>
+  ${D.map(([v,n,w,o,t])=>`<tr><td><span class="verdict ${v==="build"?"keep":v}">${{ask:"needs you",keep:"keep",fix:"fix",build:"build",archive:"archive"}[v]}</span></td><td class="mono" style="white-space:nowrap">${n}</td><td>${esc(w)}</td><td style="color:var(--muted)">${esc(o)}${v==="ask"?' <a style="color:var(--accent);cursor:pointer">Open Overwatch →</a>':""}</td><td style="color:var(--muted);white-space:nowrap">${t}</td></tr>`).join("")}</table></div></div>`;
 }
 fsSidebar($("fs"),{on:0,page:"Scripts"});
 render();
 document.addEventListener("keydown",e=>{if(e.target.closest("input,textarea"))return;
-  if(e.key==="1"||e.key==="2"||e.key==="3"){tab=["library","candidates","activity"][+e.key-1];render()}
+  if(e.key==="1"||e.key==="2"||e.key==="3"||e.key==="4"){tab=["library","candidates","activity","scripter"][+e.key-1];render()}
   if(tab==="library"&&(e.key==="j"||e.key==="k")){const i=S.findIndex(s=>s.id===sel);sel=S[(i+(e.key==="j"?1:-1)+S.length)%S.length].id;sub="overview";render()}});
 </script>
 </body></html>

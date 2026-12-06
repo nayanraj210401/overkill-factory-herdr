@@ -32,7 +32,7 @@ Earlier drafts and the research pulled in different directions. Each clash is se
 | Labels to start and route work vs. no labels | Your GitHub Project is the queue: an issue assigned to you in its Ready column joins it, or you add one by hand. The triage agent picks the blueprint |
 | Benchmarks that propose factory changes vs. monitoring | Benchmarks are monitoring: they run apart from ticket runs and only report. Separately, the factory tunes the settings you mark tunable, between tickets, as overrides you can undo |
 | Copy Warp's layout and page names vs. our own | Our own. The sidebar lists live tickets with the factory menu at the bottom, one factory per window, and the pages use our words (Tickets, Reviews, Overwatch, Metrics, Config). Warp was a reference for ideas only |
-| Every agent per repo vs. some shared | Two tiers. Repo agents (triage, spec, planner, builder, reviewer) live in each repo's `.factory/agents/`. Factory agents (Overwatch, babysitter, maintainer, learner) are global, one each, in `~/.factory/agents/` |
+| Every agent per repo vs. some shared | Two tiers. Repo agents (triage, spec, planner, builder, reviewer) live in each repo's `.factory/agents/`. Factory agents (Overwatch, babysitter, maintainer, learner, scripter) are global, one each, in `~/.factory/agents/` |
 | Agents that each change what they need vs. one owner | Each agent has a territory. The maintainer alone changes the factory (config, blueprints, agents, housekeeping, the UI); others ask it |
 | One Overwatch per factory vs. one for everything | One Overwatch, the lead, across every repo. It is the only agent that talks to you |
 
@@ -77,6 +77,7 @@ Each page is drawn below the table. All share one sidebar.
 | Overwatch | The overwatch agent (PRD 7.1) in a live Herdr terminal: ask what's blocked, start, pause or reorder tickets, and ask for changes to the factory, which it hands to the maintainer |
 | Blueprint | Each blueprint as a graph, with run counts and gates per stage; `y` shows its YAML |
 | Metrics | Throughput, Cost, Quality, Learning and Benchmarks tabs over a date range |
+| Scripts (⌘8) | What the factory's scripts save, the scripts budget, and each script's source and runs; its buttons send a request to an agent and never edit a script |
 | Settings, repo scope | One repo of the shown factory at a time (the sidebar's repo filter, else the lead), behind a Global / repo switch on the one Settings page: an Overview of its factory.yaml, then its own `.factory/` files grouped, a readable view of the one selected, its schema check, what each file differs in or overrides, and ⌘O to open it in your editor |
 | Settings, global scope | The factory's global settings: the daemon's controls on top, then the files in `~/.factory` every repo shares (factory agents, skills, shared steps, `config.yaml`, `maintainer.json`, `overwatch.json`, `plan.json`), read-only, with ⌘O |
 | Reviews | Teammates' PRs, grouped by what each needs from you: Ready for you, Reviewing now, Waiting to start (risk and cost first, "⚠ may not fit"), Submitted. A review is a ticket, so opening one is its Ticket page with review tabs: Findings, Story, Checks, Questions, Rounds |
@@ -122,7 +123,7 @@ Settings (⌘9) has one menu entry and two scopes behind a switch under its head
 Each file says where it stands, as the daemon reads it (`lib/configfiles.js` mirrors `agentFile`, `skillDir`, `loadPrompt` and `stepFile`, and `daemon/configfiles.test.ts` checks it against them):
 
 - **overrides built-in / global / lead repo** (accent): the repo's copy runs instead of another one. A lead repo's `prompts/<x>.md` over the built-in prompt; its `steps/<x>.yaml` over `~/.factory/steps/`; a `skills/<x>/` over the lead repo's and `~/.factory/skills/`; another repo's `agents/<x>.md` over the lead repo's.
-- **not used** (blocked): the daemon never reads it. A repo copy of a factory agent (overwatch, babysitter, maintainer, learner: those load from `~/.factory/agents/`, else the shipped one), and another repo's `factory.yaml`, blueprints, prompts and steps (those load from the lead repo).
+- **not used** (blocked): the daemon never reads it. A repo copy of a factory agent (overwatch, babysitter, maintainer, learner, scripter: those load from `~/.factory/agents/`, else the shipped one), and another repo's `factory.yaml`, blueprints, prompts and steps (those load from the lead repo).
 - **from global example / from built-in example** (dim): a repo agent or step copied from the example library. Only the repo's copy runs.
 
 Under the badge, "differs from built-in" (or global, lead repo, example) when the two texts differ. Nothing judges which is older.
@@ -245,7 +246,7 @@ Every agent is a `.md` file: a YAML header and a prompt. Agents come in two tier
 | Tier | Agents | Where the file lives | How many run |
 | --- | --- | --- | --- |
 | **Repo agents** | triage (grooming), spec (intent), planner, builder, reviewer, checker, and any the maintainer adds | the `.factory/agents/` of the repo the ticket works in, else the lead repo's; never the example library | one per stage run, per ticket |
-| **Factory agents** | Overwatch, babysitter, maintainer, learner | `~/.factory/agents/`, with the shipped defaults as a fallback | one each for the whole factory, across every repo |
+| **Factory agents** | Overwatch, babysitter, maintainer, learner, scripter | `~/.factory/agents/`, with the shipped defaults as a fallback | one each for the whole factory, across every repo |
 
 Repo agents can differ per repo: a stricter reviewer for the payments repo, a builder that knows the mobile toolchain. Factory agents are global only; a repo never has its own copy.
 
@@ -315,6 +316,7 @@ Each decision is a row: what was decided, the options, the choice, the context, 
 
 - Within `learn.tunable`, the learner changes settings itself, as overrides in SQLite, between tickets. No files change.
 - When an override has held for `learn.promote_after` merged tickets (default 30), the learner asks the maintainer to make it permanent (`factory ask maintainer`, from the learner). Its evidence goes with the request: the metric (`learn.target`), its value before and after, the ticket count and the override's id. The maintainer writes it into `.factory/` in place. There is one request per override, and none while another for the same setting is open.
+- The learner keeps a memory file, `<factory dir>/memory/learner.md` (Decisions: what you decided, via `factory learn decide <ask id> yes|no`; Notes: its own carry-overs), because its runs are one-shot. Its run reads the newest entries that fit `learn.memory_max_kb`, so it doesn't ask again what you've answered. This is not the memory store. See [docs/scripts-plan.md](scripts-plan.md).
 - Anything outside the tunables (a prompt change, a lesson that should be a lint rule or test, a new stage) is a suggestion. The learner sends it to the maintainer with its evidence (`factory learn suggest "<change>" --why "<evidence>"`; a lesson loaded into `learn.promote_after` briefs files one on its own). The maintainer makes it, running a benchmark against the current setup when it can.
 - Config's Pending changes lists each open request, saying who asked: you (in Overwatch) or the learner.
 - The learner never writes files and the maintainer never decides a setting by itself, so every change has one source of evidence and one place it is made, with a backup.
@@ -610,7 +612,7 @@ Metrics gets a Reviews tab: comments kept unchanged, accepted, pushed back, miss
 
 - A repo agent can ask any global agent, and any agent in its own repo.
 - A repo agent can't ask an agent in another repo: the daemon refuses it and says to go through a global agent.
-- A global agent (Overwatch, babysitter, maintainer, learner) can ask any agent in any repo.
+- A global agent (Overwatch, babysitter, maintainer, learner, scripter) can ask any agent in any repo.
 - Each brief's neighbour map lists only the agents that agent may ask.
 - Overwatch sees every repo and every agent running in real time: which agent, in which repo, on which ticket or PR, in which stage, and its status.
 
@@ -633,6 +635,8 @@ PRD 6.4 and 6.11. The factory tunes itself, but only inside limits you set.
 
 The Learning tab on Metrics shows the target over time, each shift with its evidence and an undo, running experiments, and the lesson store.
 
+**Scripts.** The learner also spots runs of tool calls that many tickets repeat, and proposes a factory script for each: one command that replaces the run. The learner proposes and keeps or archives scripts, and the scripter, a one-shot global agent of its own, writes and fixes them (the maintainer no longer touches scripts; the scripter's runs are the exact cost of a script, paid from `budget.scripts`). [docs/scripts-plan.md](scripts-plan.md) has the design and what was built; the Scripts page shows the numbers.
+
 ## Budgets
 
 Budgets are counted in tokens, input and output separately, not dollars. On a Pro, Max or Enterprise subscription, an API-price estimate doesn't tell you how much of your 5-hour or weekly limit a ticket used, so dollars stay a display only: the API-equivalent cost shown beside the tokens. Every ticket has its own budget, and learning has a separate one, so the factory can't spend its way through your limits while it's still finding good settings.
@@ -642,7 +646,7 @@ Budgets are counted in tokens, input and output separately, not dollars. On a Pr
 - **A budget per ticket.** With fewer than 5 merged tickets on the blueprint, grooming doesn't guess: the ticket gets `budget.per_ticket`. With 5 or more, it takes the 80th percentile of their input and of their output (counted apart, so one tiny ticket can't drag it down; only tickets that reached a merged PR count) and multiplies by `headroom`. Either way there is a floor: `budget.floor` (default 50%) of `per_ticket`, or 150k input and 8k output for each stage run of the blueprint (a `per: slice` stage counts as 3 runs), whichever is larger. The decision log says how: "default: only 2 past feature tickets, need 5", or "p80 of 14 past feature tickets × 1.5, floor 1.5M in, 80k out"; Home and the ticket page show it. You can change it during grooming, or later with `b` on the ticket page. The sidebar and ticket page show use against it.
 - **What happens at the limit.** At 80% the ticket shows a warning. At 100% it stops at the next step boundary, never mid-edit, and parks in Needs you: raise the budget or drop the ticket.
 - **A daily cap,** also in tokens: when it's reached, nothing new starts.
-- **A separate learning budget.** Experiments and benchmarks spend only from `budget.learning`, never from a ticket's budget. The first `learn.warmup_tickets` tickets run on defaults with no experiments, only logging. Experiments also pause when the 5-hour window or the day's budget passes `learn.pause_above`. The Cost tab shows work and learning use apart.
+- **A separate learning budget.** Experiments and benchmarks spend only from `budget.learning`, never from a ticket's budget. The first `learn.warmup_tickets` tickets run on defaults with no experiments, only logging. Experiments also pause when the 5-hour window or the day's budget passes `learn.pause_above`. The Cost tab shows work and learning use apart. The maintainer's work on factory scripts (writing, fixing and moving them) has a budget of its own, `budget.scripts` (default 5% of the day), counted from its transcripts, not from `budget.learning`; `factory script budget` shows the day's limit, spend and spend by script, and `factory learn budget` shows learning's. Both count toward the daily cap, once. See [docs/scripts-plan.md](scripts-plan.md).
 
 ```yaml
 # .factory/factory.yaml
@@ -652,6 +656,7 @@ budget:
   floor: 50%               # of per_ticket: grooming never sets a budget below this
   per_day: { input: 40M, output: 2M }
   learning: 10%            # of per_day, for experiments and benchmarks only
+  scripts: 5%              # of per_day, for the maintainer's work on factory scripts only
   show_cost: api_equivalent
   warn_at: 80%             # of a ticket's budget: one budget-80 event, once per budget
 plan:
@@ -660,6 +665,8 @@ plan:
 learn:
   warmup_tickets: 20
   pause_above: 70%         # of the 5-hour window or the day's budget
+  memory_max_kb: 8         # of the learner's memory file its run reads (newest entries first)
+  memory_declined_days: 30 # a script you said no to isn't asked about again for this long
 ```
 
 **Account-wide settings.** What belongs to you rather than to one repo lives in `~/.factory/config.yaml`, which every factory reads. A repo's `factory.yaml` wins key by key where it sets the same thing (`plan.pause_at`, `away.*`). `budget.per_day` is checked at both levels: the factory's own cap, and the account's total over every factory today. `factory away on|off` applies to every factory, and `factory validate` checks the file.
@@ -705,7 +712,7 @@ You change the factory by asking for it. Overwatch is where you ask; the **maint
 
 **Overwatch does what you tell it.** A question ("what's blocking #425?") it answers itself. A ticket action (start, pause, reorder) it runs through the CLI. A change to the factory it hands straight to the maintainer, without asking you again: you already gave the order. It refuses only what a hard stop forbids, and says which.
 
-**The maintainer owns every change to the factory** (its territory is in "The agents" above). You tell Overwatch, and Overwatch hands it to the maintainer with `factory request`. Other agents ask it the same way: the learner with its promotions and suggestions, the babysitter with a comment that keeps coming back, Overwatch itself when it spots housekeeping. Nothing else edits `.factory/`, the account config, the factory's agents or its UI.
+**The maintainer owns every change to the factory** (its territory is in "The agents" above). You tell Overwatch, and Overwatch hands it to the maintainer with `factory request`. Other agents ask it the same way: the learner with its promotions and suggestions, the babysitter with a comment that keeps coming back, Overwatch itself when it spots housekeeping. Nothing else edits `.factory/`, the account config, the factory's agents or its UI. The one exception is factory scripts: the scripter writes and fixes those (`daemon/scripter.ts`, [docs/scripts-plan.md](scripts-plan.md)).
 
 **The maintainer is a live global session, like Overwatch.** One runs for every factory on the machine, in `~/.factory/`. A request is a note (`factory ask maintainer`, or `factory request` from you): typed into its terminal when it runs, else given in its brief when it starts. A request starts it when it isn't running, and the daemon starts it for requests that wait (the learner's), at most every 10 minutes. `factory maintainer` starts it or prints its terminal. A global agent needs no ticket to act: no blueprint, no worktree, no PR, no merge gate. Requests that were tickets on the old `factory` blueprint are closed with a note (their data stays); a repo's leftover `blueprints/factory.yaml` is never groomed, and `factory validate` says to delete it, as it says to remove a leftover `maintainer.gate`.
 
@@ -826,6 +833,7 @@ Rules for every file:
 | `grooming` | The triage agent, the blueprints it may pick from, and where questions go | all blueprints; Herdr and the issue |
 | `max_running` | How many groomed tickets run at once; the rest wait in Project order | 3 |
 | `memory` | `chunk_days`: how long a merged or closed ticket's transcript chunks are kept (`factory recall`) | 30 |
+| `scripts` | `enabled`: factory scripts on (default true); `nudge`: remind an agent that makes a listed script's calls by hand; `max_output_kb`: output kept per `factory script` run, the rest is cut and counted; `brief_max`: scripts listed in an agent's brief; the learner's thresholds: `min_tickets`: tickets a candidate needs before it is built, `trial_tickets`: tickets a script stays on trial, `min_adoption`: adoption a trial needs to go live, `max_error_rate`: above it the learner asks for a fix, `archive_unused_after`: tickets without a run before archive, `auto_create`: which scripts the learner builds without asking, `off`, `read` (read-only ones) or `all` (`write_needs_approval: false` is the deprecated `all`), `scripter.max_per_tick`: scripter jobs run in one tick, `scripter.model`: its model | true, true, 16, 5, 2, 10, 0.5, 0.05, 20, read, 1, sonnet |
 
 ```yaml
 # .factory/factory.yaml
@@ -910,7 +918,7 @@ stages:
 
 The same format as Claude Code agents: a YAML header, then the prompt in Markdown. The default agents are ported from flow-stack v1 (reviewer, checker, advocate, builder) and live in the new repo.
 
-Repo agents live here, in `.factory/agents/`. The factory agents (Overwatch, babysitter, maintainer, learner) use the same format but live in `~/.factory/agents/`, one set for every repo; the shipped defaults fill in any that's missing. The example library (`~/.factory/examples/agents/`, shipped from `examples/agents/`) uses the format too, but nothing runs from it. Every agent's brief carries the map of its neighbours: each agent's name, territory and how to ask it.
+Repo agents live here, in `.factory/agents/`. The factory agents (Overwatch, babysitter, maintainer, learner, scripter) use the same format but live in `~/.factory/agents/`, one set for every repo; the shipped defaults fill in any that's missing. The example library (`~/.factory/examples/agents/`, shipped from `examples/agents/`) uses the format too, but nothing runs from it. Every agent's brief carries the map of its neighbours: each agent's name, territory and how to ask it.
 
 A stage's agent loads from the repo the stage works in. Each stage of a ticket runs in one session, opened in the worktree of the ticket's lead repo, so that repo is the one it works in: a ticket the maintainer files for another repo works there, and that repo's `.factory/agents/<name>.md` is read first. Next comes the factory's lead repo's file, and nothing else: a stage never runs an example, so an agent neither repo has fails the stage (and `factory validate` before it). A cross-repo ticket is led by the factory's lead repo (grooming makes it so), so its stages run the lead's agents; the other repos' worktrees are worked in from that same session, and their own agent files don't apply to it. Blueprints, prompts and `factory.yaml` stay the lead repo's for every ticket, and so does the neighbour map, which every brief shares. `factory validate` checks every repo's `.factory/agents/`.
 

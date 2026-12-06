@@ -17,13 +17,17 @@ import { capsOf, intervalOf, isDue, isHealth, readTriggers, runningByTrigger } f
 import { dueHealth, healthTrigger, runHealth } from "./health.ts";
 import { buildStatus, writeStatus } from "./status.ts";
 import { validateStatus } from "../lib/status.js";
-import { parseTokens } from "../lib/model.js";
+import { compact, parseTokens } from "../lib/model.js";
 import { service, servicePid } from "./service.ts";
 import { enterStage, writeTicketFiles } from "./ticket.ts";
-import { agentSkillErrors, validateAccount, validateDir, validateFile } from "./validate.ts";
+import { accountDeprecations, agentSkillErrors, validateAccount, validateDir, validateFile } from "./validate.ts";
 import { exampleStepFiles, exampleStepsDir, installExampleSteps, stepFiles } from "./steps.ts";
 import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, installExamples, installFactoryAgents } from "./agents.ts";
 import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
+import { scriptStats } from "./scriptstats.ts";
+import { scriptsPage } from "./scriptspage.ts";
+import { validateScriptsPage } from "../lib/scripts.js";
+import { archiveScript, findScript, setAutoCreate, listScripts, liveScript, restoreScript, runScript, scriptChecks, scriptRuns, scriptsConfig, trialScript } from "./scripts.ts";
 import { editorCommands, launch, openArgv, pickEditor, setEditor } from "./editors.ts";
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
 import { login, newTicket, pollQueue, spawnDenied } from "./intake.ts";
@@ -35,7 +39,10 @@ import { postReview } from "./review-post.ts";
 import { settleReviews } from "./review-outcomes.ts";
 import { backup, closeRetiredRequests, liveMaintainer, maintainer as startMaintainer, restore } from "./maintainer.ts";
 import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup } from "./cleanup.ts";
-import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, promoteOverrides, runLearner } from "./learner.ts";
+import { cancelJob, listJobs } from "./scriptjobs.ts";
+import { runScripter } from "./scripter.ts";
+import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, learningBudget, scriptsBudget, promoteOverrides, runLearner, decide as learnDecide } from "./learner.ts";
+import { entries as memoryEntries, learnerMemoryFile, readLearnerMemory } from "./learnermemory.ts";
 import { noteAttention, waiting } from "./attention.ts";
 import { ciHistory, observedTickets, observePrs, watchPrs } from "./watch.ts";
 import { batchCandidates, toolStats } from "./toolcalls.ts";
@@ -158,9 +165,15 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   learn undo <key> | learn list      drop an override / show the active ones beside the file's value
   learn export                       print the edits that make the overrides permanent, as a patch (never writes .factory/; the maintainer applies it)
   learn suggest <the change…> --why <evidence>  the learner asks the maintainer for a change outside learn.tunable, with its evidence
+  learn budget [--json]              budget.learning today: limit, spent, left, split by learner / benchmarks, reset time (script work has its own: script budget)
   learn digest [--json]              what the learner agent reads: outcomes by setting, the target's trend, lessons, repeated comments, tool calls
   tools [ticket] [--json]            tool calls recorded from the agents' transcripts: by tool, big outputs, repeats, runs a script could batch
   learn run                          run the learner agent now (budget.learning, warmup and learn.pause_above still apply)
+  learn decide <ask id> yes|no ["<why>"]  record your answer to a question the learner put to Overwatch: closes it, remembers it in the learner's memory file
+  scripter jobs [--json]             the scripter's queue: each build or fix job, its status, runs and exact tokens
+  scripter run [<job id>]            run the scripter on the next queued job (or this one) now; budget.scripts still holds it
+  scripter cancel <job id>           drop a queued or held job
+  learn memory [--json]              the learner's memory file (<factory dir>/memory/learner.md): your decisions and its notes
   learn restore <id>                 undo the daily lesson upkeep (or lesson retire): a merged lesson takes its hits back, a retired one goes back into briefs
   lesson add <area> <text…> [--source s]  a lesson for code matching the area glob (src/auth/**); loaded when a ticket touches it
   lesson list [words…] | lesson retire <id>  the store (--json), searched by words / take one out of briefs
@@ -210,9 +223,24 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   bench <name> [--dry-run]           replay a .factory/benchmarks/<name>.yaml suite; --dry-run lists its tasks and variants and runs nothing
   claude [--json]                    which claude every factory session runs (claude.path in config.yaml, else the newest), and the others found
   validate [dir] [--json]            check .factory/ files (default ./.factory)
+  script list [--json] [--all]       the scripts agents can run: the lead repo's .factory/scripts/ over ~/.factory/scripts/ (--all: archived too)
+  script show <name> [--json]        one script: its header, where it is, and what validate finds wrong
+  script <name> [args…]              run a script (also: script run <name> …) in this folder, with FACTORY_TICKET, FACTORY_REPO and a temp
+                                     folder T; its output is capped at scripts.max_output_kb, its exit code is ours; each run is recorded
+  script runs <name> [--json]        the script's recent runs
+  script stats [--json] [--days n]   per script over the last n days (30): runs, errors, calls and output saved, misses, adoption
+  script trial <name> [--request <ask id>] [--approved]
+                                     the daemon's, after the scripter wrote it: put a script on trial (it must validate; a write script needs --approved
+                                     once the person approved it through Overwatch, when scripts.auto_create says it waits: off, or read for a write script)
+  script live <name>                 the person's "Make live" from the Scripts page: the script goes live, recorded as a promote "by the person"
+                                     (an archived or missing script is refused)
+  script budget [--json]             budget.scripts today: limit, spent, left, reset time, and the spend by script
+  script page [--json]               everything the Scripts page shows: totals, budget, scripts, candidates, decisions (also scripts.json)
+  script archive <name> | restore <name>
+                                     move a script into scripts/.archive/ (archived), or back from it (on trial from now)
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
   config editors [--json] | editor default <ide> | editor command <ide> <command…>  the IDEs for open (Config > Editors)
-  config set V2_UI|V2_SIDEBAR true|false  (or ticket_lead.enabled on|off, in the lead repo's factory.yaml)  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
+  config set V2_UI|V2_SIDEBAR true|false  (or ticket_lead.enabled on|off, or scripts.auto_create off|read|all, in the lead repo's factory.yaml)  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
   refresh [id]                       read usage, check agents and watched PRs now, rewrite status and ticket files
   status                             write status.json and print a summary
   run [--interval seconds] [--all] [--force]  the daemon: keep status.json fresh (--all: every factory); refuses while the service runs it
@@ -290,7 +318,7 @@ function wakeOverwatch(db: Database, name: string, log: (s: string) => void) {
 
 export function paths(name: string, home = factoryHome()) {
   const dir = join(home, name);
-  return { dir, db: join(dir, "factory.db"), status: join(dir, "status.json"), blueprints: join(dir, "blueprints.json"), metrics: join(dir, "metrics.json"), runs: join(dir, "runs.json") };
+  return { dir, db: join(dir, "factory.db"), status: join(dir, "status.json"), blueprints: join(dir, "blueprints.json"), metrics: join(dir, "metrics.json"), scripts: join(dir, "scripts.json"), runs: join(dir, "runs.json") };
 }
 
 // Runs a change, then refuses it (rolling back) if status.json would break the contract.
@@ -365,7 +393,31 @@ async function observe(cmd: string, sub: string | undefined, o: { name: string; 
   process.exitCode = 2;
 }
 
+// factory script <name> [args…] | script run <name> [args…]: everything after the name goes to the script
+// untouched (so its own --repo or --json stay its own); only a --name before the name picks the factory.
+function runScriptCommand(argv: string[], log: (s: string) => void) {
+  let rest = argv.slice(argv[1] === "run" ? 2 : 1);
+  let factory = process.env.FACTORY_NAME ?? basename(process.cwd());
+  if (rest[0] === "--name") { factory = rest[1]; rest = rest.slice(2); }
+  const [name, ...args] = rest;
+  if (!name) throw new Error("usage: factory script <name> [args…]");
+  const p = paths(factory);
+  const db = existsSync(p.db) ? open(p.db) : null;
+  try {
+    let repo: string | null = null;
+    if (db) {
+      const repos = listRepos(db);
+      repo = (process.env.FACTORY_REPO ? repos.find((r) => r.slug === process.env.FACTORY_REPO) : null)?.path ?? leadRepo(db)?.path ?? null;
+    }
+    const cfg = scriptsConfig(repo ? readFactory(repo) : undefined, readAccount());
+    const r = runScript(db, { name, args, repo, cwd: process.cwd(), maxKb: cfg.max_output_kb, env: { ...process.env, FACTORY_REPO: process.env.FACTORY_REPO ?? (db ? leadRepo(db)?.slug : undefined) } });
+    if (r.stdout) log(r.stdout.replace(/\n$/, ""));
+    process.exitCode = r.code;
+  } finally { db?.close(); }
+}
+
 export function main(argv: string[], log = console.log): void | Promise<void> {
+  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs", "stats", "page", "budget", "trial", "live", "archive", "restore"].includes(argv[1])) return runScriptCommand(argv, log);
   const args = [...argv];
   const name = flag(args, "name") ?? process.env.FACTORY_NAME ?? basename(process.cwd());
   const loginFlag = flag(args, "login");
@@ -426,6 +478,84 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     if (c.found.length > 1) log("to use another, ask Overwatch (\"use <path> for claude\"); the maintainer sets claude.path in ~/.factory/config.yaml");
     return;
   }
+  // Factory scripts (scripts.ts): the lead repo's .factory/scripts/ over the account's.
+  if (cmd === "script") {
+    if (!["list", "show", "runs", "stats", "page", "budget", "trial", "live", "archive", "restore"].includes(sub ?? "")) throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json] | stats [--json] [--days n] | page [--json] | budget [--json] | trial <name> [--request <ask id>] [--approved] | live <name> | archive <name> | restore <name>");
+    let repoPath: string | null = null;
+    if (existsSync(p.db)) { const db = open(p.db); try { repoPath = leadRepo(db)?.path ?? null; } finally { db.close(); } }
+    if (sub === "list") {
+      const scripts = listScripts({ repo: repoPath, all });
+      if (json) return log(JSON.stringify(scripts));
+      if (!scripts.length) return log("no scripts (.factory/scripts/ in the lead repo, or ~/.factory/scripts/)");
+      for (const s of scripts) log(`${s.errors.length ? "✗" : " "} ${s.name}  [${s.scope}${s.archived ? ", archived" : ""}]  ${s.effects ?? "?"}  ${s.description ?? ""}`);
+      return;
+    }
+    if (sub === "stats") {
+      const days = daysFlag === null ? 30 : Number(daysFlag);
+      if (!(Number.isFinite(days) && days > 0)) throw new Error("--days takes a number of days, like --days 30");
+      if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
+      const db = open(p.db);
+      let st: ReturnType<typeof scriptStats>;
+      try { st = scriptStats(db, { days, repo: repoPath }); } finally { db.close(); }
+      if (json) return log(JSON.stringify(st));
+      const t = st.totals;
+      log(`last ${days} days: ${t.calls_saved} calls saved, ${t.output_saved_kb} KB of output saved, ${t.scripts_in_use} scripts in use (${t.runs} runs, ${t.misses} misses)`);
+      for (const s of st.scripts) log(`  ${s.name}  [${s.scope}, ${s.state}]  ${s.runs} runs, ${s.errors} errors, ${s.avg_output_kb ?? "-"} KB each; saved ${s.calls_saved} calls, ${s.output_saved_kb ?? "?"} KB; ${s.misses} misses; adoption ${s.adoption === null ? "-" : `${Math.round(s.adoption * 100)}%`}`);
+      return;
+    }
+    if (sub === "budget") {
+      if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
+      if (!repoPath) throw new Error("no lead repo: budget.scripts is read from its .factory/factory.yaml");
+      const db = open(p.db);
+      let b: ReturnType<typeof scriptsBudget>;
+      try { b = scriptsBudget(db, repoPath, new Date()); } finally { db.close(); }
+      if (json) return log(JSON.stringify(b));
+      const n = (t: { input: number | null; output: number | null } | null) => (t ? `${t.input == null ? "no limit" : compact(t.input)} in, ${t.output == null ? "no limit" : compact(t.output)} out` : "no limit");
+      log(`budget.scripts today: limit ${n(b.limit)} · spent ${n(b.spent)} · left ${n(b.left)}`);
+      for (const x of b.by_script) log(`  ${x.name} ${n(x)}`);
+      return log(`  resets ${b.resets_at}`);
+    }
+    if (sub === "page") {
+      if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
+      const db = open(p.db);
+      let doc: ReturnType<typeof scriptsPage>;
+      try { doc = scriptsPage(db, { repo: repoPath, now: now() }); } finally { db.close(); }
+      if (json) return log(JSON.stringify(doc));
+      const t = doc.totals;
+      return log(`${doc.scripts.length} scripts (${t.scripts_in_use} in use), ${t.calls_saved} calls saved, ${doc.candidates.length} candidates, ${doc.decisions.length} decisions`);
+    }
+    const name = rest[0];
+    if (sub === "trial" || sub === "live" || sub === "archive" || sub === "restore") {
+      if (!name) throw new Error(`usage: factory script ${sub} <name>${sub === "trial" ? " [--request <ask id>] [--approved]" : ""}`);
+      if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
+      const db = open(p.db);
+      try {
+        if (sub === "live") return log(liveScript(db, { name, repo: repoPath }));
+        if (sub === "archive") return log(archiveScript(db, { name, repo: repoPath }));
+        if (sub === "restore") return log(restoreScript(db, { name, repo: repoPath }));
+        const cfg = scriptsConfig(repoPath ? readFactory(repoPath) : undefined, readAccount());
+        const request = flag(args, "request");
+        return log(trialScript(db, { name, repo: repoPath, request, approved: args.includes("--approved"), autoCreate: cfg.auto_create }));
+      } finally { db.close(); }
+    }
+    if (sub === "runs") {
+      if (!name) throw new Error("usage: factory script runs <name> [--json]");
+      const db = existsSync(p.db) ? open(p.db) : null;
+      let runs: ReturnType<typeof scriptRuns> = [];
+      try { if (db) runs = scriptRuns(db, name); } finally { db?.close(); }
+      if (json) return log(JSON.stringify(runs));
+      if (!runs.length) return log(`no runs of ${name} yet`);
+      for (const r of runs) log(`${r.at.slice(0, 19)}  #${r.id}  exit ${r.exit}  ${r.ms}ms  ${r.output_bytes}B  ${r.ticket != null ? `ticket ${r.ticket}` : "no ticket"}${r.agent ? `  ${r.agent}` : ""}${r.args.length ? `  ${r.args.join(" ")}` : ""}`);
+      return;
+    }
+    const s = name ? findScript(name, { repo: repoPath }) : null;
+    if (!s) throw new Error(`no script "${name}": looked in .factory/scripts/${name} and ~/.factory/scripts/${name} (archived too)`);
+    if (json) return log(JSON.stringify(s));
+    log(`${s.name}  [${s.scope}${s.archived ? ", archived" : ""}]  ${s.path.replace(homedir(), "~")}`);
+    for (const [k, v] of [["description", s.description], ["usage", s.usage], ["replaces", s.replaces.join(" > ")], ["effects", s.effects], ["roles", s.roles.join(", ")], ["origin", s.origin]]) if (v) log(`  ${k}: ${v}`);
+    for (const e of s.errors) log(`  ✗ ${e}`);
+    return;
+  }
   // Every factory's, not only --name's: Overwatch's answer to "what's running" (live.ts).
   if (cmd === "agents" && sub === "live") {
     const r = liveRoster({ run: sh, now: now() });
@@ -469,7 +599,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     const key = rest[0];
     const needLeadPath = () => { const db = open(p.db); try { return needLead(db).path; } finally { db.close(); } };
     if (sub === "set") {
-      const r = key === "ticket_lead.enabled" ? setLeadEnabled(needLeadPath(), rest[1]) : setSwitch(key, rest[1]);
+      const r = key === "ticket_lead.enabled" ? setLeadEnabled(needLeadPath(), rest[1]) : key === "scripts.auto_create" ? setAutoCreate(needLeadPath(), rest[1]) : setSwitch(key, rest[1]);
       // Every factory reads the account file: rewrite each status.json now, so a window switches at once.
       const done: string[] = [];
       for (const n of factories()) {
@@ -477,6 +607,11 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         try { writeStatus(db, paths(n).status); done.push(n); } catch (e) { log(`factory ${n}: ${(e as Error).message}`); } finally { db.close(); }
       }
       return log(`${key}: ${r.value} in ${r.file}${r.changed ? "" : " (already)"}${done.length ? `; status rewritten for ${done.join(", ")}` : ""}`);
+    }
+    if (sub === "get" && key === "scripts.auto_create") { // Config > Scripts: the lead repo's mode, over the account's
+      const path = needLeadPath();
+      const v = { value: scriptsConfig(readFactory(path), readAccount()).auto_create, file: join(path, ".factory", "factory.yaml") };
+      return log(json ? JSON.stringify(v) : `scripts.auto_create: ${v.value} in ${v.file}`);
     }
     if (sub === "get" && key === "ticket_lead") { // Config > Ticket leads: the lead repo's ticket_lead block
       const v = { ...leadConfig(needLeadPath()), file: join(needLeadPath(), ".factory", "factory.yaml") };
@@ -500,7 +635,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       return log(json ? JSON.stringify(v) : `default: ${v.default ?? "none"}\n${Object.entries(v.commands).map(([k, c]) => `${k}: ${c}`).join("\n")}`);
     }
     if (sub === "editor") { setEditor(rest[0], rest.slice(1)); return log("saved"); }
-    throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json] | factory config editors [--json] | factory config editor default <ide> | command <ide> <command…> | factory config set ${SWITCHES.join("|")} true|false | factory config get ticket_lead [--json] | factory config set ticket_lead.enabled on|off`);
+    throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json] | factory config editors [--json] | factory config editor default <ide> | command <ide> <command…> | factory config set ${SWITCHES.join("|")} true|false | factory config get ticket_lead [--json] | factory config set ticket_lead.enabled on|off | factory config get scripts.auto_create [--json] | factory config set scripts.auto_create off|read|all`);
   }
   if (cmd === "validate") {
     // An account config (~/.factory/config.yaml, or a copy of it) is checked as one.
@@ -511,7 +646,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     const results = accountLike ? [{ path: sub, errors: validateAccount(readFileSync(sub, "utf8")) }]
       : agentLike ? [{ path: sub, errors: validateFile(`agents/${basename(sub)}`, readFileSync(sub, "utf8")) }]
       : validateDir(own);
-    if (!sub && existsSync(accountFile())) results.push({ path: accountFile().replace(homedir(), "~"), errors: validateAccount(readFileSync(accountFile(), "utf8")) });
+    if (!sub && existsSync(accountFile())) results.push({ path: accountFile().replace(homedir(), "~"), errors: validateAccount(readFileSync(accountFile(), "utf8")), warnings: accountDeprecations(readFileSync(accountFile(), "utf8")) } as any);
     // The factory agents, one set for every repo, are checked with the account config.
     // Their skills: ~/.factory/skills/ only, since a factory agent is one for every repo.
     const agentErrors = (f: string) => { const text = readFileSync(f, "utf8"); return [...validateFile(`agents/${basename(f)}`, text), ...agentSkillErrors(text, null)]; };
@@ -522,6 +657,8 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     if (!sub) for (const f of [...stepFiles(), ...exampleStepFiles()]) results.push({ path: f.replace(homedir(), "~"), errors: validateFile(`steps/${basename(f)}`, readFileSync(f, "utf8")) });
     // And the factory skills (yours and the shipped ones), which agents list by name (skills.ts).
     if (!sub) for (const f of skillFiles()) results.push({ path: f.replace(homedir(), "~"), errors: skillFileErrors(readFileSync(f, "utf8")) });
+    // The factory scripts, the repo's and the account's (scripts.ts).
+    if (!sub) for (const dir of [own, factoryHome()]) results.push(...scriptChecks(dir));
     // Every other repo of the factory: its own repo agents, which its tickets' stages run (agents.ts).
     // .factory/ stays local (local.ts): a repo that tracks it is told how to stop, never changed for you.
     const tracked = (slug: string, path: string) => { const n = trackedFactory(path).length; if (n) results.push({ path: `${slug} .factory/`, errors: [], warnings: [trackedWarning(slug, n)] } as any); };
@@ -765,9 +902,12 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     } else if (cmd === "asks") {
       if (sub === "done") {
         if (!Number.isInteger(Number(rest[0]))) throw new Error("usage: factory asks done <note id>");
+        const a = openAsks(db).find((x) => x.id === Number(rest[0]));
         change(db, () => doneAsk(db, Number(rest[0]), now()));
         writeStatus(db, p.status);
-        return log(`note #${rest[0]} done`);
+        log(`note #${rest[0]} done`);
+        if (a && a.from === "learner" && a.to === "overwatch") log(`hint: to remember the answer, use factory learn decide ${a.id} yes|no "<their words>" instead`);
+        return;
       }
       const list = openAsks(db, sub);
       if (json) return log(JSON.stringify(list));
@@ -1242,18 +1382,56 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         for (const x of d.settings) log(`  ${x.key} = ${x.value}: ${x.merged}/${x.tickets} merged, ${x.reverted} reverted, target ${x.target ?? "–"}`);
         const due = learnerDue(db, lead.path, new Date());
         log(`next run: ${due.due ? (learnerHold(db, lead.path, new Date()) ?? `due (${due.why})`) : due.why}`);
+      } else if (sub === "budget") {
+        const b = learningBudget(db, lead.path, new Date());
+        if (json) return log(JSON.stringify(b));
+        const n = (t: { input: number | null; output: number | null } | null) => (t ? `${t.input == null ? "no limit" : compact(t.input)} in, ${t.output == null ? "no limit" : compact(t.output)} out` : "no limit");
+        log(`budget.learning today: limit ${n(b.limit)} · spent ${n(b.spent)} · left ${n(b.left)}`);
+        log(`  learner runs ${n(b.split.learner)} · benchmarks ${n(b.split.benchmarks)}`);
+        log(`  resets ${b.resets_at}`);
       } else if (sub === "run") {
         const r = runLearner(db, { dir: p.dir, repo: lead.path, slug: lead.slug, run: sh, now: now(), force: true, commit: (fn) => change(db, fn) });
         if (!r.ran) throw new Error(`the learner didn't run: ${r.why}`);
         log(`learner run: ${r.status}${r.status === "done" ? "" : ` (${r.why})`}`);
         for (const f of r.filed) log(`note #${f.id} for the maintainer: ${f.title}`);
         for (const x of r.skipped) log(`already asked: ${x}`);
+      } else if (sub === "decide") {
+        if (!Number.isInteger(Number(rest[0])) || !rest[0]) throw new Error('usage: factory learn decide <ask id> yes|no ["<why>"]');
+        let r!: ReturnType<typeof learnDecide>;
+        change(db, () => { r = learnDecide(db, { id: Number(rest[0]), answer: rest[1] ?? "", words: rest.slice(2).join(" ") || why, dir: p.dir, slug: lead.slug, run: sh, now: now() }); });
+        writeStatus(db, p.status);
+        log(`note #${rest[0]} closed; remembered in ${learnerMemoryFile(p.dir)}`);
+        if (r.job) log(`scripter job #${r.job.id}: ${r.job.kind} ${r.job.name}`);
+      } else if (sub === "memory") {
+        if (json) return log(JSON.stringify({ file: learnerMemoryFile(p.dir), ...memoryEntries(p.dir) }));
+        log(`# ${learnerMemoryFile(p.dir)}`);
+        log(readLearnerMemory(p.dir).trimEnd() || "(nothing remembered yet)");
       } else if (sub === "restore") {
         if (!Number.isInteger(Number(rest[0])) || !rest[0]) throw new Error("usage: factory learn restore <id>");
         let l!: ReturnType<typeof restoreLesson>;
         change(db, () => { l = restoreLesson(db, Number(rest[0]), now()); });
         log(l.dup_of != null ? `lesson ${l.id} restored: no longer merged into ${l.dup_of}; ${l.moved_hits} hit${l.moved_hits === 1 ? "" : "s"} back` : `lesson ${l.id} restored: back in briefs`);
-      } else throw new Error("usage: factory learn set|undo|list|export|suggest|digest|run|restore");
+      } else throw new Error("usage: factory learn set|undo|list|export|suggest|digest|budget|run|decide|memory|restore");
+    } else if (cmd === "scripter") {
+      const lead = needLead(db);
+      const label = (j: ReturnType<typeof listJobs>[number]) => `#${j.id}  ${j.kind} ${j.name} [${j.scope}]  ${j.status}${j.status === "held" ? ` (${j.result})` : ""}  ${j.runs} run${j.runs === 1 ? "" : "s"}, ${compact(j.tokens_in)} in, ${compact(j.tokens_out)} out${j.usd != null ? `, $${j.usd.toFixed(2)}` : ""}${j.result && j.status !== "held" ? `  ${j.result}` : ""}`;
+      if (sub === "jobs") {
+        const jobs = listJobs(db);
+        if (json) return log(JSON.stringify(jobs));
+        if (!jobs.length) return log("no scripter jobs (the learner's build and fix verdicts queue them)");
+        for (const j of jobs) log(label(j));
+      } else if (sub === "run") {
+        if (rest[0] != null && !Number.isInteger(Number(rest[0]))) throw new Error("usage: factory scripter run [<job id>]");
+        const r = runScripter(db, { dir: p.dir, repo: lead.path, slug: lead.slug, run: sh, now: now(), only: rest[0] != null ? Number(rest[0]) : undefined, commit: (fn) => change(db, fn) });
+        writeStatus(db, p.status);
+        if (!r.ran.length) throw new Error(`the scripter didn't run: ${r.why}`);
+        for (const j of r.ran) log(label(j));
+      } else if (sub === "cancel") {
+        if (!Number.isInteger(Number(rest[0])) || !rest[0]) throw new Error("usage: factory scripter cancel <job id>");
+        let j!: ReturnType<typeof cancelJob>;
+        change(db, () => { j = cancelJob(db, Number(rest[0]), now()); });
+        log(`job #${j.id} (${j.kind} ${j.name}) cancelled`);
+      } else throw new Error("usage: factory scripter jobs [--json] | run [<job id>] | cancel <job id>");
     } else if (cmd === "memory") {
       // An agent's memory (memory.ts): it is the agent this session runs as, in the ticket's repo.
       const m = [...rest];
@@ -1632,6 +1810,11 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     if (r.ran) log(`factory: learner run ${r.status}${r.status === "done" ? `: ${r.filed.length} request${r.filed.length === 1 ? "" : "s"} for the maintainer` : ` (${r.why})`}`);
     for (const f of r.filed) log(`factory: note #${f.id}: the learner asks the maintainer to ${f.title}`);
   } catch (e) { log(`factory: the learner agent: ${(e as Error).message}`); }
+  // The scripter: at most scripts.scripter.max_per_tick queued jobs (held while budget.scripts is spent).
+  try {
+    const r = runScripter(db, { dir: p.dir, repo: repoDir, slug: lead.slug, run, now: nowIso, commit: (fn) => change(db, fn) });
+    for (const j of r.ran) log(`factory: scripter job #${j.id} (${j.kind} ${j.name}): ${j.status}${j.result ? `: ${j.result}` : ""}`);
+  } catch (e) { log(`factory: the scripter: ${(e as Error).message}`); }
   // Lesson upkeep, daily: near-duplicates merge, lessons unused for learn.retire_after days retire.
   const lastUpkeep = getMeta(db, "lessons_upkeep_at");
   if (!lastUpkeep || Date.now() - Date.parse(lastUpkeep) >= UPKEEP_EVERY) {
@@ -1750,6 +1933,7 @@ function writeAll(db: Database, p: ReturnType<typeof paths>) {
   const lead = leadRepo(db);
   if (lead) writeBlueprints(db, lead.path, p.blueprints);
   writeMetrics(db, p.metrics);
+  try { writeScriptsPage(db, p.scripts, lead?.path ?? null); } catch (e) { console.error(`scripts.json: ${(e as Error).message}`); }
   writeRuns(db, p.runs);
   writeBenchmarks(db, p.dir);
   for (const t of s.tickets) writeTicketFiles(db, p.dir, t.id);
@@ -1773,6 +1957,15 @@ export function writeMetrics(db: Database, path: string, now = new Date()) {
   writeIfChanged(path, JSON.stringify(doc) + "\n");
   removeStale(charts.stale);
   try { linkCharts(dirname(path)); } catch (e) { console.error(`charts link: ${(e as Error).message}`); }
+  return doc;
+}
+
+// scripts.json for the Scripts page, checked against lib/scripts.js and written atomically.
+export function writeScriptsPage(db: Database, path: string, repo: string | null, now = new Date()) {
+  const doc = scriptsPage(db, { repo, now: now.toISOString() });
+  const errors = validateScriptsPage(doc);
+  if (errors.length) throw new Error(`scripts.json would break the contract:\n${errors.join("\n")}`);
+  writeIfChanged(path, JSON.stringify(doc) + "\n");
   return doc;
 }
 
