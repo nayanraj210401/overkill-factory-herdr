@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { draftOf, withDraft, blankDraft, draftRow, newTicketId, draftRun, draftBlueprints, DRAFT_ID } from "../lib/draft.js";
+import { HANDOFF_NOTE, draftOf, withDraft, blankDraft, draftRow, newTicketId, draftRun, draftBlueprints, DRAFT_ID } from "../lib/draft.js";
 import { sidebarView, rowTitle } from "../lib/sidebar.js";
 
 test("a draft is kept per factory and goes away with no daemon call", () => {
@@ -32,4 +32,8 @@ test("the draft is the first row of Drafts, titled New ticket, and no ticket", (
   const v = sidebarView({ factory: { name: "f" }, tickets: [] }, [], Date.now(), draftRow());
   assert.deepEqual(v.drafts.map((r) => [r.ticket, r.kind, rowTitle(r)]), [[DRAFT_ID, "draft", "New ticket"]]);
   assert.equal(sidebarView({ factory: { name: "f" }, tickets: [] }, [], Date.now()).drafts.length, 0);
+});
+
+test("Hand it to the factory is new with the hand-off note, then groom", () => {
+  assert.deepEqual(draftRun("auto", "fix login").steps, [["new", "fix login", "--note", HANDOFF_NOTE], ["groom", "@id"]]);
 });
