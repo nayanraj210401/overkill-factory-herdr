@@ -7,9 +7,9 @@
 // A repo's .factory/scripts/ wins over <FACTORY_HOME>/scripts/ by name; archived ones sit in
 // scripts/.archive/ and are found only when asked for. Same two-level lookup as skills.ts.
 import type { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { bashHit } from "./guard.ts";
 import { badSkillName } from "./skills.ts";
 
@@ -193,4 +193,60 @@ export function runScript(db: Database | null, o: { name: string; args: string[]
 export type ScriptRun = { id: number; script: string; scope: string; ticket: number | null; session: number | null; agent: string | null; at: string; ms: number; exit: number; output_bytes: number; args: string[] };
 export function scriptRuns(db: Database, name: string, limit = 20): ScriptRun[] {
   return (db.query("SELECT * FROM script_runs WHERE script = ? ORDER BY id DESC LIMIT ?").all(name, limit) as any[]).map((r) => ({ ...r, args: JSON.parse(r.args) }));
+}
+
+// The lifecycle commands the maintainer runs (docs/scripts-plan.md, "The maintainer"): trial, archive, restore.
+const setState = (db: Database, s: Script, state: "trial" | "archived", at: string, request: string | null = null) =>
+  db.query("INSERT INTO script_state (script, scope, state, trial_at, request, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(script, scope) DO UPDATE SET state = excluded.state, trial_at = excluded.trial_at, request = excluded.request, updated_at = excluded.updated_at")
+    .run(s.name, s.scope, state, state === "trial" ? at : null, request, at);
+
+// The file or folder to move: scripts/<name>, or its folder when the script is <name>/run.
+const entryOf = (s: Script) => (s.path.endsWith("/run") && basename(dirname(s.path)) === s.name ? dirname(s.path) : s.path);
+
+// Puts a live script on trial: it must exist, not be archived, and pass validation; a write script needs `approved` while
+// scripts.write_needs_approval holds. trial_at is when its trial starts; request is the ask it answers.
+export function trialScript(db: Database, o: { name: string; repo?: string | null; home?: string; request?: string | null; approved?: boolean; needsApproval: boolean; now?: string }): string {
+  if (badSkillName(o.name)) throw new Error(`"${o.name}" is not a script name`);
+  const s = listScripts({ repo: o.repo, home: o.home }).find((x) => x.name === o.name);
+  if (!s) throw new Error(`no live script "${o.name}" (archived ones need factory script restore ${o.name})`);
+  if (s.errors.length) throw new Error(`script "${o.name}" does not validate:\n${s.errors.map((e) => `  ${e}`).join("\n")}`);
+  if (s.effects === "write" && o.needsApproval && !o.approved) throw new Error(`"${o.name}" has effects: write, and scripts.write_needs_approval is on: only after the person approved it through Overwatch, with --approved`);
+  const at = o.now ?? new Date().toISOString();
+  setState(db, s, "trial", at, o.request ?? null);
+  return `${s.name} [${s.scope}] is on trial from ${at}${o.request ? `, answering request ${o.request}` : ""}`;
+}
+
+// Moves a live script into its level's scripts/.archive/ and marks it archived; archiving an archived one changes nothing.
+export function archiveScript(db: Database, o: { name: string; repo?: string | null; home?: string; now?: string }): string {
+  if (badSkillName(o.name)) throw new Error(`"${o.name}" is not a script name`);
+  const all = listScripts({ repo: o.repo, home: o.home, all: true });
+  const live = all.find((x) => x.name === o.name && !x.archived);
+  if (!live) {
+    const old = all.find((x) => x.name === o.name);
+    if (!old) throw new Error(`no script "${o.name}"`);
+    setState(db, old, "archived", o.now ?? new Date().toISOString());
+    return `${o.name} is already archived: nothing to do`;
+  }
+  const from = entryOf(live);
+  const dir = join(dirname(from), ".archive");
+  mkdirSync(dir, { recursive: true });
+  rmSync(join(dir, o.name), { recursive: true, force: true });
+  renameSync(from, join(dir, o.name));
+  setState(db, live, "archived", o.now ?? new Date().toISOString());
+  return `${o.name} [${live.scope}] moved to ${join(dir, o.name).replace(homedir(), "~")}, archived`;
+}
+
+// Moves an archived script back and puts it on trial from now.
+export function restoreScript(db: Database, o: { name: string; repo?: string | null; home?: string; now?: string }): string {
+  if (badSkillName(o.name)) throw new Error(`"${o.name}" is not a script name`);
+  const all = listScripts({ repo: o.repo, home: o.home, all: true });
+  const old = all.find((x) => x.name === o.name && x.archived);
+  if (!old) throw new Error(all.some((x) => x.name === o.name) ? `"${o.name}" is not archived` : `no script "${o.name}"`);
+  const from = entryOf(old);
+  const to = join(dirname(dirname(from)), o.name);
+  if (existsSync(to)) throw new Error(`cannot restore "${o.name}": ${to.replace(homedir(), "~")} already exists`);
+  renameSync(from, to);
+  const at = o.now ?? new Date().toISOString();
+  setState(db, old, "trial", at);
+  return `${o.name} [${old.scope}] restored to ${to.replace(homedir(), "~")}, on trial from ${at}`;
 }

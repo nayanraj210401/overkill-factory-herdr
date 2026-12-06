@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { briefScripts, findScript, listScripts, parseHeader, runScript, scriptChecks, scriptsConfig } from "./scripts.ts";
+import { archiveScript, briefScripts, findScript, listScripts, parseHeader, runScript, scriptChecks, scriptsConfig, restoreScript, trialScript } from "./scripts.ts";
 import { main, paths } from "./cli.ts";
 import { open } from "./db.ts";
 import { validateAccount, validateFile } from "./validate.ts";
@@ -249,4 +249,84 @@ test("brief scripts: off, a zero cap or no scripts give nothing", () => {
   expect(briefScripts(db, { repos: [], role: "spec", max: 5, enabled: false, now: NOW })).toBe("");
   expect(briefScripts(db, { repos: [], role: "spec", max: 0, now: NOW })).toBe("");
   expect(briefScripts(db, { repos: [], role: "spec", max: 5, now: NOW })).not.toBe("");
+});
+
+const stateRow = (db: ReturnType<typeof open>, name: string, scope = "global") => db.query("SELECT state, trial_at, request FROM script_state WHERE script = ? AND scope = ?").get(name, scope) as { state: string; trial_at: string | null; request: string | null } | null;
+const newDb = () => open(join(mkdtempSync(join(tmpdir(), "scripts-db-")), "f.db"));
+
+test("trial: writes the state with trial_at and the request, and updates it on a second run", () => {
+  const h = home();
+  const db = newDb();
+  put(h, "a", text("a"));
+  expect(trialScript(db, { name: "a", request: "7", needsApproval: true, now: "2026-01-01T00:00:00Z" })).toContain("on trial");
+  expect(stateRow(db, "a")).toEqual({ state: "trial", trial_at: "2026-01-01T00:00:00Z", request: "7" });
+  trialScript(db, { name: "a", request: "9", needsApproval: true, now: "2026-02-01T00:00:00Z" });
+  expect(stateRow(db, "a")).toEqual({ state: "trial", trial_at: "2026-02-01T00:00:00Z", request: "9" });
+});
+
+test("trial refuses an invalid, a missing and an archived script", () => {
+  const h = home();
+  const db = newDb();
+  put(h, "bad", text("bad", { drop: "usage" }));
+  put(h, "old", text("old"));
+  archiveScript(db, { name: "old" });
+  expect(() => trialScript(db, { name: "bad", needsApproval: true })).toThrow("missing `usage`");
+  expect(() => trialScript(db, { name: "old", needsApproval: true })).toThrow("no live script");
+  expect(() => trialScript(db, { name: "nope", needsApproval: true })).toThrow("no live script");
+  expect(stateRow(db, "bad")).toBeNull();
+  expect(stateRow(db, "old")?.state).toBe("archived");
+});
+
+test("trial refuses a write script without --approved while write_needs_approval holds", () => {
+  const h = home();
+  const db = newDb();
+  put(h, "w", text("w", { effects: "write", body: "echo hi" }));
+  expect(() => trialScript(db, { name: "w", needsApproval: true })).toThrow("--approved");
+  expect(stateRow(db, "w")).toBeNull();
+  trialScript(db, { name: "w", needsApproval: true, approved: true });
+  expect(stateRow(db, "w")?.state).toBe("trial");
+  trialScript(db, { name: "w", needsApproval: false });
+});
+
+test("archive moves a file or a folder into .archive/ and is a no-op the second time; restore moves it back on trial", () => {
+  const h = home();
+  const r = repo();
+  const db = newDb();
+  put(h, "f", text("f"));
+  mkdirSync(join(r, ".factory/scripts/d"), { recursive: true });
+  writeFileSync(join(r, ".factory/scripts/d/run"), text("d"));
+  chmodSync(join(r, ".factory/scripts/d/run"), 0o755);
+  writeFileSync(join(r, ".factory/scripts/d/helper.sh"), "x");
+  expect(archiveScript(db, { name: "f", repo: r })).toContain("archived");
+  expect(existsSync(join(h, "scripts/f"))).toBe(false);
+  expect(existsSync(join(h, "scripts/.archive/f"))).toBe(true);
+  expect(stateRow(db, "f")?.state).toBe("archived");
+  expect(archiveScript(db, { name: "f", repo: r })).toContain("already archived");
+  archiveScript(db, { name: "d", repo: r });
+  expect(existsSync(join(r, ".factory/scripts/.archive/d/helper.sh"))).toBe(true);
+  expect(stateRow(db, "d", "repo")?.state).toBe("archived");
+  expect(listScripts({ repo: r }).map((x) => x.name)).toEqual([]);
+  restoreScript(db, { name: "d", repo: r, now: "2026-03-01T00:00:00Z" });
+  expect(existsSync(join(r, ".factory/scripts/d/run"))).toBe(true);
+  expect(stateRow(db, "d", "repo")).toEqual({ state: "trial", trial_at: "2026-03-01T00:00:00Z", request: null });
+  expect(() => restoreScript(db, { name: "d", repo: r })).toThrow("not archived");
+  expect(() => archiveScript(db, { name: "zz" })).toThrow('no script "zz"');
+});
+
+test("factory script trial | archive | restore work through the command", () => {
+  const h = home();
+  const r = repo();
+  put(join(r, ".factory"), "c", text("c"));
+  main(["init", "--repo", "acme/api", "--path", r, "--name", "sc3"], () => {});
+  const out: string[] = [];
+  const log = (s: string) => out.push(s);
+  main(["script", "trial", "c", "--request", "4", "--name", "sc3"], log);
+  expect(out[0]).toContain("answering request 4");
+  main(["script", "archive", "c", "--name", "sc3"], log);
+  expect(existsSync(join(r, ".factory/scripts/.archive/c"))).toBe(true);
+  main(["script", "restore", "c", "--name", "sc3"], log);
+  expect(existsSync(join(r, ".factory/scripts/c"))).toBe(true);
+  const db = open(paths("sc3").db);
+  try { expect(stateRow(db, "c", "repo")?.state).toBe("trial"); } finally { db.close(); }
+  expect(h).toBeTruthy();
 });
