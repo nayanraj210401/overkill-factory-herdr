@@ -1,0 +1,24 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -11,7 +11,7 @@
+   "dependencies": {
+-    "express": "^4.19.2",
+-    "zod": "^3.22.4",
+-    "redis": "^4.6.13"
++    "express": "^4.21.1",
++    "zod": "^3.23.8",
++    "redis": "^4.7.0"
+   }
+diff --git a/package-lock.json b/package-lock.json
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,6 +1,6 @@
+ {
+-  "lockfileVersion": 3,
++  "lockfileVersion": 3,
+   "packages": {
+-    "node_modules/express": { "version": "4.19.2" },
++    "node_modules/express": { "version": "4.21.1" },
++    "node_modules/path-to-regexp": { "version": "0.1.10" },
+   }

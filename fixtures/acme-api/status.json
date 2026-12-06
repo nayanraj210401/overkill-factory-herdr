@@ -1023,6 +1023,487 @@
           "who": "daemon"
         }
       ]
+    },
+    {
+      "id": 10004,
+      "title": "Agents decide by defaults and ask only real product questions",
+      "state": "ready",
+      "blueprint": "chore",
+      "stage": "merge",
+      "detail": "6 of 6 ready rules",
+      "updated_at": "2026-11-21T09:58:00Z",
+      "tokens": {
+        "input": 900000,
+        "output": 30000
+      },
+      "budget": {
+        "input": 1500000,
+        "output": 80000
+      },
+      "usd": 0.9,
+      "where": "local",
+      "pr": {
+        "number": 512,
+        "watched": true,
+        "checked_at": "2026-11-21T09:58:00Z",
+        "url": "https://github.com/acme/api/pull/512",
+        "state": "open",
+        "ci": "pass"
+      },
+      "blocked_by": null,
+      "needs": null,
+      "events": [
+        {
+          "kind": "created",
+          "text": "created from GitHub issue #409",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "groomed",
+          "text": "groomed: runs the chore blueprint",
+          "at": "2026-11-21T07:04:00Z",
+          "who": "triage"
+        },
+        {
+          "kind": "check",
+          "text": "tests PASS: 212 of 212",
+          "at": "2026-11-21T07:38:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "pr",
+          "text": "opened PR #512",
+          "at": "2026-11-21T09:31:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "ready",
+          "text": "ready: 6 of 6 ready rules pass",
+          "at": "2026-11-21T09:58:00Z",
+          "who": "daemon"
+        }
+      ]
+    },
+    {
+      "id": 10005,
+      "title": "Split guard: no split unless the owner's note asks",
+      "state": "running",
+      "blueprint": "chore",
+      "stage": "implement",
+      "detail": "Review round 1: fixing 2 comments",
+      "updated_at": "2026-11-21T09:58:00Z",
+      "tokens": {
+        "input": 900000,
+        "output": 30000
+      },
+      "budget": {
+        "input": 1500000,
+        "output": 80000
+      },
+      "usd": 0.9,
+      "where": "local",
+      "pr": {
+        "number": 513,
+        "watched": true,
+        "checked_at": "2026-11-21T09:58:00Z",
+        "url": "https://github.com/acme/api/pull/513",
+        "state": "open",
+        "ci": "pass"
+      },
+      "blocked_by": null,
+      "needs": null,
+      "events": [
+        {
+          "kind": "created",
+          "text": "created from GitHub issue #409",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "groomed",
+          "text": "groomed: runs the chore blueprint",
+          "at": "2026-11-21T07:04:00Z",
+          "who": "triage"
+        },
+        {
+          "kind": "check",
+          "text": "tests PASS: 212 of 212",
+          "at": "2026-11-21T07:38:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "pr",
+          "text": "opened PR #513",
+          "at": "2026-11-21T09:31:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke on 3 new review comments and handed round 1 to the babysitter",
+          "at": "2026-11-21T09:41:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "lead-sleep",
+          "text": "lead slept after 1 min, 4000 tokens in, 600 out",
+          "at": "2026-11-21T09:42:00Z",
+          "who": "lead"
+        }
+      ],
+      "round": {
+        "n": 1,
+        "started_at": "2026-11-21T09:40:00Z",
+        "closed_at": null,
+        "comments": [
+          {
+            "id": 1,
+            "author": "dana",
+            "path": "daemon/split.ts",
+            "body": "This should read the owner note, not just splitRequested.",
+            "verdict": "fix",
+            "suggested": "fix",
+            "decided_by": "babysitter",
+            "state": "fixing",
+            "line": 14
+          },
+          {
+            "id": 2,
+            "author": "dana",
+            "path": "prompts/stage.md",
+            "body": "There is a second \"confirm\" on line 52. Remove it too.",
+            "verdict": "fix",
+            "suggested": "fix",
+            "decided_by": "babysitter",
+            "state": "fixing",
+            "line": 41
+          },
+          {
+            "id": 3,
+            "author": "dana",
+            "path": "prompts/groom.md",
+            "body": "Can unresolved defaults also block the merge?",
+            "verdict": "pushback",
+            "suggested": "pushback",
+            "decided_by": "babysitter",
+            "state": "replying",
+            "line": 12
+          }
+        ],
+        "cost": {
+          "input": 142000,
+          "output": 6000
+        },
+        "budget": {
+          "input": 400000,
+          "output": 40000
+        },
+        "away_pushbacks": 0,
+        "agreement": {
+          "rate": 0.91,
+          "examples": 11,
+          "min": 0.85,
+          "ok": true
+        }
+      },
+      "agent": "builder",
+      "prs": [
+        {
+          "repo": "acme/api",
+          "number": 513,
+          "watched": true,
+          "ready": true,
+          "state": "open",
+          "url": "https://github.com/acme/api/pull/513",
+          "review": "changes_requested"
+        }
+      ],
+      "pr_rollup": {
+        "state": "blocked",
+        "merged": 0,
+        "total": 1,
+        "text": "blocked"
+      }
+    },
+    {
+      "id": 10006,
+      "title": "Prompts: stop asking to confirm the branch name",
+      "state": "ready",
+      "blueprint": "chore",
+      "stage": "merge",
+      "detail": "Review round 1: 1 comment needs you",
+      "updated_at": "2026-11-21T09:58:00Z",
+      "tokens": {
+        "input": 900000,
+        "output": 30000
+      },
+      "budget": {
+        "input": 1500000,
+        "output": 80000
+      },
+      "usd": 0.9,
+      "where": "local",
+      "pr": {
+        "number": 514,
+        "watched": true,
+        "checked_at": "2026-11-21T09:58:00Z",
+        "url": "https://github.com/acme/api/pull/514",
+        "state": "open",
+        "ci": "pass"
+      },
+      "blocked_by": null,
+      "needs": null,
+      "events": [
+        {
+          "kind": "created",
+          "text": "created from GitHub issue #409",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "groomed",
+          "text": "groomed: runs the chore blueprint",
+          "at": "2026-11-21T07:04:00Z",
+          "who": "triage"
+        },
+        {
+          "kind": "check",
+          "text": "tests PASS: 212 of 212",
+          "at": "2026-11-21T07:38:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "pr",
+          "text": "opened PR #514",
+          "at": "2026-11-21T09:31:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke on 3 new review comments and handed round 1 to the babysitter",
+          "at": "2026-11-21T09:41:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "ci",
+          "text": "CI re-ran on PR #514: green",
+          "at": "2026-11-21T09:52:00Z",
+          "who": "daemon"
+        }
+      ],
+      "round": {
+        "n": 1,
+        "started_at": "2026-11-21T09:40:00Z",
+        "closed_at": null,
+        "comments": [
+          {
+            "id": 1,
+            "author": "dana",
+            "path": "daemon/split.ts",
+            "body": "This should read the owner note, not just splitRequested.",
+            "verdict": "fix",
+            "suggested": "fix",
+            "decided_by": "babysitter",
+            "state": "fixed",
+            "line": 14,
+            "sha": "a1b2c3d"
+          },
+          {
+            "id": 2,
+            "author": "dana",
+            "path": "prompts/stage.md",
+            "body": "There is a second \"confirm\" on line 52. Remove it too.",
+            "verdict": "fix",
+            "suggested": "fix",
+            "decided_by": "babysitter",
+            "state": "fixed",
+            "line": 41,
+            "sha": "e4f5a6b"
+          },
+          {
+            "id": 3,
+            "author": "dana",
+            "path": "prompts/groom.md",
+            "body": "Can unresolved defaults also block the merge?",
+            "verdict": "escalate",
+            "suggested": "escalate",
+            "decided_by": "babysitter",
+            "state": "needs-you",
+            "line": 12
+          }
+        ],
+        "cost": {
+          "input": 211000,
+          "output": 9000
+        },
+        "budget": {
+          "input": 400000,
+          "output": 40000
+        },
+        "away_pushbacks": 0,
+        "agreement": {
+          "rate": 0.91,
+          "examples": 11,
+          "min": 0.85,
+          "ok": true
+        }
+      },
+      "prs": [
+        {
+          "repo": "acme/api",
+          "number": 514,
+          "watched": true,
+          "ready": true,
+          "state": "open",
+          "url": "https://github.com/acme/api/pull/514",
+          "review": "changes_requested"
+        }
+      ],
+      "pr_rollup": {
+        "state": "blocked",
+        "merged": 0,
+        "total": 1,
+        "text": "blocked"
+      }
+    },
+    {
+      "id": 10007,
+      "title": "Tests for the split guard and the prompt wording",
+      "state": "ready",
+      "blueprint": "chore",
+      "stage": "merge",
+      "detail": "Review round 1: 2 fixed, 1 pushed back \u00b7 6 of 6 ready rules",
+      "updated_at": "2026-11-21T09:58:00Z",
+      "tokens": {
+        "input": 900000,
+        "output": 30000
+      },
+      "budget": {
+        "input": 1500000,
+        "output": 80000
+      },
+      "usd": 0.9,
+      "where": "local",
+      "pr": {
+        "number": 515,
+        "watched": true,
+        "checked_at": "2026-11-21T09:58:00Z",
+        "url": "https://github.com/acme/api/pull/515",
+        "state": "open",
+        "ci": "pass"
+      },
+      "blocked_by": null,
+      "needs": null,
+      "events": [
+        {
+          "kind": "created",
+          "text": "created from GitHub issue #409",
+          "at": "2026-11-21T06:58:00Z",
+          "who": "you"
+        },
+        {
+          "kind": "groomed",
+          "text": "groomed: runs the chore blueprint",
+          "at": "2026-11-21T07:04:00Z",
+          "who": "triage"
+        },
+        {
+          "kind": "check",
+          "text": "tests PASS: 212 of 212",
+          "at": "2026-11-21T07:38:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "pr",
+          "text": "opened PR #515",
+          "at": "2026-11-21T09:31:00Z",
+          "who": "daemon"
+        },
+        {
+          "kind": "lead-wake",
+          "text": "lead woke on 3 new review comments and handed round 1 to the babysitter",
+          "at": "2026-11-21T09:41:00Z",
+          "who": "lead"
+        },
+        {
+          "kind": "review",
+          "text": "review round 1: 2 fixed, 1 pushed back",
+          "at": "2026-11-21T09:56:00Z",
+          "who": "agent"
+        },
+        {
+          "kind": "ready",
+          "text": "ready: 6 of 6 ready rules pass",
+          "at": "2026-11-21T09:58:00Z",
+          "who": "daemon"
+        }
+      ],
+      "round": {
+        "n": 1,
+        "started_at": "2026-11-21T09:40:00Z",
+        "closed_at": "2026-11-21T09:56:00Z",
+        "comments": [
+          {
+            "id": 1,
+            "author": "dana",
+            "path": "daemon/split.ts",
+            "body": "This should read the owner note, not just splitRequested.",
+            "verdict": "fix",
+            "suggested": "fix",
+            "decided_by": "babysitter",
+            "state": "fixed",
+            "line": 14,
+            "sha": "a1b2c3d"
+          },
+          {
+            "id": 2,
+            "author": "dana",
+            "path": "prompts/stage.md",
+            "body": "There is a second \"confirm\" on line 52. Remove it too.",
+            "verdict": "fix",
+            "suggested": "fix",
+            "decided_by": "babysitter",
+            "state": "fixed",
+            "line": 41,
+            "sha": "e4f5a6b"
+          },
+          {
+            "id": 3,
+            "author": "dana",
+            "path": "prompts/groom.md",
+            "body": "Can unresolved defaults also block the merge?",
+            "verdict": "pushback",
+            "suggested": "pushback",
+            "decided_by": "babysitter",
+            "state": "replied",
+            "line": 12
+          }
+        ],
+        "away_pushbacks": 1,
+        "agreement": {
+          "rate": 0.91,
+          "examples": 11,
+          "min": 0.85,
+          "ok": true
+        }
+      },
+      "prs": [
+        {
+          "repo": "acme/api",
+          "number": 515,
+          "watched": true,
+          "ready": true,
+          "state": "open",
+          "url": "https://github.com/acme/api/pull/515",
+          "review": "changes_requested"
+        }
+      ],
+      "pr_rollup": {
+        "state": "blocked",
+        "merged": 0,
+        "total": 1,
+        "text": "blocked"
+      }
     }
   ]
 }

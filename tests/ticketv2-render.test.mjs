@@ -87,7 +87,7 @@ test("PR ready: the ready rules and the PR sit in Changes; Open PR / Send back i
   for (const id of ["your-move", "btn-open-pr", "btn-send-back", "ready-rules", "run-prs", "panel-changes"]) assert.ok(ids.has(id), id);
   assert.match(words, /6 of 6 ready rules/);
   assert.match(words, /#511 Bump dependencies/);
-  assert.match(words, /Nothing is running\s+your merge/);
+  assert.match(words, /Nothing is running · watching PR #511\s+checked .* the merge is yours/); // #409 has a watched PR: the babysitter page (ticketbs.js)
 });
 
 test("the header carries the title, the chips, the ask and the shared links", () => {
