@@ -107,12 +107,33 @@ export function scriptChecks(dir: string): { path: string; errors: string[] }[] 
   }));
 }
 
-// scripts.enabled and scripts.max_output_kb: the repo's factory.yaml over the account's config.yaml.
-export type ScriptsConfig = { enabled?: boolean; max_output_kb?: number };
-export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefined)[]): { enabled: boolean; max_output_kb: number } {
+// scripts.enabled, scripts.max_output_kb and scripts.brief_max: the repo's factory.yaml over the account's config.yaml.
+export type ScriptsConfig = { enabled?: boolean; max_output_kb?: number; brief_max?: number };
+export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefined)[]): { enabled: boolean; max_output_kb: number; brief_max: number } {
   const pick = <K extends keyof ScriptsConfig>(k: K) => layers.map((l) => l?.scripts?.[k]).find((v) => v !== undefined);
   const kb = pick("max_output_kb");
-  return { enabled: pick("enabled") ?? true, max_output_kb: typeof kb === "number" && kb > 0 ? kb : 16 };
+  const max = pick("brief_max");
+  return { enabled: pick("enabled") ?? true, max_output_kb: typeof kb === "number" && kb > 0 ? kb : 16, brief_max: typeof max === "number" && Number.isInteger(max) && max >= 0 ? max : 5 };
+}
+
+// The brief's scripts section: trial and live scripts (one with no state row was written by hand: trial) for the
+// agent's role across the session's repos and the account's, a repo's winning by name; live first, then the most
+// runs in the last 30 days, then name; at most `max`, three lines each. "" when none, or when scripts are off.
+export function briefScripts(db: Database, o: { repos: string[]; role?: string; max: number; enabled?: boolean; home?: string; now?: string }): string {
+  if (o.enabled === false || o.max <= 0) return "";
+  const byName = new Map<string, Script>();
+  for (const dir of [...o.repos, null]) for (const s of listScripts({ repo: dir, home: o.home })) if (!byName.has(s.name) || (dir && byName.get(s.name)!.scope === "global")) byName.set(s.name, s);
+  const since = new Date(Date.parse(o.now ?? new Date().toISOString()) - 30 * 86400_000).toISOString();
+  const stateOf = db.query("SELECT state FROM script_state WHERE script = ? AND scope = ?");
+  const runsOf = db.query("SELECT COUNT(*) AS n FROM script_runs WHERE script = ? AND scope = ? AND at >= ?");
+  const ranked = [...byName.values()]
+    .filter((s) => !s.errors.length && (!s.roles.length || (o.role !== undefined && s.roles.includes(o.role))))
+    .map((s) => ({ s, state: (stateOf.get(s.name, s.scope) as { state: string } | null)?.state ?? "trial", runs: (runsOf.get(s.name, s.scope, since) as { n: number }).n }))
+    .filter((x) => x.state !== "archived")
+    .sort((a, b) => Number(b.state === "live") - Number(a.state === "live") || b.runs - a.runs || a.s.name.localeCompare(b.s.name));
+  const lines = ranked.slice(0, o.max).map(({ s }) => `- factory script ${s.usage}\n  ${s.description}\n  Use instead of: ${s.replaces.join(", ")}`);
+  if (ranked.length > o.max) lines.push("More: factory script list");
+  return lines.join("\n");
 }
 
 // The session an agent runs a script from: its ticket's open session (the one of its stage when FACTORY_AT names it).

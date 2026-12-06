@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findScript, listScripts, parseHeader, runScript, scriptChecks, scriptsConfig } from "./scripts.ts";
+import { briefScripts, findScript, listScripts, parseHeader, runScript, scriptChecks, scriptsConfig } from "./scripts.ts";
 import { main, paths } from "./cli.ts";
 import { open } from "./db.ts";
 import { validateAccount, validateFile } from "./validate.ts";
@@ -171,8 +171,12 @@ test("an archived script does not run, and a run outside a session has no ticket
 });
 
 test("scripts config: defaults, factory.yaml over the account, and bad values are refused", () => {
-  expect(scriptsConfig()).toEqual({ enabled: true, max_output_kb: 16 });
-  expect(scriptsConfig({ scripts: { max_output_kb: 4 } }, { scripts: { enabled: false, max_output_kb: 8 } })).toEqual({ enabled: false, max_output_kb: 4 });
+  expect(scriptsConfig()).toEqual({ enabled: true, max_output_kb: 16, brief_max: 5 });
+  expect(scriptsConfig({ scripts: { max_output_kb: 4 } }, { scripts: { enabled: false, max_output_kb: 8 } })).toEqual({ enabled: false, max_output_kb: 4, brief_max: 5 });
+  expect(scriptsConfig({ scripts: { brief_max: 2 } }, { scripts: { brief_max: 9 } }).brief_max).toBe(2);
+  expect(validateFile("factory.yaml", "name: x\nscripts: { brief_max: -1 }\n").join()).toContain("scripts.brief_max");
+  expect(validateFile("factory.yaml", "name: x\nscripts: { brief_max: 1.5 }\n").join()).toContain("scripts.brief_max");
+  expect(validateFile("factory.yaml", "name: x\nscripts: { brief_max: 0 }\n")).toEqual([]);
   expect(validateFile("factory.yaml", "name: x\nscripts: { enabled: yes-please }\n")).not.toEqual([]);
   expect(validateFile("factory.yaml", "name: x\nscripts: { max_output_kb: 0 }\n").join()).toContain("scripts.max_output_kb");
   expect(validateFile("factory.yaml", "name: x\nscripts: { enabled: false, max_output_kb: 32 }\n")).toEqual([]);
@@ -185,4 +189,64 @@ test("session settings let a worker run factory script without a prompt", () => 
   const argv = withHandoffHook(["claude"], dir, 7, null, []);
   const settings = JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1], "utf8"));
   expect(settings.permissions.allow).toContain("Bash(factory script:*)");
+});
+
+// The brief's scripts section.
+const named = (name: string, o: { roles?: string; desc?: string } = {}) => text(name).replace("# roles: spec, plan", o.roles === undefined ? "# roles: spec, plan" : `# roles: ${o.roles}`).replace("Shows things.", o.desc ?? "Shows things.").replace("x <n>", `${name} <n>`);
+const state = (db: ReturnType<typeof open>, script: string, scope: string, st: string) => db.query("INSERT INTO script_state (script, scope, state, updated_at) VALUES (?, ?, ?, ?)").run(script, scope, st, "2026-01-01T00:00:00Z");
+const ran = (db: ReturnType<typeof open>, script: string, scope: string, at: string, n = 1) => { for (let i = 0; i < n; i++) db.query("INSERT INTO script_runs (script, scope, at, ms, exit, output_bytes, args) VALUES (?, ?, ?, 1, 0, 1, '[]')").run(script, scope, at); };
+const NOW = "2026-06-30T00:00:00Z";
+
+test("brief scripts: three lines each, a role's scripts only, no roles means every role", () => {
+  const h = home();
+  const db = open(":memory:");
+  put(h, "for-spec", named("for-spec", { desc: "Spec help." }));
+  put(h, "for-build", named("for-build", { roles: "build" }));
+  put(h, "for-all", named("for-all", { roles: "" }));
+  expect(briefScripts(db, { repos: [], role: "spec", max: 5, now: NOW })).toBe(
+    "- factory script for-all <n>\n  Shows things.\n  Use instead of: Bash: gh issue, Bash: git log\n"
+    + "- factory script for-spec <n>\n  Spec help.\n  Use instead of: Bash: gh issue, Bash: git log");
+  expect(briefScripts(db, { repos: [], role: "build", max: 5, now: NOW })).toContain("for-build");
+  expect(briefScripts(db, { repos: [], role: "build", max: 5, now: NOW })).not.toContain("for-spec");
+  expect(briefScripts(db, { repos: [], role: undefined, max: 5, now: NOW })).not.toContain("for-spec");
+});
+
+test("brief scripts: the repo wins over the account by name; archived ones are left out", () => {
+  const h = home();
+  const r = repo();
+  const db = open(":memory:");
+  put(h, "both", named("both", { desc: "Global." }));
+  put(join(r, ".factory"), "both", named("both", { desc: "Repo." }));
+  put(h, "gone", named("gone"));
+  state(db, "gone", "global", "archived");
+  const out = briefScripts(db, { repos: [r], role: "spec", max: 5, now: NOW });
+  expect(out).toContain("Repo.");
+  expect(out).not.toContain("Global.");
+  expect(out).not.toContain("gone");
+});
+
+test("brief scripts: live before trial, then runs in the last 30 days, then name; the cap says More", () => {
+  const h = home();
+  const db = open(":memory:");
+  for (const n of ["a-trial", "b-busy", "c-live", "d-old"]) put(h, n, named(n));
+  state(db, "c-live", "global", "live");
+  ran(db, "b-busy", "global", "2026-06-20T00:00:00Z", 3);
+  ran(db, "a-trial", "global", "2026-06-20T00:00:00Z", 1);
+  ran(db, "d-old", "global", "2026-01-01T00:00:00Z", 9); // outside the window
+  const names = (max: number) => briefScripts(db, { repos: [], role: "spec", max, now: NOW }).split("\n").filter((l) => l.startsWith("- ")).map((l) => l.split(" ")[3]);
+  expect(names(9)).toEqual(["c-live", "b-busy", "a-trial", "d-old"]);
+  expect(briefScripts(db, { repos: [], role: "spec", max: 9, now: NOW })).not.toContain("More:");
+  const cut = briefScripts(db, { repos: [], role: "spec", max: 2, now: NOW });
+  expect(names(2)).toEqual(["c-live", "b-busy"]);
+  expect(cut.endsWith("\nMore: factory script list")).toBe(true);
+});
+
+test("brief scripts: off, a zero cap or no scripts give nothing", () => {
+  const h = home();
+  const db = open(":memory:");
+  expect(briefScripts(db, { repos: [], role: "spec", max: 5, now: NOW })).toBe("");
+  put(h, "x", named("x"));
+  expect(briefScripts(db, { repos: [], role: "spec", max: 5, enabled: false, now: NOW })).toBe("");
+  expect(briefScripts(db, { repos: [], role: "spec", max: 0, now: NOW })).toBe("");
+  expect(briefScripts(db, { repos: [], role: "spec", max: 5, now: NOW })).not.toBe("");
 });

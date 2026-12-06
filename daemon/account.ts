@@ -6,7 +6,7 @@
 //   away:    { blueprints: [chore], budget: 1M/100k, review_rounds: 2, never: ["src/auth/**"] }
 //   cloud:   { on_sleep: move | off }                     # move running tickets to the cloud at sleep, back at wake
 //   artifacts: { as: artifact | doc | off, publish: [INTENT.md, SLICES.md] }  # share plans on claude.ai (artifacts.ts)
-//   scripts: { enabled: true, max_output_kb: 16 }          # factory scripts (scripts.ts); factory.yaml wins key by key
+//   scripts: { enabled: true, max_output_kb: 16, brief_max: 5 }        # factory scripts (scripts.ts); factory.yaml wins key by key
 //   profile: { taste: ["…"], rules: ["…"] }                # in every agent's brief
 //   editors: { default: code, commands: { zed: "zed" } }  # Open in IDE (editors.ts); code, cursor, zed, idea are built in
 //   V2_UI:   true | false                                 # the new Ticket and Blueprint pages; false by default
@@ -25,7 +25,7 @@ export type Account = {
   away?: Record<string, unknown>;
   cloud?: { on_sleep?: "move" | "off" };
   artifacts?: { as?: "artifact" | "doc" | "off"; publish?: string[] };
-  scripts?: { enabled?: boolean; max_output_kb?: number };
+  scripts?: { enabled?: boolean; max_output_kb?: number; brief_max?: number };
   profile?: { taste?: string[]; rules?: string[] };
   claude?: { path?: string };
   editors?: { default?: string; commands?: Record<string, string> };

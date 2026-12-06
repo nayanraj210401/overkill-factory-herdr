@@ -826,7 +826,7 @@ Rules for every file:
 | `grooming` | The triage agent, the blueprints it may pick from, and where questions go | all blueprints; Herdr and the issue |
 | `max_running` | How many groomed tickets run at once; the rest wait in Project order | 3 |
 | `memory` | `chunk_days`: how long a merged or closed ticket's transcript chunks are kept (`factory recall`) | 30 |
-| `scripts` | `enabled`: factory scripts on (default true); `max_output_kb`: output kept per `factory script` run, the rest is cut and counted | true, 16 |
+| `scripts` | `enabled`: factory scripts on (default true); `max_output_kb`: output kept per `factory script` run, the rest is cut and counted; `brief_max`: scripts listed in an agent's brief | true, 16, 5 |
 
 ```yaml
 # .factory/factory.yaml

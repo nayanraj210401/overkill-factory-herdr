@@ -26,7 +26,7 @@ const gate = { enum: ["human", "auto"] };
 const AWAY: Rule = { object: { blueprints: strs, budget: str, review_rounds: num, never: strs, min_agreement: num } };
 // cloud: in factory.yaml and in the account's config.yaml (daemon/sleep.ts).
 // scripts: in factory.yaml and in the account's config.yaml (daemon/scripts.ts).
-const SCRIPTS: Rule = { object: { enabled: "boolean", max_output_kb: num } };
+const SCRIPTS: Rule = { object: { enabled: "boolean", max_output_kb: num, brief_max: num } };
 const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
 export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];
@@ -117,10 +117,12 @@ export function validateAccount(text: string): string[] {
   return errors;
 }
 
-// scripts.max_output_kb: a positive number of kilobytes.
+// scripts.max_output_kb: a positive number of kilobytes. scripts.brief_max: a whole number, 0 or more.
 function scriptsRange(doc: unknown, errors: string[]) {
   const kb = (doc as any)?.scripts?.max_output_kb;
   if (typeof kb === "number" && !(kb > 0)) errors.push("scripts.max_output_kb: kilobytes of output kept per run, above 0 (default 16)");
+  const max = (doc as any)?.scripts?.brief_max;
+  if (max !== undefined && !(Number.isInteger(max) && max >= 0)) errors.push("scripts.brief_max: scripts listed in an agent's brief, a whole number from 0 (default 5)");
 }
 
 // A share, so 85 (meaning 85%) can't quietly close the gate for good.

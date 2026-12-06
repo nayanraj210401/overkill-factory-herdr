@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { transcriptDir, parseTranscript, type Use } from "./usage.ts";
 import { flagFile, snapshotFile, withHandoffHook } from "./handoff-hook.ts";
 import { openAgent, withFactory } from "./herdr.ts";
-import { agentSettings, argvFor, brief, loadBlueprint, readFactory, shareFor, type Run } from "./runner.ts";
+import { agentSettings, argvFor, brief, loadBlueprint, readFactory, scriptsFor, shareFor, type Run } from "./runner.ts";
 import { agentRepos, factoryMap, loadAgent } from "./agents.ts";
 import { publishStep } from "./artifacts.ts";
 import { loadPrompt, render } from "./prompts.ts";
@@ -183,7 +183,7 @@ function handoffBrief(db: Database, o: { dir: string; repo: string; run: Run; s:
   let stagePrompt: string | undefined, output: string | undefined;
   try { ({ prompt: stagePrompt, output } = own ? loadBlueprint(o.repo, own).stages[o.s.stage] ?? {} : {}); } catch {}
   const share = shareFor(db, { repo: o.repo, id: t.id, folder: o.folder, output });
-  const stageBrief = brief(t, o.s.stage, agent?.prompt ?? null, o.folder, agent?.role, repos, [], loadPrompt(o.repo, stagePrompt ?? "stage"), "", share, "", "", digestBlock(db, t.id));
+  const stageBrief = brief(t, o.s.stage, agent?.prompt ?? null, o.folder, agent?.role, repos, [], loadPrompt(o.repo, stagePrompt ?? "stage"), "", share, "", "", digestBlock(db, t.id), scriptsFor(db, { repo: o.repo, repos: repos.flatMap((r) => r.worktree ?? []), role: agent?.role }));
   // The handoff this session starts from is renamed HANDOFF.session-<n-1>.md; it is shared as HANDOFF.md.
   const kept = join(o.folder, `HANDOFF.session-${o.n - 1}.md`);
   return render(loadPrompt(o.repo, "handoff"), {

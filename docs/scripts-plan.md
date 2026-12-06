@@ -220,7 +220,7 @@ One feature per sub-agent. Each slice ends with its tests and `scripts/check.sh`
    - Migration for `script_runs`, `script_state` (state, trial start, request) and `script_decisions`.
    - `Bash(factory script:*)` in the session settings.
    - Done when: a run from a ticket worktree writes its row with ticket and session, and a running agent doesn't get a permission prompt.
-3. **The brief.**
+3. **The brief.** **Built** (`briefScripts` in `daemon/scripts.ts`, `scriptsFor` and the `scripts` slot in `daemon/runner.ts` and `daemon/handoff.ts`, `{{scripts}}` in `daemon/prompts.ts` and `stage.md`, `scripts.brief_max`).
    - The `{{scripts}}` placeholder and filling it in `runner.ts`, filtered by role and repo, ranked, capped at `brief_max`.
    - Add to the brief snapshot test.
    - Done when: a builder's brief lists the right scripts, and the section disappears with none.
