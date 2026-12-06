@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateScriptsPage, headerTiles, budgetView, libraryGroups, libraryOrder, dailyBars, detailView, candidateRows, decisionRows, scriptButtons, kb } from "../lib/scripts.js";
+import { validateScriptsPage, autoCreateLine, headerTiles, budgetView, libraryGroups, libraryOrder, dailyBars, detailView, candidateRows, decisionRows, scriptButtons, kb } from "../lib/scripts.js";
 
 const doc = JSON.parse(readFileSync(new URL("../fixtures/acme-api/scripts.json", import.meta.url), "utf8"));
 const by = (n) => doc.scripts.find((s) => s.name === n);
@@ -18,6 +18,15 @@ test("header tiles: five, the change in calls per ticket reads as good when it f
   assert.equal(t[3].tone, "good");
   assert.equal(headerTiles({ ...doc.totals, calls_per_ticket: [null, 3], output_saved_kb: -5 }).map((x) => x.value).slice(2, 4).join("|"), "−5 KB|–");
   assert.equal(headerTiles({ ...doc.totals, output_saved_kb: -5 })[2].tone, "warn");
+});
+
+test("the page carries scripts.auto_create, and a line says what it means", () => {
+  assert.equal(doc.auto_create, "read");
+  assert.match(validateScriptsPage({ ...doc, auto_create: "some" }).join(), /auto_create/);
+  assert.match(validateScriptsPage({ ...doc, auto_create: undefined }).join(), /auto_create/);
+  assert.equal(autoCreateLine("read"), "Auto-create: read-only scripts · change in Config");
+  assert.match(autoCreateLine("all"), /any script/);
+  assert.match(autoCreateLine("off"), /asks for every script/);
 });
 
 test("budget meter: the top scripts and \"other\" sum to spent, shares are of the limit", () => {

@@ -28,7 +28,7 @@ What the scripts work added: where a script lives, how an agent finds and runs o
 1. **The learner proposes; the maintainer writes.** The learner never writes a file. Its proposal is a spec sent as a request to the maintainer. The maintainer edits `.factory/` and `~/.factory/` in place, with validate and backups, and never commits, pushes or opens a PR for it.
 2. **Two levels, like skills and steps.** A script for one repo lives in `<repo>/.factory/scripts/`. A script that works in any repo lives in `~/.factory/scripts/`. With the same name in both, the repo's script wins for that repo's agents. A new script starts at repo level, and the learner moves it to `~/.factory/` only when the same run shows up in tickets from two or more repos.
 3. **A budget of its own.** `budget.scripts` (default 5% of the day) pays for script work only: the maintainer writing, fixing and checking scripts. `budget.learning` stays for learner runs and benchmarks, and script work doesn't count in it. Both count toward the day's overall cap, once. Running a script costs no tokens.
-4. **The learner is greedy and decides on its own.** Each run it ranks scripts by what they save per token they cost, then builds, keeps, fixes or archives them. It needs no approval for those calls.
+4. **The learner is greedy and decides on its own.** Each run it ranks scripts by what they save per token they cost, then builds, keeps, fixes or archives them. It needs no approval for those calls. How freely it may build is `scripts.auto_create` (`off`, `read` by default, `all`), set from the Config page; a build the mode holds becomes an Overwatch question, the rest goes straight to the maintainer.
 5. **When it can't decide, it asks the person through Overwatch.** For example when the numbers don't settle it, or when a step would go past the scripts budget. The question goes through `factory ask overwatch` to Waiting on you. The person decides there, or raises `budget.scripts`.
 6. **The brief stays small.** The brief lists at most `scripts.brief_max` scripts (default 5), three lines each, about 200 tokens in all. A real memory layer for briefs is a later problem (see Later).
 7. **Policy is config.** Every threshold here is a key with today's value as the default.
@@ -70,7 +70,7 @@ set -euo pipefail
 ```
 
 - `replaces` uses the same labels as `batchCandidates` (`shape()` in `daemon/toolcalls.ts`). That is how a run made by hand is matched to the script that replaces it.
-- `effects`: `read` or `write`. A `write` script needs the person's approval before trial (`scripts.write_needs_approval`).
+- `effects`: `read` or `write`. Whether a script needs the person's approval before it is built and trialled is `scripts.auto_create`.
 - `roles`: which agents see it in their brief. Leave it out for every role.
 - A script may have helper files next to it (`ticket-context.jq`). A script is either `scripts/<name>` (a single file) or `scripts/<name>/run` with helpers in the same folder.
 - Lifecycle state (`trial`, `live`, `archived`) is stored in `script_state`, not the file, so the learner's verdicts never rewrite the script. A script with no state row (written by hand) counts as on trial. `factory script archive` moves the file to `scripts/.archive/<name>`, and `restore` moves it back, on trial from then on.
@@ -113,7 +113,7 @@ Other subcommands:
 - `factory script runs <name>`
 - `factory script stats [--json] [--days n]` (what the digest reads)
 - `factory script page [--json]` (everything the page shows; the daemon also writes it to `scripts.json`)
-- `factory script trial <name> [--request <ask id>] [--approved]`, `live <name>`, `archive <name>`, `restore <name>`: the maintainer's and the page's state changes. `trial` needs a script that validates, and refuses a `write` script without `--approved` while `scripts.write_needs_approval` holds. `live` records a promote "by the person".
+- `factory script trial <name> [--request <ask id>] [--approved]`, `live <name>`, `archive <name>`, `restore <name>`: the maintainer's and the page's state changes. `trial` needs a script that validates, and refuses, without `--approved`, a script that `scripts.auto_create` keeps for the person (`off`: any; `read`: a `write` one; `all`: none). `live` records a promote "by the person".
 - `factory script budget [--json]`: `budget.scripts` today as `{limit, spent, left, resets_at, by_script: [{name, input, output}]}`
 - `factory learn budget [--json]`: `budget.learning` today (learner runs and benchmarks, no script work), with its split
 
@@ -162,7 +162,7 @@ Digest additions (`learnerDigest`):
 1. Write the file at the level the spec names, with the header filled in.
 2. Run `factory validate`.
 3. Run the script against two recent tickets from the spec's evidence. Compare its answer with what those tickets' original calls returned (`factory recall <id> "<words>"` finds them). The answer must carry what the agent used from those calls.
-4. Run `factory script trial <name> --request <note id>`, which records the start and the request it answers. A `write` script needs `--approved`, after the person approved it through Overwatch.
+4. Run `factory script trial <name> --request <note id>`, which records the start and the request it answers. `--approved`, after the person approved it through Overwatch, when `scripts.auto_create` keeps it for them (see the config table).
 5. Answer the request with what was checked.
 
 A `fix` request is the same, from step 2. A move request is `factory script archive <name>`, and `restore` undoes it.
@@ -191,7 +191,8 @@ In `factory.yaml`, or `~/.factory/config.yaml` for every factory. Validated, and
 | `scripts.max_error_rate` | `0.05` | Above this, the learner asks for a fix |
 | `scripts.archive_unused_after` | `20` | Tickets without a run before archive |
 | `scripts.max_output_kb` | `16` | Output cap per run |
-| `scripts.write_needs_approval` | `true` | A `write` script waits for the person before trial |
+| `scripts.auto_create` | `read` | Which scripts the learner may build without asking: `off` asks for every one, `read` asks for `write` scripts only, `all` asks for none. Also on the Config page (Scripts). |
+| `scripts.write_needs_approval` | | Deprecated: `false` means `all` when `auto_create` is unset; `auto_create` wins when both are set. `factory validate` says so. |
 
 ## The page
 
@@ -258,7 +259,7 @@ Slices 1 → 2 → 3 are the minimum that saves calls: scripts the maintainer wr
 - **A memory layer for briefs.** The brief keeps growing: lessons, agent memory, the ticket digest, now scripts. `brief_max` holds this section for now. The longer-term fix is a layer the agent queries for what it needs instead of receiving everything up front.
 - **Better candidate grouping.** `shape()` labels a Bash call by its first word or two, so different `gh api` calls look the same. Group by more of the command, or give the learner two or three examples per candidate, if it proposes scripts that don't fit. The coarse label also means a script whose first `replaces` label is more specific than `shape()`'s never matches the reminder.
 - **Script work and cost.** The maintainer's script work can't be told apart from its other work in the same minutes, and a repo script and a global one with the same name share one cost.
-- **Write scripts.** A build with `effects: write` becomes an Overwatch question and is not asked again while that question is open. Nothing yet turns the person's yes into a request to the maintainer: once the question is answered, the learner's next `build` verdict asks again. Until that path exists, approve a write script by asking the maintainer directly (`factory ask maintainer`), which builds it with `factory script trial --approved`.
+- **Which builds ask.** `scripts.auto_create` decides: `off` asks for every build, `read` (default) for a `write` script, `all` for none. A held build becomes an Overwatch question and is not asked again while that question is open. Nothing yet turns the person's yes into a request to the maintainer: once the question is answered, the learner's next `build` verdict asks again. Until that path exists, approve a write script by asking the maintainer directly (`factory ask maintainer`), which builds it with `factory script trial --approved`.
 - **The page in the app.** It was built and tested on fixture data, and not checked in the running Herdr app.
 - **Sharing scripts.** `.factory/` is local and never pushed, so a teammate's factory can't reuse your scripts. An export, like blueprint steps, could come later.
 

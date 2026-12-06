@@ -26,7 +26,7 @@ const gate = { enum: ["human", "auto"] };
 const AWAY: Rule = { object: { blueprints: strs, budget: str, review_rounds: num, never: strs, min_agreement: num } };
 // cloud: in factory.yaml and in the account's config.yaml (daemon/sleep.ts).
 // scripts: in factory.yaml and in the account's config.yaml (daemon/scripts.ts).
-const SCRIPTS: Rule = { object: { enabled: "boolean", nudge: "boolean", max_output_kb: num, brief_max: num, min_tickets: num, trial_tickets: num, min_adoption: num, max_error_rate: num, archive_unused_after: num, write_needs_approval: "boolean" } };
+const SCRIPTS: Rule = { object: { enabled: "boolean", nudge: "boolean", max_output_kb: num, brief_max: num, min_tickets: num, trial_tickets: num, min_adoption: num, max_error_rate: num, archive_unused_after: num, auto_create: { enum: ["off", "read", "all"] }, write_needs_approval: "boolean" } };
 const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
 export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];
@@ -426,13 +426,22 @@ export function gateWarnings(path: string, file: string): string[] {
   if (kind !== "blueprint" && kind !== "factory") return [];
   let doc: any;
   try { doc = Bun.YAML.parse(readFileSync(file, "utf8")); } catch { return []; }
-  if (kind === "factory") return doc?.maintainer?.gate != null ? ["maintainer.gate is ignored: the maintainer edits the factory's files in place, with backups, and has no PR to gate. Remove it"] : [];
+  if (kind === "factory") return [...(doc?.maintainer?.gate != null ? ["maintainer.gate is ignored: the maintainer edits the factory's files in place, with backups, and has no PR to gate. Remove it"] : []), ...scriptsDeprecations(doc)];
   // A gate set by a shared step counts too; the repo is the folder above .factory/ (steps.ts).
   const repo = dirname(file.endsWith(path) ? file.slice(0, -path.length - 1) : dirname(file));
   const stages = applySteps(doc?.stages && typeof doc.stages === "object" ? doc.stages : {}, repo, () => {});
   return [...Object.entries<any>(stages).filter(([, s]) => s?.gate === "auto")
     .map(([id]) => `stages.${id}.gate is auto: this stage passes without you${(stages[id].next ?? []).every((n: string) => n === "end") ? ", and ready PRs of this blueprint merge themselves" : ""}. Check this blueprint's revert rate on Home`),
     ...parallelWarnings(stages, repo)];
+}
+
+// scripts.write_needs_approval still works when scripts.auto_create is unset; `factory validate` says to move to auto_create.
+export function scriptsDeprecations(doc: any): string[] {
+  return doc?.scripts?.write_needs_approval !== undefined ? ["scripts.write_needs_approval is deprecated: use scripts.auto_create (off, read or all); false is all, true is read"] : [];
+}
+
+export function accountDeprecations(text: string): string[] {
+  try { return scriptsDeprecations(Bun.YAML.parse(text)); } catch { return []; }
 }
 
 // Branches share the ticket's one worktree: two that build can edit the same files at once.

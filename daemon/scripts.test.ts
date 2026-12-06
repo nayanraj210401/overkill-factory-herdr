@@ -2,10 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { archiveScript, briefScripts, findScript, listScripts, parseHeader, runScript, scriptChecks, scriptsConfig, restoreScript, trialScript } from "./scripts.ts";
+import { archiveScript, briefScripts, findScript, listScripts, parseHeader, runScript, scriptChecks, scriptsConfig, restoreScript, trialScript, needsApproval, setAutoCreate, withAutoCreate } from "./scripts.ts";
 import { main, paths } from "./cli.ts";
 import { open } from "./db.ts";
-import { validateAccount, validateFile } from "./validate.ts";
+import { validateAccount, validateFile, scriptsDeprecations } from "./validate.ts";
 import { withHandoffHook } from "./handoff-hook.ts";
 
 const before = process.env.FACTORY_HOME;
@@ -171,7 +171,7 @@ test("an archived script does not run, and a run outside a session has no ticket
 });
 
 test("scripts config: defaults, factory.yaml over the account, and bad values are refused", () => {
-  expect(scriptsConfig()).toMatchObject({ enabled: true, nudge: true, max_output_kb: 16, brief_max: 5, min_tickets: 2, trial_tickets: 10, min_adoption: 0.5, max_error_rate: 0.05, archive_unused_after: 20, write_needs_approval: true });
+  expect(scriptsConfig()).toMatchObject({ enabled: true, nudge: true, max_output_kb: 16, brief_max: 5, min_tickets: 2, trial_tickets: 10, min_adoption: 0.5, max_error_rate: 0.05, archive_unused_after: 20, auto_create: "read" });
   expect(scriptsConfig({ scripts: { max_output_kb: 4 } }, { scripts: { enabled: false, max_output_kb: 8 } })).toMatchObject({ enabled: false, nudge: true, max_output_kb: 4, brief_max: 5 });
   expect(scriptsConfig({ scripts: { brief_max: 2 } }, { scripts: { brief_max: 9 } }).brief_max).toBe(2);
   expect(validateFile("factory.yaml", "name: x\nscripts: { brief_max: -1 }\n").join()).toContain("scripts.brief_max");
@@ -272,20 +272,63 @@ test("trial refuses an invalid, a missing and an archived script", () => {
   archiveScript(db, { name: "old" });
   expect(() => trialScript(db, { name: "bad", needsApproval: true })).toThrow("missing `usage`");
   expect(() => trialScript(db, { name: "old", needsApproval: true })).toThrow("no live script");
-  expect(() => trialScript(db, { name: "nope", needsApproval: true })).toThrow("no live script");
+  expect(() => trialScript(db, { name: "nope", autoCreate: "read" })).toThrow("no live script");
   expect(stateRow(db, "bad")).toBeNull();
   expect(stateRow(db, "old")?.state).toBe("archived");
 });
 
-test("trial refuses a write script without --approved while write_needs_approval holds", () => {
+test("trial: scripts.auto_create decides which scripts need --approved", () => {
   const h = home();
   const db = newDb();
   put(h, "w", text("w", { effects: "write", body: "echo hi" }));
-  expect(() => trialScript(db, { name: "w", needsApproval: true })).toThrow("--approved");
+  put(h, "r", text("r", { body: "echo hi" }));
+  expect(() => trialScript(db, { name: "w", autoCreate: "read" })).toThrow("--approved");
   expect(stateRow(db, "w")).toBeNull();
-  trialScript(db, { name: "w", needsApproval: true, approved: true });
+  trialScript(db, { name: "w", autoCreate: "read", approved: true });
   expect(stateRow(db, "w")?.state).toBe("trial");
-  trialScript(db, { name: "w", needsApproval: false });
+  trialScript(db, { name: "r", autoCreate: "read" }); // read: a read script is free
+  expect(stateRow(db, "r")?.state).toBe("trial");
+  trialScript(db, { name: "w", autoCreate: "all" });
+  const o = home();
+  put(o, "r2", text("r2", { body: "echo hi" }));
+  expect(() => trialScript(db, { name: "r2", autoCreate: "off" })).toThrow("--approved");
+  expect(stateRow(db, "r2")).toBeNull();
+  trialScript(db, { name: "r2", autoCreate: "off", approved: true });
+  expect(stateRow(db, "r2")?.state).toBe("trial");
+});
+
+test("needsApproval and the deprecated write_needs_approval fallback", () => {
+  expect(["off", "read", "all"].map((m) => [needsApproval(m as any, "read"), needsApproval(m as any, "write")])).toEqual([[true, true], [false, true], [false, false]]);
+  expect(scriptsConfig().auto_create).toBe("read");
+  expect(scriptsConfig({ scripts: { write_needs_approval: false } }).auto_create).toBe("all");
+  expect(scriptsConfig({ scripts: { write_needs_approval: true } }).auto_create).toBe("read");
+  expect(scriptsConfig({ scripts: { write_needs_approval: false, auto_create: "off" } }).auto_create).toBe("off");
+  expect(scriptsConfig({ scripts: { auto_create: "bogus" as any } }).auto_create).toBe("read");
+  expect(scriptsConfig({ scripts: { auto_create: "all" } }, { scripts: { auto_create: "off" } }).auto_create).toBe("all");
+});
+
+test("validate: auto_create is an enum, write_needs_approval is deprecated with a note", () => {
+  expect(validateFile("factory.yaml", "name: x\nscripts: { auto_create: all }\n")).toEqual([]);
+  expect(validateFile("factory.yaml", "name: x\nscripts: { auto_create: sometimes }\n").join()).toContain("scripts.auto_create");
+  expect(validateAccount("scripts: { auto_create: off }\n")).toEqual([]);
+  expect(validateAccount("scripts: { auto_create: 3 }\n")).not.toEqual([]);
+  expect(validateFile("factory.yaml", "name: x\nscripts: { write_needs_approval: false }\n")).toEqual([]);
+  expect(scriptsDeprecations({ scripts: { write_needs_approval: false } })[0]).toContain("deprecated");
+  expect(scriptsDeprecations({ scripts: { auto_create: "all" } })).toEqual([]);
+});
+
+test("withAutoCreate / setAutoCreate edit factory.yaml in place and keep comments", () => {
+  expect(withAutoCreate("name: x\n", "all")).toBe("name: x\nscripts:\n  auto_create: all\n");
+  expect(withAutoCreate("scripts: { nudge: true }  # c\n", "off")).toBe("scripts: { auto_create: off, nudge: true } # c\n");
+  expect(withAutoCreate("scripts:\n  nudge: true\n  auto_create: read # keep\nname: x\n", "all")).toBe("scripts:\n  nudge: true\n  auto_create: all # keep\nname: x\n");
+  expect(withAutoCreate("scripts:\n  nudge: true\nname: x\n", "off")).toBe("scripts:\n  auto_create: off\n  nudge: true\nname: x\n");
+  const r = repo();
+  mkdirSync(join(r, ".factory"), { recursive: true });
+  writeFileSync(join(r, ".factory/factory.yaml"), "name: x # mine\n");
+  expect(setAutoCreate(r, "all")).toMatchObject({ value: "all", changed: true });
+  expect(setAutoCreate(r, "all").changed).toBe(false);
+  expect(readFileSync(join(r, ".factory/factory.yaml"), "utf8")).toBe("name: x # mine\nscripts:\n  auto_create: all\n");
+  expect(() => setAutoCreate(r, "maybe")).toThrow("expected off, read, all");
 });
 
 test("archive moves a file or a folder into .archive/ and is a no-op the second time; restore moves it back on trial", () => {

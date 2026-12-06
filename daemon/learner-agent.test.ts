@@ -310,18 +310,39 @@ test("build: a read script is a request to the maintainer carrying the spec", ()
   expect(s.decisions()[0]).toMatchObject({ script: "ticket-context", verdict: "build", ask: String(q.id) });
 });
 
-test("build of a write script asks Overwatch while scripts.write_needs_approval holds, and goes to the maintainer when it is off", () => {
-  const s = scriptsSetup();
-  s.many(2);
-  const r = s.verdict(BUILD.join("\n").replace("EFFECTS: read", "EFFECTS: write"));
-  expect(r.scripts[0].applied).toContain("write script needs approval");
-  expect(openAsks(s.db, "maintainer")).toEqual([]);
-  expect(openAsks(s.db, "overwatch")[0].text).toContain('Approve building the write script "ticket-context"');
+test("build verdicts follow scripts.auto_create: read (default) asks for write scripts, off for every one, all for none", () => {
+  const WRITE = (t: string) => t.replace("EFFECTS: read", "EFFECTS: write");
+  const run = (yaml: string, write: boolean) => {
+    const s = scriptsSetup(yaml);
+    s.many(2);
+    const r = s.verdict(write ? WRITE(BUILD.join("\n")) : BUILD.join("\n"));
+    return { r, maint: openAsks(s.db, "maintainer").length, over: openAsks(s.db, "overwatch") };
+  };
+  const dflt = run("", true);
+  expect(dflt.r.scripts[0].applied).toContain("needs approval");
+  expect([dflt.maint, dflt.over.length]).toEqual([0, 1]);
+  expect(dflt.over[0].text).toContain('Build script "ticket-context"');
+  expect(dflt.over[0].why).toContain("effects: write");
+  expect(run("", false).maint).toBe(1);
+  expect(run("scripts: { auto_create: read }\n", false).over).toEqual([]);
+  const off = run("scripts: { auto_create: off }\n", false);
+  expect([off.maint, off.over.length]).toEqual([0, 1]);
+  expect(off.over[0].why).toContain("effects: read");
+  const all = run("scripts: { auto_create: all }\n", true);
+  expect([all.maint, all.over.length]).toEqual([1, 0]);
+});
+
+test("the deprecated write_needs_approval: false still lets a write script through, and auto_create wins over it", () => {
   const t = scriptsSetup("scripts: { write_needs_approval: false }\n");
   t.many(2);
   t.verdict(BUILD.join("\n").replace("EFFECTS: read", "EFFECTS: write"));
   expect(openAsks(t.db, "maintainer").length).toBe(1);
   expect(openAsks(t.db, "overwatch")).toEqual([]);
+  const u = scriptsSetup("scripts: { write_needs_approval: false, auto_create: off }\n");
+  u.many(2);
+  u.verdict(BUILD.join("\n"));
+  expect(openAsks(u.db, "maintainer")).toEqual([]);
+  expect(openAsks(u.db, "overwatch").length).toBe(1);
 });
 
 test("build and fix with nothing left in budget.scripts become a question to Overwatch, never dropped; budget.learning does not hold them", () => {

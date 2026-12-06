@@ -20,14 +20,14 @@ import { validateStatus } from "../lib/status.js";
 import { compact, parseTokens } from "../lib/model.js";
 import { service, servicePid } from "./service.ts";
 import { enterStage, writeTicketFiles } from "./ticket.ts";
-import { agentSkillErrors, validateAccount, validateDir, validateFile } from "./validate.ts";
+import { accountDeprecations, agentSkillErrors, validateAccount, validateDir, validateFile } from "./validate.ts";
 import { exampleStepFiles, exampleStepsDir, installExampleSteps, stepFiles } from "./steps.ts";
 import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, installExamples, installFactoryAgents } from "./agents.ts";
 import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
 import { scriptStats } from "./scriptstats.ts";
 import { scriptsPage } from "./scriptspage.ts";
 import { validateScriptsPage } from "../lib/scripts.js";
-import { archiveScript, findScript, listScripts, liveScript, restoreScript, runScript, scriptChecks, scriptRuns, scriptsConfig, trialScript } from "./scripts.ts";
+import { archiveScript, findScript, setAutoCreate, listScripts, liveScript, restoreScript, runScript, scriptChecks, scriptRuns, scriptsConfig, trialScript } from "./scripts.ts";
 import { editorCommands, launch, openArgv, pickEditor, setEditor } from "./editors.ts";
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
 import { login, newTicket, pollQueue, spawnDenied } from "./intake.ts";
@@ -223,7 +223,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   script stats [--json] [--days n]   per script over the last n days (30): runs, errors, calls and output saved, misses, adoption
   script trial <name> [--request <ask id>] [--approved]
                                      the maintainer's: put a written script on trial (it must validate; a write script needs --approved
-                                     once the person approved it through Overwatch, while scripts.write_needs_approval holds)
+                                     once the person approved it through Overwatch, when scripts.auto_create says it waits: off, or read for a write script)
   script live <name>                 the person's "Make live" from the Scripts page: the script goes live, recorded as a promote "by the person"
                                      (an archived or missing script is refused)
   script budget [--json]             budget.scripts today: limit, spent, left, reset time, and the spend by script
@@ -232,7 +232,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
                                      move a script into scripts/.archive/ (archived), or back from it (on trial from now)
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
   config editors [--json] | editor default <ide> | editor command <ide> <command…>  the IDEs for open (Config > Editors)
-  config set V2_UI|V2_SIDEBAR true|false  (or ticket_lead.enabled on|off, in the lead repo's factory.yaml)  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
+  config set V2_UI|V2_SIDEBAR true|false  (or ticket_lead.enabled on|off, or scripts.auto_create off|read|all, in the lead repo's factory.yaml)  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
   refresh [id]                       read usage, check agents and watched PRs now, rewrite status and ticket files
   status                             write status.json and print a summary
   run [--interval seconds] [--all] [--force]  the daemon: keep status.json fresh (--all: every factory); refuses while the service runs it
@@ -527,7 +527,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         if (sub === "restore") return log(restoreScript(db, { name, repo: repoPath }));
         const cfg = scriptsConfig(repoPath ? readFactory(repoPath) : undefined, readAccount());
         const request = flag(args, "request");
-        return log(trialScript(db, { name, repo: repoPath, request, approved: args.includes("--approved"), needsApproval: cfg.write_needs_approval }));
+        return log(trialScript(db, { name, repo: repoPath, request, approved: args.includes("--approved"), autoCreate: cfg.auto_create }));
       } finally { db.close(); }
     }
     if (sub === "runs") {
@@ -591,7 +591,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     const key = rest[0];
     const needLeadPath = () => { const db = open(p.db); try { return needLead(db).path; } finally { db.close(); } };
     if (sub === "set") {
-      const r = key === "ticket_lead.enabled" ? setLeadEnabled(needLeadPath(), rest[1]) : setSwitch(key, rest[1]);
+      const r = key === "ticket_lead.enabled" ? setLeadEnabled(needLeadPath(), rest[1]) : key === "scripts.auto_create" ? setAutoCreate(needLeadPath(), rest[1]) : setSwitch(key, rest[1]);
       // Every factory reads the account file: rewrite each status.json now, so a window switches at once.
       const done: string[] = [];
       for (const n of factories()) {
@@ -599,6 +599,11 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         try { writeStatus(db, paths(n).status); done.push(n); } catch (e) { log(`factory ${n}: ${(e as Error).message}`); } finally { db.close(); }
       }
       return log(`${key}: ${r.value} in ${r.file}${r.changed ? "" : " (already)"}${done.length ? `; status rewritten for ${done.join(", ")}` : ""}`);
+    }
+    if (sub === "get" && key === "scripts.auto_create") { // Config > Scripts: the lead repo's mode, over the account's
+      const path = needLeadPath();
+      const v = { value: scriptsConfig(readFactory(path), readAccount()).auto_create, file: join(path, ".factory", "factory.yaml") };
+      return log(json ? JSON.stringify(v) : `scripts.auto_create: ${v.value} in ${v.file}`);
     }
     if (sub === "get" && key === "ticket_lead") { // Config > Ticket leads: the lead repo's ticket_lead block
       const v = { ...leadConfig(needLeadPath()), file: join(needLeadPath(), ".factory", "factory.yaml") };
@@ -622,7 +627,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       return log(json ? JSON.stringify(v) : `default: ${v.default ?? "none"}\n${Object.entries(v.commands).map(([k, c]) => `${k}: ${c}`).join("\n")}`);
     }
     if (sub === "editor") { setEditor(rest[0], rest.slice(1)); return log("saved"); }
-    throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json] | factory config editors [--json] | factory config editor default <ide> | command <ide> <command…> | factory config set ${SWITCHES.join("|")} true|false | factory config get ticket_lead [--json] | factory config set ticket_lead.enabled on|off`);
+    throw new Error(`usage: factory config get ${SWITCHES.join("|")} [--json] | factory config editors [--json] | factory config editor default <ide> | command <ide> <command…> | factory config set ${SWITCHES.join("|")} true|false | factory config get ticket_lead [--json] | factory config set ticket_lead.enabled on|off | factory config get scripts.auto_create [--json] | factory config set scripts.auto_create off|read|all`);
   }
   if (cmd === "validate") {
     // An account config (~/.factory/config.yaml, or a copy of it) is checked as one.
@@ -633,7 +638,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
     const results = accountLike ? [{ path: sub, errors: validateAccount(readFileSync(sub, "utf8")) }]
       : agentLike ? [{ path: sub, errors: validateFile(`agents/${basename(sub)}`, readFileSync(sub, "utf8")) }]
       : validateDir(own);
-    if (!sub && existsSync(accountFile())) results.push({ path: accountFile().replace(homedir(), "~"), errors: validateAccount(readFileSync(accountFile(), "utf8")) });
+    if (!sub && existsSync(accountFile())) results.push({ path: accountFile().replace(homedir(), "~"), errors: validateAccount(readFileSync(accountFile(), "utf8")), warnings: accountDeprecations(readFileSync(accountFile(), "utf8")) } as any);
     // The factory agents, one set for every repo, are checked with the account config.
     // Their skills: ~/.factory/skills/ only, since a factory agent is one for every repo.
     const agentErrors = (f: string) => { const text = readFileSync(f, "utf8"); return [...validateFile(`agents/${basename(f)}`, text), ...agentSkillErrors(text, null)]; };

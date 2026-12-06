@@ -267,7 +267,7 @@ function render(){
   $("bud").innerHTML=`<div class="t"><b>Scripts budget</b> · today <b>412k</b> of <b>2.0M</b> tokens in · <b>30k</b> of 100k out<span class="k">budget.scripts: 5%</span></div>
     <div class="seg">${[["var(--accent)",6],["var(--good)",5],["var(--warn)",4.5],["var(--human)",3],["var(--dim)",2.1]].map(([c,w])=>`<i style="width:${w}%;background:${c}"></i>`).join("")}</div>
     <div class="lg"><span style="--c:var(--accent)">worktree-state 120k</span><span style="--c:var(--good)">pr-checks 100k</span><span style="--c:var(--warn)">ticket-context 90k</span><span style="--c:var(--human)">test-changed 60k</span><span style="--c:var(--dim)">other 42k</span><span>left 1.7M · resets 05:30</span></div>
-    <div class="side">The scripts budget pays for the maintainer writing, fixing and checking scripts. <b>The learner spends it greedily</b> on the scripts that save the most per token; when it runs out or the learner can't decide, <b>it asks you through Overwatch</b>.</div>`;
+    <div class="side">The scripts budget pays for the maintainer writing, fixing and checking scripts. <b>The learner spends it greedily</b> on the scripts that save the most per token; when it runs out or the learner can't decide, <b>it asks you through Overwatch</b>.<br>Auto-create: <b>read-only scripts</b> · change in Config</div>`;
   if(tab==="library") library(); else if(tab==="candidates") candidates(); else activity();
 }
 function library(){

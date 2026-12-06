@@ -11,10 +11,13 @@ const schema = [
 ];
 
 test("the shipped schema holds only the real settings", () => {
-  assert.deepEqual(SETTINGS.map((s) => s.id), ["interface", "ticket-leads", "editors", "claude"]);
+  assert.deepEqual(SETTINGS.map((s) => s.id), ["interface", "ticket-leads", "scripts", "editors", "claude"]);
+  const ac = SETTINGS.find((s) => s.id === "scripts");
+  assert.equal(ac.hint, "Set in the lead repo's .factory/factory.yaml");
+  assert.deepEqual(ac.rows.map((r) => [r.key, r.type, r.options]), [["scripts.auto_create", "seg", ["off", "read", "all"]]]);
   assert.deepEqual(SETTINGS[0].rows.map((r) => [r.key, r.type, Boolean(r.child)]), [["V2_UI", "switch", false], ["V2_SIDEBAR", "switch", true]]);
   const types = new Set(SETTINGS.flatMap((s) => s.rows.map((r) => r.type)));
-  assert.deepEqual([...types].sort(), ["paths", "radio", "switch"]);
+  assert.deepEqual([...types].sort(), ["paths", "radio", "seg", "switch"]);
   const keys = SETTINGS.flatMap((s) => s.rows.map((r) => r.key));
   assert.equal(new Set(keys).size, keys.length);
 });

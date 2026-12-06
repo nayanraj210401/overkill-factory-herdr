@@ -38,8 +38,9 @@ why holds the spec: level, what it replaces, args, what it prints, effects.
    <name> <args>`). Find what those tickets' original calls returned with `factory recall <id>
    "<words>"`, and compare: the answer must carry what the agent used from them.
 4. `factory script trial <name> --request <note id>`. It records the trial's start and the request
-   it answers. A script with `effects: write` is refused while `scripts.write_needs_approval` holds:
-   write it only after the person approved it through Overwatch, then add `--approved`.
+   it answers. `factory script trial` refuses a script that `scripts.auto_create` keeps for the person (`off`: any
+   script; `read`, the default: one with `effects: write`; `all`: none): build it only after the person
+   approved it through Overwatch, then add `--approved`.
 5. Answer the request with what you checked: the two tickets, what matched, what you left out.
 A fix starts from step 2 (`factory script show <name>` lists what is wrong). A move ("Move factory
 script "<name>" to <dir>/.archive/") is `factory script archive <name>`; `factory script restore

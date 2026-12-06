@@ -7,7 +7,7 @@
 // A repo's .factory/scripts/ wins over <FACTORY_HOME>/scripts/ by name; archived ones sit in
 // scripts/.archive/ and are found only when asked for. Same two-level lookup as skills.ts.
 import type { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { bashHit } from "./guard.ts";
@@ -108,9 +108,16 @@ export function scriptChecks(dir: string): { path: string; errors: string[] }[] 
 }
 
 // scripts.enabled, scripts.nudge, scripts.max_output_kb and scripts.brief_max: the repo's factory.yaml over the account's config.yaml.
-// The learner's thresholds (min_tickets, trial_tickets, min_adoption, max_error_rate, archive_unused_after, write_needs_approval) sit beside them.
-export type ScriptsConfig = { enabled?: boolean; nudge?: boolean; max_output_kb?: number; brief_max?: number; min_tickets?: number; trial_tickets?: number; min_adoption?: number; max_error_rate?: number; archive_unused_after?: number; write_needs_approval?: boolean };
-export type ScriptsSettings = { enabled: boolean; nudge: boolean; max_output_kb: number; brief_max: number; min_tickets: number; trial_tickets: number; min_adoption: number; max_error_rate: number; archive_unused_after: number; write_needs_approval: boolean };
+// The learner's thresholds (min_tickets, trial_tickets, min_adoption, max_error_rate, archive_unused_after) sit beside them. auto_create says which scripts the learner may build without asking (off: none, read: read-only ones, all: any);
+// the older write_needs_approval: false still means all when auto_create is unset.
+export const AUTO_CREATE = ["off", "read", "all"] as const;
+export type AutoCreate = (typeof AUTO_CREATE)[number];
+// Does a build or trial of a script with these effects wait for the person? One answer for the learner and trialScript.
+export const needsApproval = (mode: AutoCreate, effects: string | undefined): boolean => mode === "off" || (mode === "read" && effects === "write");
+
+export type ScriptsConfig = { enabled?: boolean; nudge?: boolean; max_output_kb?: number; brief_max?: number; min_tickets?: number; trial_tickets?: number; min_adoption?: number; max_error_rate?: number; archive_unused_after?: number; auto_create?: AutoCreate; write_needs_approval?: boolean };
+export type ScriptsSettings = { enabled: boolean; nudge: boolean; max_output_kb: number; brief_max: number; min_tickets: number; trial_tickets: number; min_adoption: number; max_error_rate: number; archive_unused_after: number; auto_create: AutoCreate };
+const autoCreate = (v: unknown, legacy: unknown): AutoCreate => (AUTO_CREATE as readonly unknown[]).includes(v) ? (v as AutoCreate) : legacy === false ? "all" : "read";
 export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefined)[]): ScriptsSettings {
   const pick = <K extends keyof ScriptsConfig>(k: K) => layers.map((l) => l?.scripts?.[k]).find((v) => v !== undefined);
   const kb = pick("max_output_kb");
@@ -120,8 +127,39 @@ export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefine
   return {
     enabled: pick("enabled") ?? true, nudge: pick("nudge") ?? true, max_output_kb: typeof kb === "number" && kb > 0 ? kb : 16, brief_max: typeof max === "number" && Number.isInteger(max) && max >= 0 ? max : 5,
     min_tickets: whole("min_tickets", 2), trial_tickets: whole("trial_tickets", 10), min_adoption: frac("min_adoption", 0.5), max_error_rate: frac("max_error_rate", 0.05),
-    archive_unused_after: whole("archive_unused_after", 20), write_needs_approval: pick("write_needs_approval") ?? true,
+    archive_unused_after: whole("archive_unused_after", 20), auto_create: autoCreate(pick("auto_create"), pick("write_needs_approval")),
   };
+}
+
+// factory.yaml's text with scripts.auto_create set to `mode`: the key is changed in place (a block or a flow scripts:), or added; comments stay.
+export function withAutoCreate(yaml: string, mode: AutoCreate): string {
+  const lines = yaml.split("\n");
+  const i = lines.findIndex((l) => /^scripts:/.test(l));
+  if (i < 0) return `${yaml}${yaml && !yaml.endsWith("\n") ? "\n" : ""}scripts:\n  auto_create: ${mode}\n`;
+  const flow = lines[i].match(/^scripts:\s*\{(.*)\}\s*(#.*)?$/);
+  if (flow) {
+    const body = /\bauto_create:/.test(flow[1]) ? flow[1].replace(/\bauto_create:\s*[^,}]*?(\s*)(?=,|$)/, `auto_create: ${mode}$1`) : ` auto_create: ${mode},${flow[1]}`;
+    lines[i] = `scripts: {${body}}${flow[2] ? ` ${flow[2]}` : ""}`;
+    return lines.join("\n");
+  }
+  let end = i + 1;
+  while (end < lines.length && (lines[end] === "" || /^\s/.test(lines[end]))) end++;
+  const at = lines.slice(i + 1, end).findIndex((l) => /^\s+auto_create:/.test(l));
+  if (at >= 0) lines[i + 1 + at] = lines[i + 1 + at].replace(/^(\s+auto_create:)\s*[^#\n]*?(\s*#.*)?$/, (_m, k, note = "") => `${k} ${mode}${note}`);
+  else lines.splice(i + 1, 0, `  auto_create: ${mode}`);
+  return lines.join("\n");
+}
+
+// `factory config set scripts.auto_create off|read|all`: writes the lead repo's factory.yaml.
+export function setAutoCreate(repo: string, raw: string) {
+  if (!(AUTO_CREATE as readonly string[]).includes(raw)) throw new Error(`factory config set scripts.auto_create: expected ${AUTO_CREATE.join(", ")}, got ${JSON.stringify(raw ?? "")}`);
+  const file = join(repo, ".factory", "factory.yaml");
+  const before = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const after = withAutoCreate(before, raw as AutoCreate);
+  const doc = Bun.YAML.parse(after) as any;
+  if (doc?.scripts?.auto_create !== raw) throw new Error(`${file}: could not set scripts.auto_create here; edit it by hand (factory validate)`);
+  if (after !== before) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, after); }
+  return { file, value: raw, changed: after !== before };
 }
 
 // The brief's scripts section: trial and live scripts (one with no state row was written by hand: trial) for the
@@ -206,14 +244,14 @@ const setState = (db: Database, s: Script, state: "trial" | "archived", at: stri
 // The file or folder to move: scripts/<name>, or its folder when the script is <name>/run.
 const entryOf = (s: Script) => (s.path.endsWith("/run") && basename(dirname(s.path)) === s.name ? dirname(s.path) : s.path);
 
-// Puts a live script on trial: it must exist, not be archived, and pass validation; a write script needs `approved` while
-// scripts.write_needs_approval holds. trial_at is when its trial starts; request is the ask it answers.
-export function trialScript(db: Database, o: { name: string; repo?: string | null; home?: string; request?: string | null; approved?: boolean; needsApproval: boolean; now?: string }): string {
+// Puts a live script on trial: it must exist, not be archived, and pass validation; a script needs `approved` when
+// scripts.auto_create says it waits for the person (needsApproval). trial_at is when its trial starts; request is the ask it answers.
+export function trialScript(db: Database, o: { name: string; repo?: string | null; home?: string; request?: string | null; approved?: boolean; autoCreate: AutoCreate; now?: string }): string {
   if (badSkillName(o.name)) throw new Error(`"${o.name}" is not a script name`);
   const s = listScripts({ repo: o.repo, home: o.home }).find((x) => x.name === o.name);
   if (!s) throw new Error(`no live script "${o.name}" (archived ones need factory script restore ${o.name})`);
   if (s.errors.length) throw new Error(`script "${o.name}" does not validate:\n${s.errors.map((e) => `  ${e}`).join("\n")}`);
-  if (s.effects === "write" && o.needsApproval && !o.approved) throw new Error(`"${o.name}" has effects: write, and scripts.write_needs_approval is on: only after the person approved it through Overwatch, with --approved`);
+  if (needsApproval(o.autoCreate, s.effects) && !o.approved) throw new Error(`"${o.name}" has effects: ${s.effects}, and scripts.auto_create is ${o.autoCreate}: only after the person approved it through Overwatch, with --approved`);
   const at = o.now ?? new Date().toISOString();
   setState(db, s, "trial", at, o.request ?? null);
   return `${s.name} [${s.scope}] is on trial from ${at}${o.request ? `, answering request ${o.request}` : ""}`;
