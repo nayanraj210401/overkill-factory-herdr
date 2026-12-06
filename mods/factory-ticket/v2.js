@@ -23,7 +23,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
-import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, blankStart, startPaths, blueprintPicked, interviewStrip, triagePick, pickChips, NO_BLUEPRINT, diffPrs, diffArgs, askedView, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, blankStart, startPaths, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_BLUEPRINT, diffPrs, diffArgs, askedView, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { laneRows, laneStates } from "./lib/blueprints.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
@@ -758,6 +758,25 @@ export class TicketV2 {
         .border_color(o.id === "talk" ? t.accent : t.border).text_color(this.startBusy ? t.dim : o.id === "talk" ? t.accent : t.foreground).bg(t.background)
         .when(!this.startBusy, (el) => el.cursor_pointer().hover((st) => st.border_color(t.accent)).on_click((_e, cx) => runCli(o, cx))).tooltip(o.tip)
         .child(this.startBusy === o.id ? "Starting…" : o.label))));
+    // Triage is done and nothing has started: what it found, the blueprint and why, its open questions, and
+    // Push to factory (`factory start`). With grooming.start: manual the daemon waits for this press.
+    const brief = briefCard(ticket, page.files);
+    const briefEl = brief && v_flex().id("brief-card").flex_none().mx(16).my(10).p(12).gap(6).rounded(8).border(1).border_color(t.border).bg(t.surface)
+      .child(div().text_size(11).font_semibold().text_color(t.dim).child("BRIEF"))
+      .child(div().text_color(brief.what ? t.foreground : t.dim).child(brief.what ?? brief.empty ?? "Triage wrote no summary."))
+      .child(h_flex().gap(6).items_center().text_size(12).child(div().text_color(t.dim).child("Blueprint"))
+        .child(div().font_family(mono).text_color(t.accent).child(brief.blueprint ?? "default"))
+        .when(Boolean(brief.reason), (el) => el.child(div().flex_1().min_w_0().truncate().text_color(t.muted).tooltip(brief.reason).child(brief.reason))))
+      .when(brief.questions.length > 0, (el) => el.child(v_flex().id("brief-questions").gap(2).text_size(12)
+        .child(div().text_color(t.dim).child("Still open"))
+        .children(brief.questions.map((q, i) => div().id(`brief-q-${i}`).text_color(askC).child(`? ${q}`)))))
+      .child(h_flex().id("brief-actions").gap(8).items_center()
+        .child(div().id("brief-push").px(11).py(6).rounded(6).border(1).text_size(12.5).border_color(t.accent).bg(t.background)
+          .text_color(this.startBusy ? t.dim : t.accent)
+          .when(!this.startBusy, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => runCli(brief.push, cx))).tooltip(brief.push.tip)
+          .child(this.startBusy === "push" ? "Starting…" : brief.push.label))
+        .when(Boolean(brief.file), (el) => el.child(div().id("brief-file").text_size(12).font_family(mono).text_color(t.accent).cursor_pointer()
+          .hover((st) => st.text_color(t.foreground)).tooltip("GROOMING.md: open it").on_click((_e, cx) => { showFile(ticket, brief.file); cx.notify(); }).child(brief.file))));
     // After triage: its pick and why, as a quiet row; chips change it (`factory pick`) until the ticket starts.
     const tpick = triagePick(ticket, page.files);
     const chipsFor = pickChips(ticket, tpick, (this.bps ?? []).map((b) => b.name));
@@ -807,6 +826,7 @@ export class TicketV2 {
               .child(div().flex_1().min_w_0().truncate().text_color(t.dim).tooltip(a.text).child(a.line))
               .child(div().flex_none().font_family(mono).text_color(t.dim).child(a.time))))))
           .when(Boolean(startEl), (el) => el.child(startEl))
+          .when(Boolean(briefEl), (el) => el.child(briefEl))
           .when(Boolean(moveEl), (el) => el.child(moveEl)))
         .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC, lanes, grouped, picked }))))
       : view === "diff" && pr ? v_flex().id("diff-prs").flex_1().min_h(0)

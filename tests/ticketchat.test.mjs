@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
-import { leadSleep, LEAD_ASLEEP, TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, daemonActions, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, defaultView, turnBanner, yourMove, RUN_TABS, runTab, blankStart, startPaths, blueprintPicked, interviewStrip, triagePick, pickChips, NO_PIPELINE, NO_BLUEPRINT, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
+import { leadSleep, LEAD_ASLEEP, TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, daemonActions, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, defaultView, turnBanner, yourMove, RUN_TABS, runTab, blankStart, startPaths, briefReady, briefParts, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_PIPELINE, NO_BLUEPRINT, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
 
 // The V2 Chat view (mods/factory-chat): which session it shows, the transcript it reads and the
 // terminal it types into, then its real render() against tests/fake-gpui.mjs, and the gate.
@@ -737,4 +737,49 @@ test("the page: a blank ticket shows the start buttons, Interview and the bluepr
   ({ ids, words } = chatPage({ tweak: blank({ id: 412, events: [groomedEv] }) }).draw());
   assert.ok(!ids.has("start-paths") && ids.has("triage-pick"));
   assert.match(words, /triage picked quick/);
+});
+
+const GROOMING = `Rate-limit login: add a per-IP limiter in the auth middleware; the config already has a redis client.
+
+## Why this blueprint
+Small and contained: one middleware and its tests.
+
+## Open questions
+- Should locked-out users get an email?
+- **Limit** per minute, or per hour?
+
+## Decisions
+- Q: Which store? A: redis
+`;
+
+test("the brief shows once triage is done and nothing has started, and only then", () => {
+  assert.ok(briefReady(blank({ events: [groomedEv] })));
+  for (const t of [blank(), blank({ state: "grooming", events: [groomedEv] }), blank({ events: [groomedEv], stage: "spec" }), blank({ events: [groomedEv], terminal: "t1" }), blank({ state: "running", events: [groomedEv] }), null]) {
+    assert.equal(briefReady(t), false);
+    assert.equal(briefCard(t, { "GROOMING.md": GROOMING }), null);
+  }
+});
+
+test("GROOMING.md's what and open questions are picked out; Decisions answered are counted, not listed", () => {
+  const p = briefParts(GROOMING);
+  assert.match(p.what, /^Rate-limit login: add a per-IP limiter/);
+  assert.deepEqual(p.questions, ["Should locked-out users get an email?", "Limit per minute, or per hour?"]);
+  assert.equal(p.decided, 1);
+  assert.deepEqual(briefParts("Just a line.\n\n## Decisions\n- none\n"), { what: "Just a line.", questions: [], decided: 0 });
+  assert.deepEqual(briefParts(null), { what: null, questions: [], decided: 0 });
+  assert.deepEqual(briefParts("A.\n\n## Decisions\n- Which store? \n- Mode? A: fast\n").questions, ["Which store?"]);
+});
+
+test("the brief card pushes with factory start, names the blueprint and reason, and opens GROOMING.md", () => {
+  const t = blank({ events: [groomedEv] });
+  const c = briefCard(t, { "GROOMING.md": GROOMING });
+  assert.deepEqual(c.push.args, ["start", "10071"]);
+  assert.equal(c.push.label, "Push to factory");
+  assert.equal(c.blueprint, "quick");
+  assert.equal(c.reason, "Small and contained: one middleware and its tests.");
+  assert.equal(c.file, "GROOMING.md");
+  const none = briefCard(t, {});
+  assert.equal(none.file, null);
+  assert.ok(none.empty);
+  assert.equal(none.blueprint, "quick");
 });

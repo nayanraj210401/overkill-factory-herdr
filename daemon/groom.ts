@@ -44,6 +44,9 @@ export function grooming(repo: string) {
     blueprints: g.blueprints?.filter((b) => all.includes(b)) ?? all,
     questions: g.questions ?? ["herdr", "issue"],
     product_owner: g.product_owner ?? null,
+    // "auto" (default): a groomed ticket starts on its own. "manual": one triage groomed waits for
+    // `factory start <id>` (the page's Push to factory); other queued tickets are unaffected.
+    start: g.start === "manual" ? "manual" as const : "auto" as const,
   };
 }
 
@@ -327,12 +330,16 @@ function haveBlueprint(db: Database, o: { dir: string; repo: string; now: string
 // Groomed tickets start oldest first while fewer than max_running tickets run.
 export function startGroomed(db: Database, o: { dir: string; repo: string; run: Run; now: string; log?: (s: string) => void }) {
   const max = readFactory(o.repo).max_running ?? 3;
+  const manual = grooming(o.repo).start === "manual";
+  // Held for you: groomed by triage (its `groomed` event), so a ticket that was queued some other way still starts.
+  const heldForPush = (id: number) => manual && Boolean(db.query("SELECT 1 FROM ticket_events WHERE ticket = ? AND kind = 'groomed' AND who = 'triage'").get(id));
   if (startHold(db, o.repo, new Date(o.now))) return []; // the groomed ones wait; status.json says why
   const running = (db.query("SELECT COUNT(*) AS n FROM tickets WHERE state = 'running'").get() as { n: number }).n;
   // While you're away, only the blueprints away.blueprints names start.
   // A trigger's concurrency caps its own tickets: one at its cap waits, and the next ticket starts.
   const waiting = withinCaps(
     (db.query("SELECT id, blueprint, trigger_name AS trigger FROM tickets WHERE state = 'queued' AND groomed_at IS NOT NULL ORDER BY groomed_at, id").all() as { id: number; blueprint: string; trigger: string | null }[])
+      .filter((w) => !heldForPush(w.id))
       .map((w) => ({ ...w, blueprint: haveBlueprint(db, o, w) }))
       .filter((w) => w.blueprint !== null)
       .filter((w) => mayStart(db, o.repo, w.blueprint as string)), runningByTrigger(db), capsOf(readTriggers(o.repo).triggers),
