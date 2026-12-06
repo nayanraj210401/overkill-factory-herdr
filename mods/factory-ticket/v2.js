@@ -425,21 +425,23 @@ export class TicketV2 {
     const strip = !picked ? interviewStrip() : grouped ? lanes.map((r) => ({ name: r.name, state: r.state, branches: r.branches,
       sub: r.state === "now" ? (nowOf?.sub ?? "") : r.state === "done" ? (base.find((x) => x.name.toLowerCase() === r.name)?.sub ?? "") : "",
       pulse: r.state === "now" && Boolean(nowOf?.pulse), asks: r.state === "now" && Boolean(nowOf?.asks) })) : base;
-    const stripEl = () => strip.length > 0 && h_flex().id("strip").rounded(8).border(1).border_color(t.border).overflow_hidden()
-      .children(strip.map((st, i) => {
-        const c = st.state === "now" ? (st.asks ? askC : t.accent) : st.state === "done" ? t.foreground : t.dim;
-        // The stage in hand takes the room its name needs; the others share what's left.
-        return v_flex().id(`st-${i}`).when(st.state === "now", (el) => el.flex_none().max_w(200)).when(st.state !== "now", (el) => el.flex_1().min_w_0()).px(10).py(7).gap(1).when(i > 0, (el) => el.border_l(1).border_color(t.border))
-          .when(st.state === "now", (el) => el.bg(st.asks ? `${askC}22` : `${t.accent}1f`))
-          .child(h_flex().gap(6).items_center().min_w_0()
-            .when(st.state === "done", (el) => el.child(div().flex_none().text_color(t.done).child("✓")))
-            .when(st.pulse, (el) => el.child(div().size(7).flex_none().rounded_full().bg(c).loop("opacity", { from: 1, to: 0.3, period: 1400 })))
-            .child(div().truncate().text_size(12.5).font_semibold().text_color(c).child(st.name)))
-          .child(div().truncate().text_size(11.5).text_color(t.muted).child(st.sub || " "))
-          .when(Boolean(st.branches), (el) => el.child(v_flex().id(`st-${i}-lanes`).mt(2).ml(2).pl(6).border_l(2).border_color(t.border).gap(1)
-            .children(st.branches.map((b, k) => h_flex().id(`st-${i}-b${k}`).gap(5).min_w_0().text_size(11.5)
-              .child(div().flex_none().text_color(b.state === "done" ? t.done : b.state === "now" ? c : t.dim).child(b.state === "done" ? "✓" : b.state === "now" ? "●" : "○"))
-              .child(div().truncate().text_color(b.state === "next" ? t.dim : t.foreground).child(b.name))))));
+    // The phase strip: chips with arrows (docs/prototypes/ticket-v3 .strip). Built per use: an element has one parent.
+    const parkedNow = kind === "parked";
+    const stripEl = () => strip.length > 0 && h_flex().id("strip").gap(4).flex_wrap().items_center().text_size(12)
+      .children(strip.flatMap((st, i) => {
+        const now = st.state === "now";
+        const c = now ? (parkedNow ? t.blocked : st.asks ? askC : t.accent) : st.state === "done" ? t.muted : t.dim;
+        const tint = now && !parkedNow ? (st.asks ? `${askC}17` : `${t.accent}1f`) : null;
+        const pill = h_flex().id(`st-${i}`).flex_none().gap(5).px(9).py(2).rounded(999).border(1).items_center().text_color(c)
+          .border_color(now ? c : t.background).when(Boolean(tint), (el) => el.bg(tint))
+          .when(st.state === "done", (el) => el.child(div().flex_none().text_size(12).text_color(t.done).child("✓")))
+          .when(st.pulse && !parkedNow, (el) => el.child(div().size(7).flex_none().rounded_full().bg(c).loop("opacity", { from: 1, to: 0.3, period: 1400 })))
+          .when(parkedNow && now, (el) => el.child(div().flex_none().text_color(c).child("⏸")))
+          .child(div().child(st.name));
+        const par = st.branches?.length ? [div().id(`st-${i}-par`).flex_none().text_size(11).text_color(t.accent)
+          .child(st.branches.map((b) => (b.name.match(/^S\d+/)?.[0] ?? b.name)).join(" ∥ "))] : [];
+        const note = strip.length === 1 && st.sub ? [div().id(`st-${i}-note`).flex_none().text_size(11.5).text_color(t.dim).child(st.sub)] : [];
+        return [...(i > 0 ? [div().id(`st-${i}-ar`).flex_none().text_color(t.border).child("›")] : []), pill, ...par, ...note];
       }));
 
     const sl = slices(files["SLICES.md"], ticket, kind);
@@ -631,29 +633,33 @@ export class TicketV2 {
       .border_color(active ? t.accent : t.border).bg(active ? t.raised : t.background).text_color(active ? t.foreground : t.muted)
       .hover((st) => st.text_color(t.foreground)).on_click(on).child(text).when(Boolean(key), (el) => el.child(div().text_size(11).text_color(t.dim).child(key)));
     const started = !["grooming", "queued"].includes(ticket.state);
-    const headerEl = v_flex().id("ticket-header").flex_none().gap(5).px(16).py(8).border_b(1).border_color(t.border)
-      .child(h_flex().id("views").gap(8).items_center()
-        .child(div().id("title-text").flex_1().min_w_0().truncate().text_size(14).font_semibold().text_color(t.foreground).child(`#${ticket.id} ${ticket.title}`))
-        .when(started, (el) => el.child(hbtn("btn-diff", "Diff", "d", () => act({ kind: "diff" }, ticket))))
-        .when(Boolean(ticket.terminal), (el) => el.child(hbtn("btn-terminal", "Terminal", "e", () => peekAgent(ticket))))
-        .child(hbtn("dock-toggle", "Dock", null, (_e, cx) => { this.dock.open = !this.dock.open; cx.notify(); }, this.dock.open))
-        .child(hbtn("btn-refresh", page.refreshing ? "Refreshing…" : "Refresh", null, () => page.refresh(ticket, cx)))
-        .child(hbtn("panel-toggle", "Run panel", PANEL_HINT, (_e, cx) => { setShared(PANEL_KEY, !open); cx.notify(); }, open)))
+    const topEl = h_flex().id("views").flex_none().gap(6).px(16).py(7).items_center().border_b(1).border_color(t.border)
+      .child(div().flex_1())
+      .child(hbtn("btn-session", "+ Session", null, (_e, cx) => { page.runTab = "sessions"; setShared(PANEL_KEY, true); cx.notify(); }))
+      .when(started, (el) => el.child(hbtn("btn-diff", "Diff", "d", () => act({ kind: "diff" }, ticket))))
+      .when(Boolean(ticket.terminal), (el) => el.child(hbtn("btn-terminal", "Terminal", "e", () => peekAgent(ticket))))
+      .child(hbtn("dock-toggle", "Dock", null, (_e, cx) => { this.dock.open = !this.dock.open; cx.notify(); }, this.dock.open))
+      .child(hbtn("panel-toggle", "Run panel", PANEL_HINT, (_e, cx) => { setShared(PANEL_KEY, !open); cx.notify(); }, open));
+    const headEl = v_flex().id("ticket-head").flex_none().gap(8).px(20).pt(12).pb(10).border_b(1).border_color(t.border)
+      .child(div().id("title-text").max_h(46).overflow_hidden().text_size(16).font_semibold().text_color(t.foreground)
+        .child(h_flex().flex_wrap().gap(6).child(div().text_color(t.dim).child(`#${ticket.id}`)).child(div().child(ticket.title))))
       .child(h_flex().id("chips").gap(6).flex_wrap().items_center()
         .children([...chips(ticket, s.factory.repo, files, now), ...(repoBadge(s, ticket) ? [{ id: "repos", label: "repos", value: repoBadge(s, ticket) }] : [])].map(chipEl))
-        .when(links.length > 0, (el) => el.child(div().text_size(12).text_color(t.dim).child("Shared on claude.ai")).children(links.map((l) => div().id(`shared-${l.file}`)
-          .px(8).py(1).rounded(5).border(1).border_color(t.border).text_size(12).text_color(t.accent).cursor_pointer().hover((st) => st.bg(t.hover))
+        .when(links.length > 0, (el) => el.children(links.map((l) => div().id(`shared-${l.file}`)
+          .px(8).py(1).rounded(5).border(1).border_color(t.border).text_size(11.5).text_color(t.accent).cursor_pointer().hover((st) => st.bg(t.hover))
           .on_click(() => exec("open", [l.url])).child(l.label)))))
       .when(Boolean(short), (el) => el.child(div().id("ask-short").truncate().text_size(12).text_color(t.muted).child(short)))
-      .when(Boolean(ticket.warning), (el) => el.child(div().id("budget-warning").text_size(12).text_color(t.blocked).child(`Budget: ${ticket.warning}`)));
+      .when(Boolean(ticket.warning), (el) => el.child(div().id("budget-warning").text_size(12).text_color(t.blocked).child(`Budget: ${ticket.warning}`)))
+      .when(strip.length > 0, (el) => el.child(div().id("chat-strip").child(stripEl())));
+    const headerEl = v_flex().id("ticket-header").flex_none().child(topEl).child(headEl);
     const chatEl = lead ? this.leadChat(page, ticket, t, now) : this.chat.render(ticket, s, cx, true, { open, folded: open && !panel });
     // The page focuses itself on mouse down; inside the chat (and its panel) that would pull focus
     // out of its message box right after a click puts it there, so the chat keeps its own clicks.
     const shell = v_flex().id("chat-shell").flex_1().min_h(0)
-        .when(strip.length > 0, (el) => el.child(div().id("chat-strip").flex_none().px(16).py(8).border_b(1).border_color(t.border).child(stripEl())))
-        .child(h_flex().id("turn-banner").flex_none().gap(8).px(16).py(5).items_center().border_b(1).border_color(t.border).text_size(12)
-          .child(div().size(7).flex_none().rounded_full().bg(banner.tone === "ask" ? askC : banner.tone === "work" ? t.accent : t.dim))
-          .child(div().flex_1().min_w_0().truncate().text_color(banner.tone === "idle" ? t.muted : t.foreground).child(banner.text)))
+        .child(h_flex().id("turn-banner").flex_none().gap(8).px(20).py(7).items_center().border_b(1).border_color(t.border).text_size(12.5)
+          .child(div().size(8).flex_none().rounded_full().bg(kind === "parked" ? t.blocked : banner.tone === "ask" ? askC : banner.tone === "work" ? t.accent : kind === "merged" || ticket.state === "merged" ? t.done : t.dim))
+          .child(div().flex_none().font_semibold().text_color(t.foreground).child(banner.text.split(" · ")[0]))
+          .child(div().flex_1().min_w_0().truncate().text_color(t.muted).child(banner.text.split(" · ").slice(1).join(" · "))))
         .child(h_flex().id("chat-view").flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_size_change((size, cx) => { const w = Math.round(size.width); if (w !== this.chatW) { this.chatW = w; cx.notify(); } })
         .child(v_flex().flex_1().min_w_0().h_full()

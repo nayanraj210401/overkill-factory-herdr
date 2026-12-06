@@ -47,7 +47,7 @@ function draw(ticket, tab, source = "fixture", prep = () => {}, extra = {}, sx =
   return { page, v2, all, ids: new Set(all.map(({ n }) => n.calls.id?.[0]).filter(Boolean)), words: all.map(({ n }) => text(n)).join("\n") };
 }
 const t = (id, o = {}) => ({ ...structuredClone(status.tickets.find((x) => x.id === id)), ...o });
-const PAGE = ["ticket-header", "title-text", "chips", "btn-diff", "dock-toggle", "btn-refresh", "panel-toggle", "chat-shell", "chat-panel", "run-tabs"];
+const PAGE = ["ticket-header", "title-text", "chips", "btn-diff", "dock-toggle", "btn-session", "panel-toggle", "chat-shell", "chat-panel", "run-tabs"];
 const GONE = ["view-switch", "view-overview", "view-chat", "view-diff", "overview", "ticket-left", "ticket-right", "tabs", "pane-plan", "diff-view", "live-terminal", "question"];
 
 test("working: one chat page, the header, the plan in the run panel; no Overview, Diff or switch", () => {
@@ -55,7 +55,7 @@ test("working: one chat page, the header, the plan in the run panel; no Overview
   for (const id of [...PAGE, "strip", "run-stages", "run-plan"]) assert.ok(ids.has(id), id);
   for (const id of GONE) assert.ok(!ids.has(id), id);
   assert.match(words, /S2 Middleware/);
-  assert.match(words, /#412 /);
+  assert.match(words, /#412\s/);
 });
 
 test("the run panel's six tabs sit on one row inside the panel's width", () => {
@@ -87,7 +87,7 @@ test("PR ready: the ready rules and the PR sit in Changes; Open PR / Send back i
   for (const id of ["your-move", "btn-open-pr", "btn-send-back", "ready-rules", "run-prs", "panel-changes"]) assert.ok(ids.has(id), id);
   assert.match(words, /6 of 6 ready rules/);
   assert.match(words, /#511 Bump dependencies/);
-  assert.match(words, /Nothing is running · your merge/);
+  assert.match(words, /Nothing is running\s+your merge/);
 });
 
 test("the header carries the title, the chips, the ask and the shared links", () => {
