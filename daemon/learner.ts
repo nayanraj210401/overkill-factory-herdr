@@ -11,7 +11,8 @@
 // override, and none while another for the same setting is still open.
 import type { Database } from "bun:sqlite";
 import { getMeta, setMeta } from "./db.ts";
-import { ask, notesSection, openAsks, takeNotes } from "./ask.ts";
+import { ask, doneAsk, notesSection, openAsks, takeNotes } from "./ask.ts";
+import { appendDecision, appendNotes, forRun, MEMORY_DECLINED_DAYS, MEMORY_MAX_KB } from "./learnermemory.ts";
 import { interactionsBefore, planKnown, planMeters } from "./metrics.ts";
 import { readFactory, type Run } from "./runner.ts";
 import { factoryMap, loadAgent } from "./agents.ts";
@@ -133,6 +134,7 @@ const DAY = 86_400_000;
 const RETRY_AFTER = 3_600_000; // a failed call waits an hour, not a tick
 const DIGEST_TICKETS = 100; // the newest finished work tickets the digest looks at
 const MAX_PROPOSALS = 5;
+const MAX_REMEMBER = 3;
 type Tokens = { input: number; output: number };
 
 const normal = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -383,9 +385,19 @@ const FORMAT = [
   "WHY: <the numbers behind it, in one line>",
   "For build, also: LEVEL: repo|global, REPLACES: <the run, calls joined by \" > \">, ARGS: <arguments>, PRINTS: <the one answer it prints>, SAVING: <calls and output saved>, EFFECTS: read|write.",
   "For ask, also: QUESTION: <what the person decides>.",
+  `Memory: at most ${MAX_REMEMBER} lines of REMEMBER: <something your next run needs and the digest won't show>. They are added to Notes in your memory file.`,
 ];
 
 export const learnerPrompt = (role: string, d: Digest) => [role.trim(), "", ...FORMAT, "", "The digest (JSON):", JSON.stringify(d)].join("\n");
+
+// The learner's memory file (learnermemory.ts) as the run reads it: the newest entries that fit learn.memory_max_kb.
+export const memorySection = (dir: string, learn: { memory_max_kb?: number }) =>
+  ["Your memory (memory/learner.md)", "", forRun(dir, (learn.memory_max_kb ?? MEMORY_MAX_KB) * 1024)].join("\n");
+
+// REMEMBER: lines, at most MAX_REMEMBER, for the Notes in the learner's memory file.
+export function parseRemember(out: string): string[] {
+  return out.split("\n").map((l) => l.trim().replace(/^[-*>\s`]+/, "").replace(/\*\*/g, "").trim()).map((l) => l.match(/^remember\s*:\s*(.+)$/i)?.[1].trim()).filter((x): x is string => !!x).slice(0, MAX_REMEMBER);
+}
 
 export type LearnerProposal = { change: string; why: string };
 
@@ -465,8 +477,54 @@ export type LearnerResult = { ran: boolean; why: string; status?: "done" | "fail
 
 const openAskOf = (db: Database, key: string) => (filed(db, key) ? Number(getMeta(db, `learner:${key}`)!.slice(5)) : null);
 
+// What the person decided (`factory learn decide`), kept as data so no one parses the markdown: learner:decision:<subject> = {answer, at, ask}.
+type Decision = { answer: "yes" | "no"; at: string; ask: number; why: string | null };
+const decisionOf = (db: Database, subject: string): Decision | null => {
+  try { return JSON.parse(getMeta(db, `learner:decision:${subject}`) ?? "null"); } catch { return null; }
+};
+const daysSince = (at: string, now: string) => (Date.parse(now) - Date.parse(at)) / 86_400_000;
+const buildText = (name: string, spec: ScriptVerdict["spec"]) => `Write factory script "${name}" (${spec.level} level, in ${spec.level === "global" ? "~/.factory/scripts/" : ".factory/scripts/"})`;
+
+// `factory learn decide <ask> yes|no ["<why>"]`: the person's answer to a question the learner put to Overwatch.
+// It closes the ask, writes a Decisions entry in the learner's memory file, keeps the answer as data, and
+// for a yes on a build approval files the maintainer request the learner would have filed.
+export function decide(db: Database, o: { id: number; answer: string; words?: string | null; dir: string; slug: string; run: Run; now: string }) {
+  const answer = o.answer.toLowerCase();
+  if (answer !== "yes" && answer !== "no") throw new Error('usage: factory learn decide <ask id> yes|no ["<why>"]');
+  const a = db.query("SELECT * FROM asks WHERE id = ?").get(o.id) as { from_agent: string; to_agent: string; to_repo: string | null; text: string; done_at: string | null; request: number | null } | null;
+  if (!a || a.request != null) throw new Error(`no note #${o.id}; factory asks overwatch lists the open ones`);
+  if (a.from_agent !== "learner" || a.to_agent !== "overwatch" || a.to_repo) throw new Error(`note #${o.id} isn't a question from the learner to Overwatch, so it has no learner decision to record; close it with factory asks done ${o.id}`);
+  if (a.done_at) throw new Error(`note #${o.id} is already closed`);
+  const key = (db.query("SELECT key FROM meta WHERE value = ? AND key LIKE 'learner:script-ask:%'").get(`note:${o.id}`) as { key: string } | null)?.key.slice("learner:".length) ?? null;
+  const kind = key?.startsWith("script-ask:approve:") ? "approve" : key?.startsWith("script-ask:budget:") ? "budget" : key ? "question" : "other";
+  const name = key ? key.slice(key.lastIndexOf(":") + 1) : null;
+  const subject = name ? `script ${name}` : `ask: ${oneLineText(a.text, 80)}`;
+  const what = kind === "approve" ? (answer === "yes" ? "approved build" : "declined build")
+    : kind === "budget" ? (answer === "yes" ? "agreed: archive a script or raise budget.scripts" : "declined: neither archive nor raise budget.scripts")
+    : `answered ${answer} to "${oneLineText(a.text, 120)}"`;
+  const words = o.words?.trim() || null;
+  let request: { id: number; title: string } | null = null;
+  db.transaction(() => {
+    doneAsk(db, o.id, o.now);
+    setMeta(db, `learner:decision:${kind === "approve" && name ? `script:${name}` : key ?? `ask:${o.id}`}`, JSON.stringify({ answer, at: o.now, ask: o.id, why: words } satisfies Decision));
+    if (kind === "approve" && answer === "yes" && name) {
+      const saved = (() => { try { return JSON.parse(getMeta(db, `learner:spec:${name}`) ?? "null"); } catch { return null; } })();
+      const spec: ScriptVerdict["spec"] = saved?.spec ?? {};
+      const text = buildText(name, spec);
+      if (!openAskOf(db, `script-build:${name}`) && !alreadyAsked(db, text)) {
+        const specText = `Level ${spec.level ?? "?"}; replaces: ${spec.replaces ?? "?"}; args: ${spec.args ?? "none"}; prints: ${spec.prints ?? "?"}; saving: ${spec.saving ?? "?"}; effects: ${spec.effects ?? "read"}.`;
+        const evidence = [`- ${saved?.why ?? "Approved build."}`, `- Spec: ${specText}`, `- Approved by the person (ask #${o.id})${words ? `: "${oneLineText(words, 300)}"` : ""}. Run factory script trial ${name} --approved.`, saved ? `- From learner run #${saved.run} on ${String(saved.at).slice(0, 10)} (${saved.model}); script verdict: build.` : ""].filter(Boolean).join("\n");
+        request = file(db, { keys: [`script-build:${name}`], text, evidence, slug: o.slug, run: o.run, now: o.now });
+      }
+    }
+  })();
+  const entry = appendDecision(o.dir, { at: o.now, subject, what, words, ask: o.id });
+  return { entry, kind, request };
+}
+const oneLineText = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
+
 // A script verdict, applied (inside the run's transaction): its script_decisions row, and what it changes.
-function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: ScriptsSettings; repo: string; run: number; model: string; slug: string; runner: Run; now: string; hold: string | null }): { outcome: ScriptOutcome; requests: { id: number; title: string }[] } | null {
+function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: ScriptsSettings; repo: string; run: number; model: string; slug: string; runner: Run; now: string; hold: string | null; declinedDays: number }): { outcome: ScriptOutcome; requests: { id: number; title: string }[] } | null {
   const row = o.digest.scripts.find((x) => x.name === v.name);
   if (v.verdict === "build" ? row && row.state !== "archived" : !row) return null; // builds what exists, or judges what doesn't
   const base = { slug: o.slug, run: o.runner, now: o.now };
@@ -494,14 +552,21 @@ function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: 
   const spec = v.spec;
   const specText = `Level ${spec.level ?? scope}; replaces: ${spec.replaces ?? "?"}; args: ${spec.args ?? "none"}; prints: ${spec.prints ?? "?"}; saving: ${spec.saving ?? "?"}; effects: ${spec.effects ?? "read"}.`;
   let why = v.why;
-  if ((v.verdict === "build" || v.verdict === "fix") && o.hold) {
+  const declined = v.verdict === "build" ? decisionOf(db, `script:${v.name}`) : null;
+  const approved = declined?.answer === "yes" ? declined : null;
+  if (declined?.answer === "no" && daysSince(declined.at, o.now) < o.declinedDays) {
+    // The person said no: not asked again (nor built) until that has aged out.
+    applied = `skipped: the person declined it on ${declined.at.slice(0, 10)} (ask #${declined.ask})`;
+    why = `Not applied: ${applied}. ${v.why}`;
+  } else if ((v.verdict === "build" || v.verdict === "fix") && o.hold) {
     askId = toOverwatch(`script-ask:budget:${v.name}`, `Archive a script or raise budget.scripts? The learner wants to ${v.verdict} "${v.name}" but ${o.hold}.`, evidence([`- Wanted: ${v.verdict} ${v.name}.`, specText, numbers].filter(Boolean)));
     applied = "asked Overwatch (budget.scripts has nothing left)";
-  } else if (v.verdict === "build" && needsApproval(o.cfg.auto_create, spec.effects)) {
+  } else if (v.verdict === "build" && needsApproval(o.cfg.auto_create, spec.effects) && !approved) {
     askId = toOverwatch(`script-ask:approve:${v.name}`, `Build script "${v.name}"? scripts.auto_create is ${o.cfg.auto_create}, so this ${spec.effects === "write" ? "write " : ""}script waits for you.`, evidence([specText]));
+    setMeta(db, `learner:spec:${v.name}`, JSON.stringify({ spec, why: v.why, run: o.run, model: o.model, at: o.now }));
     applied = "asked Overwatch (script needs approval)";
   } else if (v.verdict === "build") {
-    askId = toMaintainer(`script-build:${v.name}`, `Write factory script "${v.name}" (${spec.level} level, in ${spec.level === "global" ? "~/.factory/scripts/" : ".factory/scripts/"})`, evidence([`- Spec: ${specText}`]));
+    askId = toMaintainer(`script-build:${v.name}`, buildText(v.name, spec), evidence([`- Spec: ${specText}`, ...(approved ? [`- Approved by the person (ask #${approved.ask}).`] : [])]));
     applied = "requested from the maintainer";
   } else if (v.verdict === "fix") {
     askId = toMaintainer(`script-fix:${scope}/${v.name}`, `Fix factory script "${v.name}" (${where})`, evidence([numbers].filter(Boolean)));
@@ -540,7 +605,7 @@ export function runLearner(db: Database, o: { dir: string; repo: string; slug: s
   const cfg = scriptsConfig(readFactory(o.repo), readAccount());
   const notes = openAsks(db, "learner"); // factory ask learner: read now, handled once the run answers
   // The neighbour map first (stable, cached), then its role, the digest and any notes for it.
-  const prompt = [factoryMap(db, null), learnerPrompt(agent.prompt as string, digest), notesSection(notes)].filter(Boolean).join("\n\n");
+  const prompt = [factoryMap(db, null), learnerPrompt(agent.prompt as string, digest), memorySection(o.dir, learnOf(o.repo)), notesSection(notes)].filter(Boolean).join("\n\n");
   const hold = learnerHold(db, o.repo, now, Math.ceil(prompt.length / 4));
   if (hold) return { ran: false, why: hold, filed: [], skipped: [], scripts: [], malformed: 0 };
   const model = pinModel(typeof agent.model === "string" ? agent.model : "sonnet")!;
@@ -571,7 +636,7 @@ export function runLearner(db: Database, o: { dir: string; repo: string; slug: s
     // Script verdicts: judged against budget.scripts as it stands now (not the learner's own hold).
     const hold = scriptsHold(db, o.repo, now);
     for (const v of status === "done" ? found.verdicts : []) {
-      const r = applyVerdict(db, v, { digest, cfg, repo: o.repo, run: id, model, slug: o.slug, runner: o.run, now: o.now, hold });
+      const r = applyVerdict(db, v, { digest, cfg, repo: o.repo, run: id, model, slug: o.slug, runner: o.run, now: o.now, hold, declinedDays: learnOf(o.repo).memory_declined_days ?? MEMORY_DECLINED_DAYS });
       if (!r) { out.malformed++; continue; }
       out.scripts.push(r.outcome);
       out.filed.push(...r.requests);
@@ -579,5 +644,8 @@ export function runLearner(db: Database, o: { dir: string; repo: string; slug: s
     if (status === "done") takeNotes(db, "learner", o.now);
     db.query("UPDATE learner_runs SET filed = ? WHERE id = ?").run(out.filed.length ? out.filed.map((f) => f.id).join(",") : null, id);
   });
+  if (status === "done") {
+    try { appendNotes(o.dir, o.now, parseRemember(a.text)); } catch (e) { console.error(`learner memory: ${(e as Error).message}`); }
+  }
   return out;
 }
