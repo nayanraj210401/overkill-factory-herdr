@@ -35,6 +35,9 @@ type Question = { n: number; kind: "product" | "engineering"; text: string; aske
 export const MAINTENANCE = "maintenance";
 export const NEVER_GROOMED: readonly string[] = [RETIRED_BLUEPRINT, MAINTENANCE];
 
+// Triage sessions the daemon starts by itself for one ticket before it parks and waits for a person.
+export const GROOM_STARTS = 3;
+
 export function grooming(repo: string) {
   const g = readFactory(repo).grooming ?? {};
   const dir = join(repo, ".factory", "blueprints");
@@ -44,6 +47,7 @@ export function grooming(repo: string) {
     blueprints: g.blueprints?.filter((b) => all.includes(b)) ?? all,
     questions: g.questions ?? ["herdr", "issue"],
     product_owner: g.product_owner ?? null,
+    max_starts: Number(g.max_starts) > 0 ? Number(g.max_starts) : GROOM_STARTS,
   };
 }
 
@@ -371,5 +375,17 @@ export function startPendingGrooming(db: Database, o: { dir: string; repo: strin
   const pending = db.query(`SELECT id FROM tickets t WHERE state = 'grooming' AND needs_kind IS NULL
       AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.ticket = t.id AND s.ended_at IS NULL) ORDER BY updated_at, id LIMIT ?`)
     .all(Math.max(0, max - busy)) as { id: number }[];
-  return each(db, pending.map((p) => p.id), (id) => startGrooming(db, { ...o, id }), o.log);
+  // A safety net: a ticket whose triage keeps ending without settling parks instead of looping on the plan limit.
+  const cap = grooming(o.repo).max_starts;
+  const ok = pending.filter((p) => {
+    const n = (db.query("SELECT COUNT(*) AS n FROM sessions WHERE ticket = ? AND stage = 'groom'").get(p.id) as { n: number }).n;
+    if (n < cap) return true;
+    const why = `Triage started ${n} times and didn't settle. Look at why, then: factory groom ${p.id}`;
+    db.query("UPDATE tickets SET needs_kind = 'parked', needs_text = ?, updated_at = ? WHERE id = ?").run(why, o.now, p.id);
+    db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'daemon', ?, ?)").run(p.id, `parked: triage started ${n} times`, o.now);
+    journal(db, { ticket: p.id, kind: "parked", text: why, at: o.now });
+    o.log?.(`factory: #${p.id}: ${why}`);
+    return false;
+  });
+  return each(db, ok.map((p) => p.id), (id) => startGrooming(db, { ...o, id }), o.log);
 }

@@ -899,7 +899,8 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       const repoDir = needLead(db).path;
       let r: any = null;
       const open = db.query("SELECT id, terminal FROM sessions WHERE ticket = ? AND ended_at IS NULL AND terminal IS NOT NULL").all(Number(sub)) as { id: number; terminal: string }[];
-      if (leadDrives(repoDir)) {
+      // Grooming is no blueprint step: the lead never hears it, so the daemon finishes it either way.
+      if (leadDrives(repoDir) && !isGrooming(db, Number(sub))) {
         let n = 0;
         change(db, () => { n = recordStageDone(db, { id: Number(sub), failed: failReason, branch: stageFlag ?? (process.env.FACTORY_TICKET === sub ? process.env.FACTORY_STAGE : undefined), now: now() }); });
         log(n ? `#${sub}: ${failReason == null ? "done" : `failed: ${failReason}`}, recorded. The lead decides what is next; you can stop.` : `#${sub}: already recorded; the lead decides what is next`);
@@ -1527,6 +1528,7 @@ const spawnDetached = (argv: string[]) => {
   if (process.env.FACTORY_TEST_SANDBOX) throw new Error("a test tried to start a real benchmark process");
   Bun.spawn(argv, { stdio: ["ignore", "ignore", "ignore"], env: process.env }).unref();
 };
+const isGrooming = (db: Database, id: number) => (db.query("SELECT state FROM tickets WHERE id = ?").get(id) as { state: string } | null)?.state === "grooming";
 // An agent whose terminal exited without calling stage-done has still finished its turn.
 export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = sh, log = console.log) {
   const lead = leadRepo(db);
@@ -1726,7 +1728,7 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     if (!gone) continue;
     try {
       change(db, () => { db.query("UPDATE sessions SET outcome = ? WHERE id = ? AND outcome IS NULL").run(stopped ? "hard-stop" : state === "exited" ? "exited" : "shell-returned", s.id); emitOnce(db, { ticket: s.ticket, session: s.id, kind: "run-ended", text: `${s.stage} session ${s.id} ended: ${stopped ? "hard stop" : state === "exited" ? "terminal exited" : "shell returned"}`, ref: `session:${s.id}`, at: nowIso }); });
-      if (leadDrives(repoDir)) {
+      if (leadDrives(repoDir) && !isGrooming(db, s.ticket)) {
         // The lead drives: the run's end is recorded and the lead hears it (run-ended above); the ticket stays at its step.
         change(db, () => endSessions(db, { ticket: s.ticket, id: s.id, at: nowIso, why: "session gone" }));
         log(`factory: #${s.ticket}'s agent in ${s.terminal} finished; the lead decides what is next`);
