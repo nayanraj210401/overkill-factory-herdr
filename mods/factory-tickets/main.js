@@ -8,7 +8,8 @@ import { RowMenu } from "./lib/rowmenu.js";
 import { STACK, activePage } from "./lib/pages.js";
 import { PICK as PICK_KEY } from "./lib/scope.js";
 import { VIEW_KEY, OPEN_KEY } from "./lib/ticketchat.js";
-import { status, liveAgents, pickTicket, pickedTicket, act, allFactories, factoryRows, pickRail, repoFilter, setRepoFilter } from "./lib/store.js";
+import { draftRow } from "./lib/draft.js";
+import { status, liveAgents, draft, openDraft, pickTicket, pickedTicket, act, allFactories, factoryRows, pickRail, repoFilter, setRepoFilter } from "./lib/store.js";
 
 const FOLD = "factory.sidebar.settled"; // Settled unfolded: this viewer's choice, kept in shared.json
 const FOLD_WORK = "factory.sidebar.working"; // Working folded (v2 sidebar): the same, off by default
@@ -163,7 +164,7 @@ export default class FactoryTickets extends View {
     const rail = railView(factoryRows(), every, shared(PICK_KEY), s, spaces().find((x) => x.active)?.branch ?? null);
     const repo = repoFilter();
     const scope = scopeStatus({ all: rail.all.on, s, every, repo });
-    const v = sidebarView(scope, liveAgents(), now);
+    const v = sidebarView(scope, liveAgents(), now, v2UI(s) && draft() ? draftRow() : null);
     this.tick = tickMs(v.working, now);
     const tickets = new Map(scope.tickets.map((x) => [`${x.factory ?? ""}:${x.id}`, x]));
     const v2bar = v2Sidebar(s);
@@ -215,9 +216,9 @@ export default class FactoryTickets extends View {
       head("drafts", "Drafts", v.drafts.length, t.muted),
       ...rows(v.drafts),
     ];
-    // "+ New ticket": the existing new-ticket dialog (actions.js newAsk), the same as `n` on Tickets.
+    // "+ New ticket": the blank new-ticket page (lib/draft.js) on the V2 page; the dialog (actions.js newAsk) without it, as `n` on Tickets.
     const newBtn = h_flex().id("new-ticket").mx(4).mt(2).px(8).py(5).gap(8).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.accent)
-      .hover((st) => st.bg(t.hover)).tooltip("Start a new ticket").on_click(() => act({ kind: "new" }))
+      .hover((st) => st.bg(t.hover)).tooltip("Start a new ticket").on_click(() => (v2UI(s) ? (openDraft(), page("ticket")) : act({ kind: "new" })))
       .child(div().w(13).flex_none().text_center().child("+")).child(div().flex_1().min_w_0().truncate().child("New ticket"));
     const waiting = [
       head("waiting", "Waiting on you", v.waiting.length, t.blocked),

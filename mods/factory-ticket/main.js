@@ -2,13 +2,15 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { theme, shared, setShared, readTextFile, nextCommand, checking, props, exec, notify } from "herdr";
 import { v2UI, parseStatusMd, TICKET_TABS, compact, currentTicket, crossRepoCards, repoBadge, prLinks, prColor, watchNote, stageDetail, stageRounds, questionCards, sharedLinks, ANSWER_HOW, TALK_HOW } from "./lib/model.js";
-import { root, status, state, peekAgent, act, pickedTicket, readReviews, openedReview, closeReview } from "./lib/store.js";
+import { root, status, state, peekAgent, act, pickedTicket, draft, readReviews, openedReview, closeReview } from "./lib/store.js";
 import { keyAction } from "./lib/keys.js";
 import { cliCommand, talkable } from "./lib/actions.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 import { V2_FILES } from "./lib/ticketv2.js";
 import { tabOf, RUN_TABS, PANEL_KEY, panelOpen, leadOn, leadStatus } from "./lib/ticketchat.js";
 import { TicketV2 } from "./v2.js";
+import { DraftPage } from "./draft.js";
+import { DRAFT_ID } from "./lib/draft.js";
 import { REVIEW_TABS, reviewTab, verdictText, key as prKey, label as prLabel, findingsTally } from "./lib/reviews.js";
 
 // One ticket: its stage timeline (STATUS.md) and its Markdown as numbered tabs,
@@ -22,6 +24,7 @@ export default class FactoryTicket extends View {
     this.handle = cx.focus_handle();
     this.v2 = new TicketV2(); // the V2_UI page (v2.js); drawn only while the gate is on
     this.v2.init();
+    this.draftPage = new DraftPage(cx); // the blank new-ticket page (draft.js), drawn while the draft is picked
     // Props only smoke runs pass: open on a tab, and on the Memory tab run a search or open the editor.
     const p = props() ?? {};
     if (p.tab) { this.tab = String(p.tab); this.runTab = RUN_TABS[Number(p.tab) - 1]?.id ?? "blueprint"; }
@@ -102,6 +105,8 @@ export default class FactoryTicket extends View {
     this.reviewKey = null;
     const t = theme();
     const s = status();
+    if (s && v2UI(s) && pickedTicket() === DRAFT_ID && draft()) return this.draftPage.render(s.factory.name, s, cx);
+    this.draftPage.leave();
     const ticket = s && currentTicket(s.tickets, props()?.ticket ?? pickedTicket()) // ticket: a prop only smoke.sh passes;
     if (!ticket) return div().size_full().bg(t.background);
     // The daemon rewrites these files with each status.json, so re-read on every reload.
