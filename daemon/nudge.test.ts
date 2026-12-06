@@ -40,7 +40,7 @@ test("other calls, factory script calls and bad input get no output and never bl
     expect(r.stdout.toString()).toBe("");
   }
   const lone = session([{ name: "r", usage: "r", replaces: ["Read", "Grep"] }]).hooks.PostToolUse[0].hooks[0].command;
-  expect(run(lone, call("Read")).stdout.toString()).toContain("`r` does this and the next 1 calls");
+  expect(run(lone, call("Read")).stdout.toString()).toContain("`r` does this and the next call in one");
 });
 
 test("no scripts listed: no hook; scripts.nudge defaults on and is validated", () => {

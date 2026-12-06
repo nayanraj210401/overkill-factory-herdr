@@ -60,15 +60,16 @@ export default class FactoryScripts extends View {
   tone(t, tone) { return tone === "good" ? t.done : tone === "warn" ? t.blocked : tone === "ask" ? t.accent : t.foreground; }
 
   tiles(t, tiles) {
-    return h_flex().gap(10).children(tiles.map((x) => v_flex().flex_1().min_w(0).p(14).gap(4).rounded(10).bg(t.surface).border(1).border_color(t.border)
+    return h_flex().gap(10).flex_wrap().children(tiles.map((x) => v_flex().flex_1().min_w(120).p(14).gap(4).rounded(10).bg(t.surface).border(1).border_color(t.border)
       .child(div().text_color(t.muted).child(x.label))
-      .child(div().text_size(24).font_semibold().text_color(this.tone(t, x.tone)).child(x.value))
+      .child(div().text_size(24).font_semibold().whitespace_nowrap().text_color(this.tone(t, x.tone)).child(x.value))
       .child(div().text_size(12).text_color(t.dim).child(x.sub ?? ""))));
   }
 
   budget(t, b) {
     if (!b) return this.card(t, "Learning budget", null, div().text_color(t.muted).child("No learning budget is set for this factory."));
-    const colors = { accent: t.accent, done: t.done, working: t.working };
+    // One distinct colour per spender: learner runs, script work, benchmarks.
+    const colors = { accent: t.accent, done: t.ansi2, blocked: t.ansi3 };
     return v_flex().p(14).gap(8).rounded(10).bg(t.surface).border(1).border_color(t.border)
       .child(h_flex().child(div().flex_1().text_color(b.over ? t.blocked : t.foreground).child(`Learning budget · ${b.title}`)).child(div().text_size(12).text_color(t.dim).child("budget.learning")))
       .child(h_flex().h(8).rounded(4).bg(t.hover).overflow_hidden().children(b.segments.map((s) => div().h(8).w(`${(s.share * 100).toFixed(1)}%`).bg(colors[s.tone] ?? t.accent))))
