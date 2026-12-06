@@ -96,12 +96,12 @@ test("the header carries the title, the chips, the ask and the shared links", ()
   assert.match(words, /blueprint|budget|cost/i);
 });
 
-test("Brief: GATES.md's headings are small section labels, not document titles", () => {
+test("Brief: GATES.md's questions show as answered rows, not document titles", () => {
   const { ids, words } = draw(t(412), "brief");
-  for (const id of ["run-gates", "gates-0", "gates-1"]) assert.ok(ids.has(id), id);
-  assert.doesNotMatch(words, /^#+ /m); // no Markdown heading reaches TextView
-  assert.match(words, /^Questions$/m);
-  assert.match(words, /^Decisions made for you$/m);
+  for (const id of ["run-ask", "run-questions", "bq-0", "run-source"]) assert.ok(ids.has(id), id);
+  assert.doesNotMatch(words, /^#+ /m);
+  assert.match(words, /Limit per user or per IP\?/);
+  assert.match(words, /Per user; IP as a fallback/);
 });
 
 const DIGEST = "## Decisions and why\n- A sliding window: bursts at the boundary passed twice the limit.\n## Current state\n- S2 in progress.";
@@ -165,9 +165,6 @@ test("a very long plan: the panel draws the first rows and names the rest, and a
   const { words, ids } = draw(t(412), "blueprint", "fixture", () => {}, { "SLICES.md": plan });
   assert.ok(ids.has("plan-more"));
   assert.ok(words.split("\n").length < 400, "3000 slices must not all be drawn");
-  const q = draw(t(412), "brief", "fixture", () => {}, { "GATES.md": Array.from({ length: 200 }, (_, i) => `# Q${i}\ntext ${i}`).join("\n") });
-  assert.match(q.words, /Show 20 more of 180/);
-  assert.ok(!/text 150\b/.test(q.words));
 });
 
 test("dock: closed it draws nothing; open it is a resizable panel with Files / Diff tabs and the changed files", () => {

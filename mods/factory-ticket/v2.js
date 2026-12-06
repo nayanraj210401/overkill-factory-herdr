@@ -18,6 +18,7 @@ import { ticketKind, waitsOnYou, stageStrip, chips, askShort, askSource, slices,
   mdSections, digestView, hitRows, memoryKey, rebuildAsk } from "./lib/ticketv2.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 
+import { briefTab, activityTab, changesTab } from "./panel-ticket.js";
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
 import { turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, blankStart, startPaths, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_BLUEPRINT, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
@@ -766,29 +767,8 @@ export class TicketV2 {
             ...(run.sl.length > VIRTUAL_ROWS ? [note("plan-more", `and ${run.sl.length - VIRTUAL_ROWS} more in SLICES.md`)] : [])]
             : [note("plan-empty", "No plan yet. The plan stage writes SLICES.md.")])),
       ],
-      activity: () => [
-        ...(run.lead ? [section("run-lead", label("Ticket lead", run.lead.ls.text), ...(run.lead.l ? [note("lead-last", run.lead.l.last), ...run.lead.l.prs.map((x, i) => note(`lead-pr-${i}`, x))] : []))] : []),
-        section("run-checks", label("Checks", checkCount(run.ck)),
-          ...(run.ck.length ? [...run.ck.slice(0, VIRTUAL_ROWS).map((c, i) => line(`run-check-${i}`, RESULT[c.result] ?? RESULT.pending, c.name, c.detail, c.when)),
-            ...(run.ck.length > VIRTUAL_ROWS ? [note("checks-more", `and ${run.ck.length - VIRTUAL_ROWS} more in EVIDENCE.md`)] : [])] : [note("checks-empty", "No checks have run yet.")])),
-        section("panel-journal", label("Journal"),
-          ...(p.events.length ? p.events.map((e, i) => h_flex().id(`pev-${i}`).gap(8).py(1).text_size(12).items_start()
-            .child(div().w(40).flex_none().text_right().text_color(t.dim).child(e.time))
-            .child(div().w(12).flex_none().text_color(tone(e.tone)).child(e.mark))
-            .child(div().flex_1().min_w_0().text_color(t.muted).child(e.text))
-            .when(Boolean(e.who), (el) => el.child(div().flex_none().px(5).rounded(4).text_size(10.5).font_family(mono)
-              .border(1).border_color(e.who === "daemon" ? t.accent : t.border).text_color(e.who === "daemon" ? t.accent : t.dim).child(e.who))))
-            : [note("journal-empty", "Nothing in the journal yet.")])),
-      ],
-      brief: () => [
-        section("run-ask", label("The ask"), run.short ? div().text_size(12).text_color(t.foreground).child(run.short) : note("ask-empty", "No ask recorded.")),
-        section("run-questions", label("Questions", run.waiting.length ? `${run.waiting.length} waiting` : ""),
-          ...(run.waiting.length ? run.waiting.map((q) => line(`run-q-${q.label}`, ["?", run.askC], q.text, `Waiting on you · ${q.who}`, q.label))
-            : run.kind === "asks" ? [line("run-q-live", ["?", run.askC], ticket.needs?.text || "Its agent asks you in its terminal.", "Waiting on you, in the live terminal", null)]
-            : [note("questions-empty", "No questions yet.")])),
-        ...(run.files["GATES.md"] ? [section("run-gates", label("Answered and decided"), ...run.sections("gates", run.files["GATES.md"]))] : []),
-        section("run-source", label("Where it came from"), ...run.extra.ask()),
-      ],
+      activity: () => activityTab({ t, mono, ticket, run, now, askC: run.askC }),
+      brief: () => briefTab({ t, mono, ticket, files: run.files, repo: s.factory.repo, waiting: run.waiting, askC: run.askC, liveAsk: run.kind === "asks" ? (ticket.needs?.text || "Its agent asks you in its terminal.") : null, readyRules: Boolean(this.rules?.length) && this.rules.every((r) => r.result === "pass") }),
       // A real factory: the full memory (digest, its search, Edit and Rebuild). Sample data: the short digest.
       memory: () => s.source === "daemon" ? run.extra.memory() : [section("panel-memory", label("Ticket memory", g.age),
         ...(g.note ? [note("digest-note", g.note)] : []),
@@ -797,12 +777,7 @@ export class TicketV2 {
           .children(sec.lines.map((l, j) => div().id(`digest-line-${i}-${j}`).text_size(12).text_color(t.foreground).child(l)))),
         h_flex().id("memory-files").gap(10).children(["digest.md"].map((n) => div().id(`memory-file-${n}`).text_size(12).font_family(mono).text_color(t.accent).cursor_pointer()
           .hover((st) => st.text_color(t.foreground)).tooltip(`${n}: open it`).on_click((_e, cx) => { showFile(ticket, n); cx.notify(); }).child(n))))],
-      changes: () => [section("panel-changes", label("Changes", p.changes.total),
-        ...(p.changes.files.length ? [div().id("changes-diff").flex_none().px(9).py(4).rounded(6).border(1).border_color(t.border).text_size(12).cursor_pointer()
-          .text_color(t.foreground).hover((st) => st.border_color(t.accent)).tooltip("The whole diff in a window").on_click(() => act({ kind: "diff" }, ticket)).child("Open the diff  d")] : []),
-        ...(p.changes.note ? [note("changes-note", p.changes.note)] : []), ...p.changes.files.map(file)),
-        ...(run.rules ? [run.rules] : []),
-        section("run-prs", label("Pull requests", run.prs.length > 1 ? String(run.prs.length) : ""), ...run.extra.pr())],
+      changes: () => changesTab({ t, mono, ticket, p, rules: this.rules, readyCount: readyCount(ticket), prs: () => section("run-prs", label("Pull requests", run.prs.length > 1 ? String(run.prs.length) : ""), ...run.extra.pr()), askC: run.askC }),
     };
     // The page's mouse-down focuses the page, which would take focus from the chat's message box.
     return v_flex().id("chat-panel").w(PANEL_W).flex_none().h_full().border_l(1).border_color(t.border).bg(t.surface)
