@@ -7,7 +7,7 @@
 // (lib/store.js showDiff). main.js keeps the files; this keeps the live parts (the diff, the
 // ready rules), the answer box, and the memory search and editor.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, h_resizable, resizable_panel, TextView, InputState, Input, EditorState, Editor } from "gpui-base";
+import { h_flex, v_flex, h_resizable, resizable_panel, TextView, InputState, Input, TextareaState, Textarea, EditorState, Editor } from "gpui-base";
 import { theme, exec, hc, run as herdrRun, notify, checking, shared, setShared, readTextFile } from "herdr";
 import { parseStatusMd, repoBadge, prLinks, prColor, watchNote, crossRepoCards, sharedLinks, questionCards } from "./lib/model.js";
 import { root, state, peekAgent, act, ask, showFile } from "./lib/store.js";
@@ -30,6 +30,9 @@ const TAIL_MS = 2000; // the live terminal's tail, while it shows
 const SECTION_CHUNK = 20; // markdown sections drawn at first; "Show more" adds this many
 const VIRTUAL_ROWS = 40; // the run panel draws this many plan or check rows; the rest are named in one line
 const CLI_MS = 20000; // the diff and the ready rules, at most this often per ticket
+
+// A quiet one-line note in the lead's column.
+const autoLead = (id, t, text) => div().id(id).text_size(12).text_color(t.muted).child(text);
 
 export class TicketV2 {
   constructor() {
@@ -68,10 +71,11 @@ export class TicketV2 {
     this.input.on("focus", () => this.focus("answer", true));
     this.input.on("blur", () => this.focus("answer", false));
     this.input.on("submit", (_e, cx) => this.send(cx));
-    this.leadInput = InputState.new({ placeholder: "Message the ticket lead…" });
-    this.leadInput.on("focus", () => this.focus("lead", true));
-    this.leadInput.on("blur", () => this.focus("lead", false));
-    this.leadInput.on("submit", (_e, cx) => this.sendLead(cx));
+    this.leadInput = TextareaState.new({ placeholder: "Message the ticket lead, or open a sub-step to talk to that agent…" });
+    this.leadInput.set_auto_grow(1, 8);
+    this.leadInput.on("focus", (_e, cx) => { this.focus("lead", true); cx.notify(); });
+    this.leadInput.on("blur", (_e, cx) => { this.focus("lead", false); cx.notify(); });
+    this.leadInput.on("submit", (e, cx) => { if (!e?.shift) this.sendLead(cx); });
     this.search = InputState.new({ placeholder: "Search this ticket's journal and transcripts…" });
     this.search.on("change", () => { this.query = this.search.value(); });
     this.search.on("focus", () => this.focus("search", true));
@@ -322,20 +326,37 @@ export class TicketV2 {
     });
   }
 
-  // The lead's Chat view: LEAD.md and the lead's events, and a box that talks only to the lead.
-  leadChat(page, ticket, t, now) {
+  // The lead's Chat view: LEAD.md and the lead's events in a centered 780px column, with your move, the daemon's rows and the
+  // start paths in the flow of the conversation, and the pushbar and the composer pinned under it (the prototype's .log, .pushbar, .comp).
+  leadChat(page, ticket, t, now, { flow, bar, mono }) {
     const evs = activity(leadEvents(ticket).map((e) => e), now, 50).reverse();
+    const cards = flow();
+    const asleep = leadSleep(state().status, ticket)?.asleep;
+    const lead = leadSleep(state().status, ticket);
+    const empty = !page.files["LEAD.md"] && evs.length === 0 && cards.length === 0;
+    const focused = this.typing === "lead";
+    const composer = v_flex().id("lead-box").flex_none().w_full().px(20).pt(10).pb(14).items_center()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(v_flex().id("lead-composer").w_full().max_w(780).px(12).py(9).gap(6).rounded(12).border(1).border_color(focused ? t.accent : t.border).bg(t.background)
+        .child(Textarea.new(this.leadInput).w_full().min_h(42).border_0().bg(t.background).text_size(13.5).text_color(t.foreground))
+        .child(h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
+          .child(div().id("lead-target").flex_none().px(9).py(1).rounded_full().border(1).border_color(t.border).tooltip("Talks only to the ticket lead").child("To: Ticket lead ▾"))
+          .child(div().flex_1().min_w_0().truncate().child(asleep ? "asleep · wakes when you send" : ""))
+          .child(div().flex_none().text_color(t.dim).child("Enter to send"))
+          .child(div().id("lead-send").flex_none().px(12).py(5).rounded(6).border(1).border_color(t.accent).bg(t.accent).text_color(t.background).font_semibold().cursor_pointer()
+            .hover((st) => st.opacity(0.9)).on_click((_e, cx) => this.sendLead(cx)).child("Send"))));
     return v_flex().id("lead-chat").size_full().min_w_0().min_h(0)
-      .child(v_flex().id("lead-scroll").flex_1().min_h(0).overflow_y_scroll().px(16).py(12).gap(8)
-        .child(div().text_size(12).text_color(t.dim).child("You talk to the ticket lead here. It reads what you write at its next run; agents on the ticket stay out of this chat."))
-        .when(Boolean(leadSleep(state().status, ticket)?.asleep), (el) => el.child(div().id("lead-asleep").font_family(t.typography?.mono ?? "Menlo").text_size(12).text_color(t.muted).child(leadSleep(state().status, ticket).text)))
-        .child(page.files["LEAD.md"] ? TextView.markdown(`md-lead-${ticket.id}-${page.files["LEAD.md"].length}`, page.files["LEAD.md"]) : div().text_color(t.dim).child("No LEAD.md yet: the daemon writes it once the lead sees the ticket."))
-        .children(evs.map((e, i) => h_flex().id(`le-${i}`).gap(10).text_size(12).child(div().w(48).flex_none().text_color(t.dim).child(e.time)).child(div().flex_1().min_w_0().text_color(t.foreground).child(e.text)))))
-      .child(h_flex().id("lead-box").flex_none().gap(8).px(16).py(10).border_t(1).border_color(t.border)
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(div().flex_1().min_w_0().child(Input.new(this.leadInput).w_full().h(32).px(9).rounded(6).border(1).border_color(t.border).bg(t.background).text_size(12.5).text_color(t.foreground)))
-        .child(div().id("lead-send").flex_none().px(12).py(5).rounded(6).border(1).border_color(t.border).cursor_pointer().text_color(t.foreground)
-          .hover((st) => st.border_color(t.accent)).on_click((_e, cx) => this.sendLead(cx)).child("Send")));
+      .child(v_flex().id("lead-scroll").flex_1().min_h(0).overflow_y_scroll().items_center()
+        .child(v_flex().w_full().max_w(780).px(20).py(18).gap(14)
+          .when(Boolean(lead?.asleep), (el) => el.child(autoLead("lead-asleep", t, lead.text)))
+          .when(empty, (el) => el.child(v_flex().id("lead-empty").pt(28).gap(8)
+            .child(div().text_size(22).font_semibold().text_color(t.foreground).child("Talk to the ticket lead"))
+            .child(div().text_color(t.muted).max_w(520).child("Write below and the lead reads it at its next run. It answers here, and tells you when it needs a decision. Agents on the ticket stay out of this chat."))))
+          .when(Boolean(page.files["LEAD.md"]), (el) => el.child(TextView.markdown(`md-lead-${ticket.id}-${page.files["LEAD.md"].length}`, page.files["LEAD.md"])))
+          .children(evs.map((e, i) => h_flex().id(`le-${i}`).gap(10).text_size(12).child(div().w(48).flex_none().text_color(t.dim).child(e.time)).child(div().flex_1().min_w_0().text_color(t.foreground).child(e.text))))
+          .children(cards)))
+      .child(bar() ?? div())
+      .child(composer);
   }
 
   // Send: in the asks state the answer is typed into the live terminal (the option's number, or
@@ -551,24 +572,38 @@ export class TicketV2 {
     const lead = leadOn(s);
     const leadInfo = leadStatus(s) ? { ls: leadStatus(s), l: lead ? leadLine(ticket) : null } : null;
     const move = yourMove(ticket, { question: kind === "asks" ? terminalQuestion(this.lines ?? []) : null, waiting, blueprint: bp });
-    const moveEl = move && v_flex().id("your-move").flex_none().mx(16).my(10).p(12).gap(8).rounded(8).border(1).border_color(askC).bg(t.surface)
-      .child(h_flex().gap(8).text_size(11).font_semibold().text_color(askC).child(div().flex_1().child("YOUR MOVE")))
-      .child(div().font_semibold().text_color(t.foreground).child(move.title))
+    // The prototype's Your move card (.move): a small uppercase tag and a bold title, the reason, option rows with a key hint,
+    // the answer box, the buttons, and a quiet line of what happens next. Built per use: an element can't have two parents.
+    const kbd = (n) => div().w(20).h(18).flex_none().flex().items_center().justify_center().rounded(3).border(1).border_color(t.border).text_size(11).font_family(mono).text_color(t.dim).child(String(n));
+    const moveEl = () => move && v_flex().id("your-move").w_full().flex_none().p(14).px(16).gap(10).rounded(11).border(1).border_color(askC).bg(t.surface)
+      .child(h_flex().gap(10).items_center()
+        .child(div().flex_none().px(6).rounded(5).border(1).border_color(askC).text_size(11).text_color(askC).font_semibold().child("YOUR MOVE"))
+        .child(div().flex_1().min_w_0().font_semibold().text_size(14).text_color(t.foreground).child(move.title)))
       .child(div().text_color(t.muted).child(move.reason))
       .children(move.options.map((o) => h_flex().id(`mv-opt-${o.n}`).gap(8).px(9).py(7).rounded(6).border(1).items_start().cursor_pointer()
         .border_color(this.pick === o.n ? askC : t.border).when(this.pick === o.n, (el) => el.bg(`${askC}22`))
         .hover((st) => st.border_color(askC)).on_click((_e, cx) => { this.pick = this.pick === o.n ? null : o.n; cx.notify(); })
-        .child(div().w(18).flex_none().text_size(11).text_color(t.dim).child(`${o.n}.`))
+        .child(kbd(o.n))
         .child(v_flex().flex_1().min_w_0().child(div().text_color(t.foreground).child(o.label))
           .when(Boolean(o.detail), (el) => el.child(div().text_size(12).text_color(t.muted).child(o.detail))))))
       .when(Boolean(move.input), (el) => el
         .child(h_flex().gap(8).items_center()
           .child(this.input ? div().id("move-answer-box").flex_1().min_w_0().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).w_full().h(32).px(9).rounded(6).border(1).border_color(t.border).bg(t.background).text_size(12.5).text_color(t.foreground)) : div().flex_1())
-          .child(div().id("move-send").px(11).py(6).rounded(6).border(1).border_color(askC).text_color(askC).text_size(12.5).cursor_pointer()
+          .child(div().id("move-send").px(12).py(6).rounded(6).border(1).border_color(askC).text_color(askC).text_size(12.5).cursor_pointer()
             .hover((st) => st.opacity(0.85)).on_click((_e, cx) => this.send(cx)).child(move.input.submit)))
-        .child(div().text_size(11.5).text_color(t.dim).child(move.input.hint)))
+        .child(div().text_size(12).text_color(t.dim).child(move.input.hint)))
       .child(h_flex().id("move-actions").gap(8).flex_wrap().children(move.buttons.map((b) => button(b))));
     const acts = daemonActions(ticket.events, now, 3);
+    // The prototype's .auto row: a dashed border, the actor as a small uppercase tag, what it did in bold, then what you owe it.
+    const actorC = { daemon: t.working, triage: t.accent, learner: t.done, lead: t.muted, you: askC, agent: t.muted };
+    const autoRow = (id, who, bold, rest, time) => h_flex().id(id).w_full().gap(10).px(10).py(6).rounded(8).border(1).border_dashed().border_color(t.border).items_center().text_size(12.5)
+      .child(div().flex_none().px(5).rounded(4).border(1).border_color(t.border).text_size(10.5).text_color(actorC[who] ?? t.muted).child(String(who).toUpperCase()))
+      .child(div().flex_1().min_w_0().text_color(t.muted).child(div().font_semibold().text_color(t.foreground).child(bold)).when(Boolean(rest), (el) => el.child(rest)))
+      .when(Boolean(time), (el) => el.child(div().flex_none().font_family(mono).text_size(11).text_color(t.dim).child(time)));
+    const actEls = () => acts.slice().reverse().map((a, i) => {
+      const tail = a.who === "you" ? "" : a.line.slice(`${a.who} ${a.text}`.length).replace(/^ · /, "");
+      return autoRow(`dact-${i}`, a.who, a.text, tail, a.time);
+    });
     // A ticket nobody pushed: three paths, each an existing command (lib/ticketchat.js startPaths).
     const paths = startPaths(ticket);
     const runCli = (o, cx) => {
@@ -581,43 +616,48 @@ export class TicketV2 {
         cx.notify();
       });
     };
-    const startEl = paths && v_flex().id("start-paths").flex_none().mx(16).my(10).p(12).gap(8).rounded(8).border(1).border_color(t.border).bg(t.surface)
-      .child(div().text_size(11).font_semibold().text_color(t.dim).child("START"))
-      .child(div().text_color(t.muted).child("Nothing has started on this ticket. Pick how it begins."))
-      .child(h_flex().id("start-actions").gap(8).flex_wrap().children(paths.map((o) => div().id(`start-${o.id}`).px(11).py(6).rounded(6).border(1).text_size(12.5)
-        .border_color(o.id === "talk" ? t.accent : t.border).text_color(this.startBusy ? t.dim : o.id === "talk" ? t.accent : t.foreground).bg(t.background)
+    // The prototype's empty state: a friendly heading and the start paths as cards.
+    const startEl = () => paths && v_flex().id("start-paths").w_full().flex_none().pt(24).gap(12)
+      .child(div().text_size(22).font_semibold().text_color(t.foreground).child("What are we building?"))
+      .child(div().text_color(t.muted).max_w(520).child("Nothing has started on this ticket. Tell the ticket lead, or start it yourself. Nothing runs until you push it to the factory."))
+      .child(h_flex().id("start-actions").gap(10).flex_wrap().children(paths.map((o) => v_flex().id(`start-${o.id}`).flex_1().min_w(150).p(12).gap(4).rounded(10).border(1)
+        .border_color(o.id === "talk" ? t.accent : t.border).bg(t.background)
         .when(!this.startBusy, (el) => el.cursor_pointer().hover((st) => st.border_color(t.accent)).on_click((_e, cx) => runCli(o, cx))).tooltip(o.tip)
-        .child(this.startBusy === o.id ? "Starting…" : o.label))));
-    // Triage is done and nothing has started: what it found, the blueprint and why, its open questions, and
-    // Push to factory (`factory start`). With grooming.start: manual the daemon waits for this press.
+        .child(div().font_semibold().text_color(this.startBusy ? t.dim : t.foreground).child(this.startBusy === o.id ? "Starting…" : o.label))
+        .child(div().text_size(12.5).text_color(t.muted).child(o.id === "talk" ? "Triage reads the ticket and the code and asks only what it can't settle." : "Skip triage and start on the blueprint now."))
+        .when(o.id === "talk", (el) => el.child(div().text_size(11).text_color(t.accent).child("default"))))));
+    // Triage is done and nothing has started: the prototype's pushbar sits just above the composer; what triage found,
+    // the blueprint and why, its open questions, and Push to factory (`factory start`). With grooming.start: manual the daemon waits for this press.
     const brief = briefCard(ticket, page.files);
-    const briefEl = brief && v_flex().id("brief-card").flex_none().mx(16).my(10).p(12).gap(6).rounded(8).border(1).border_color(t.border).bg(t.surface)
-      .child(div().text_size(11).font_semibold().text_color(t.dim).child("BRIEF"))
-      .child(div().text_color(brief.what ? t.foreground : t.dim).child(brief.what ?? brief.empty ?? "Triage wrote no summary."))
-      .child(h_flex().gap(6).items_center().text_size(12).child(div().text_color(t.dim).child("Blueprint"))
-        .child(div().font_family(mono).text_color(t.accent).child(brief.blueprint ?? "default"))
-        .when(Boolean(brief.reason), (el) => el.child(div().flex_1().min_w_0().truncate().text_color(t.muted).tooltip(brief.reason).child(brief.reason))))
+    const briefEl = () => brief && v_flex().id("brief-card").flex_none().w_full().px(20).py(10).gap(6).border_t(1).border_color(t.border).bg(t.background)
+      .child(h_flex().w_full().max_w(780).gap(10).items_center()
+        .child(div().flex_none().font_semibold().text_color(t.foreground).child("Brief is ready"))
+        .child(h_flex().flex_1().min_w_0().gap(6).items_center().text_size(12.5).text_color(t.muted)
+          .child("blueprint").child(div().font_family(mono).text_color(t.accent).child(brief.blueprint ?? "default"))
+          .when(Boolean(brief.reason), (el) => el.child(div().flex_1().min_w_0().truncate().tooltip(brief.reason).child(brief.reason))))
+        .child(div().id("brief-push").flex_none().px(12).py(6).rounded(6).border(1).text_size(12.5).font_semibold().border_color(t.accent)
+          .bg(this.startBusy ? t.raised : t.accent).text_color(this.startBusy ? t.dim : t.background)
+          .when(!this.startBusy, (el) => el.cursor_pointer().hover((st) => st.opacity(0.9)).on_click((_e, cx) => runCli(brief.push, cx))).tooltip(brief.push.tip)
+          .child(this.startBusy === "push" ? "Starting…" : brief.push.label)))
+      .child(div().text_color(brief.what ? t.foreground : t.dim).text_size(12.5).child(brief.what ?? brief.empty ?? "Triage wrote no summary."))
       .when(brief.questions.length > 0, (el) => el.child(v_flex().id("brief-questions").gap(2).text_size(12)
         .child(div().text_color(t.dim).child("Still open"))
         .children(brief.questions.map((q, i) => div().id(`brief-q-${i}`).text_color(askC).child(`? ${q}`)))))
-      .child(h_flex().id("brief-actions").gap(8).items_center()
-        .child(div().id("brief-push").px(11).py(6).rounded(6).border(1).text_size(12.5).border_color(t.accent).bg(t.background)
-          .text_color(this.startBusy ? t.dim : t.accent)
-          .when(!this.startBusy, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => runCli(brief.push, cx))).tooltip(brief.push.tip)
-          .child(this.startBusy === "push" ? "Starting…" : brief.push.label))
-        .when(Boolean(brief.file), (el) => el.child(div().id("brief-file").text_size(12).font_family(mono).text_color(t.accent).cursor_pointer()
-          .hover((st) => st.text_color(t.foreground)).tooltip("GROOMING.md: open it").on_click((_e, cx) => { showFile(ticket, brief.file); cx.notify(); }).child(brief.file))));
-    // After triage: its pick and why, as a quiet row; chips change it (`factory pick`) until the ticket starts.
+      .when(Boolean(brief.file), (el) => el.child(div().id("brief-file").text_size(12).font_family(mono).text_color(t.accent).cursor_pointer()
+        .hover((st) => st.text_color(t.foreground)).tooltip("GROOMING.md: open it").on_click((_e, cx) => { showFile(ticket, brief.file); cx.notify(); }).child(brief.file)));
+    // After triage: its pick and why, as the prototype's triage row; chips change it (`factory pick`) until the ticket starts.
     const tpick = triagePick(ticket, page.files);
     const chipsFor = pickChips(ticket, tpick, (this.bps ?? []).map((b) => b.name));
-    const pickEl = tpick && v_flex().id("triage-pick").flex_none().gap(4).px(24).py(4)
-      .child(h_flex().gap(8).px(8).py(2).rounded(5).border(1).border_dashed().border_color(t.border).items_center().text_size(11.5)
-        .child(div().flex_none().text_color(t.dim).child("↻"))
-        .child(div().flex_1().min_w_0().truncate().text_color(t.dim).tooltip(tpick.line).child(tpick.line)))
+    const pickEl = () => tpick && v_flex().id("triage-pick").w_full().flex_none().gap(4)
+      .child(autoRow("triage-row", "triage", tpick.line, null, null))
       .when(chipsFor.length > 0, (el) => el.child(h_flex().id("pick-chips").gap(6).px(8).flex_wrap().text_size(11.5).items_center()
         .child(div().text_color(t.dim).child("Change blueprint:"))
         .children(chipsFor.map((o) => div().id(`pick-${o.id}`).px(7).py(1).rounded(5).border(1).border_color(t.border).text_color(t.muted).cursor_pointer()
           .hover((st) => st.border_color(t.accent)).on_click((_e, cx) => runCli(o, cx)).child(o.label)))));
+    // What sits in the conversation's flow, in order, and what sits just above the composer. Each call builds fresh elements.
+    const flowEls = () => [pickEl(), ...actEls(), startEl(), moveEl()].filter(Boolean);
+    const barEl = () => briefEl();
+    const flowKey = JSON.stringify([move && [move.title, move.reason, move.options.length, this.pick], acts.map((a) => a.line), Boolean(paths), brief && [brief.what, brief.blueprint, brief.questions.length], tpick?.line, chipsFor.length, this.startBusy, this.text]);
     const banner = turnBanner(ticket);
     const open = panelOpen(shared(PANEL_KEY));
     const panel = panelShown(open, this.chatW);
@@ -652,9 +692,8 @@ export class TicketV2 {
       .when(Boolean(ticket.warning), (el) => el.child(div().id("budget-warning").text_size(12).text_color(t.blocked).child(`Budget: ${ticket.warning}`)))
       .when(strip.length > 0, (el) => el.child(div().id("chat-strip").child(stripEl())));
     const headerEl = v_flex().id("ticket-header").flex_none().child(topEl).child(headEl);
-    const chatEl = lead ? this.leadChat(page, ticket, t, now) : this.chat.render(ticket, s, cx, true, { open, folded: open && !panel });
-    // The page focuses itself on mouse down; inside the chat (and its panel) that would pull focus
-    // out of its message box right after a click puts it there, so the chat keeps its own clicks.
+    const chatEl = lead ? this.leadChat(page, ticket, t, now, { flow: flowEls, bar: barEl, mono })
+      : this.chat.render(ticket, s, cx, true, { open, folded: open && !panel }, { flow: flowEls, bar: barEl, key: flowKey });
     const shell = v_flex().id("chat-shell").flex_1().min_h(0)
         .child(h_flex().id("turn-banner").flex_none().gap(8).px(20).py(7).items_center().border_b(1).border_color(t.border).text_size(12.5)
           .child(div().size(8).flex_none().rounded_full().bg(kind === "parked" ? t.blocked : banner.tone === "ask" ? askC : banner.tone === "work" ? t.accent : kind === "merged" || ticket.state === "merged" ? t.done : t.dim))
@@ -663,16 +702,7 @@ export class TicketV2 {
         .child(h_flex().id("chat-view").flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_size_change((size, cx) => { const w = Math.round(size.width); if (w !== this.chatW) { this.chatW = w; cx.notify(); } })
         .child(v_flex().flex_1().min_w_0().h_full()
-          .child(div().flex_1().min_h(0).child(chatEl))
-          .when(Boolean(pickEl), (el) => el.child(pickEl))
-          .when(acts.length > 0, (el) => el.child(v_flex().id("daemon-actions").flex_none().gap(3).px(16).py(6)
-            .children(acts.map((a, i) => h_flex().id(`dact-${i}`).gap(8).px(8).py(2).rounded(5).border(1).border_dashed().border_color(t.border).items_center().text_size(11.5)
-              .child(div().flex_none().text_color(t.dim).child(a.mark))
-              .child(div().flex_1().min_w_0().truncate().text_color(t.dim).tooltip(a.text).child(a.line))
-              .child(div().flex_none().font_family(mono).text_color(t.dim).child(a.time))))))
-          .when(Boolean(startEl), (el) => el.child(startEl))
-          .when(Boolean(briefEl), (el) => el.child(briefEl))
-          .when(Boolean(moveEl), (el) => el.child(moveEl)))
+          .child(div().flex_1().min_h(0).child(chatEl)))
         .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC, lanes, grouped, picked, prs, extra, rules, started, sections, files, lead: leadInfo }))));
     // The dock (lib/dock.js) opens beside the page from the header: every file of the ticket, its diff.
     const body = this.dock.open ? h_resizable("ticket-dock").flex_1().min_h(0)

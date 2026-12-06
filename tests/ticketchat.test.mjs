@@ -116,7 +116,7 @@ test("live: the transcript with folded tool rows, the session switcher and an en
   assert.match(words, /3 tool calls · Read, Bash, Edit/); // a turn's calls fold into one line
   assert.doesNotMatch(words, /src\/app\.ts/);
   assert.match(words, /opus-5-5 · live in t7/);
-  assert.match(words, /typed into t7/);
+  assert.match(words, /To: implement.*Enter to send/s);
 });
 
 test("a folded line opens to a row per call: its name, argument and result; a row opens to its output", () => {
