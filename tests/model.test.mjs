@@ -58,7 +58,7 @@ test("Home's Needs you: questions, then merges, then parked", () => {
 test("row subtitles read like the mockup", () => {
   const by = Object.fromEntries(status.tickets.map((t) => [t.id, subtitle(t, now)]));
   assert.equal(by[421], "grooming · 3 questions");
-  assert.equal(by[425], "parked · retries used up");
+  assert.equal(by[425], "parked · budget used up");
   assert.equal(by[412], "implement · 2.5M/3M in");
   assert.equal(by[418], "verify · in cloud");
   assert.equal(by[409], "watching · checked 2m ago");

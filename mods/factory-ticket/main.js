@@ -29,7 +29,7 @@ export default class FactoryTicket extends View {
     const p = props() ?? {};
     if (p.tab) { this.tab = String(p.tab); this.runTab = RUN_TABS[Number(p.tab) - 1]?.id ?? "blueprint"; }
     if (p.session) this.v2.chat.first = Number(p.session); // the chat's session to open on (smoke runs)
-    this.v2.seed = { search: p.search ?? null, edit: Boolean(p.edit) };
+    this.v2.seed = { search: p.search ?? null, edit: Boolean(p.edit), budget: Boolean(p.budget) };
     if (!checking()) cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();

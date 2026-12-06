@@ -15,7 +15,7 @@ import { keyAction } from "./lib/keys.js";
 import { cliCommand, answerResumeAsk, dropAsk, talkable } from "./lib/actions.js";
 import { ticketKind, waitsOnYou, stageStrip, chips, askShort, askSource, slices, checks, checkCount, readyRules, readyCount,
   diffFiles, cut, activity, tail, terminalQuestion, answerKeys, buttons, pageKey,
-  mdSections, digestView, hitRows, memoryKey, rebuildAsk } from "./lib/ticketv2.js";
+  mdSections, digestView, hitRows, memoryKey, rebuildAsk, budgetBar, budgetBanner, budgetRows, whereItWent, raiseBudget } from "./lib/ticketv2.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 
 import { briefTab, activityTab, changesTab } from "./panel-ticket.js";
@@ -406,6 +406,7 @@ export class TicketV2 {
     this.start(cx);
     this.ticket = ticket;
     const kind = ticketKind(ticket);
+    const bud = budgetBar(ticket); // the per-ticket budget bar's numbers (lib/ticketv2.js), null before it has any
     const daemon = s.source === "daemon";
     const read = daemon || s.source === "fixture"; // the CLI answers: the factory's, or the sample folder's
     const showTail = daemon && ticket.terminal && (kind === "working" || kind === "asks");
@@ -441,7 +442,17 @@ export class TicketV2 {
       .bg(t.background).hover((st) => st.border_color(t.accent)).on_click((_e, cx) => onClick(cx)).child(text);
 
     // ── left ──────────────────────────────────────────────────────────────
-    const chipEl = (c) => h_flex().id(`chip-${c.id}`).gap(4).px(8).py(2).rounded(5).border(1).text_size(11.5)
+    // The budget bar (ticket redesign 25): ok = accent, at the warn share = working, spent = blocked.
+    const budC = (b) => (b.level === "out" ? t.blocked : b.level === "warn" ? t.working : t.accent);
+    const budTrack = (b, w, h, tick) => div().relative().w(w).h(h).flex_none().rounded(3).bg(t.border)
+      .child(div().h(h).w(`${(b.fill * 100).toFixed(1)}%`).rounded(3).bg(h === 4 && b.level === "ok" ? t.muted : budC(b)))
+      .when(tick, (el) => el.child(div().absolute().top(-2).left(`${b.tick * 100}%`).w(1).h(h + 4).bg(t.dim)));
+    const chipEl = (c) => c.id === "spend" && bud ? h_flex().id("chip-spend").gap(6).px(8).py(2).rounded(5).border(1).text_size(11.5).items_center().cursor_pointer()
+      .border_color(bud.level === "ok" ? t.border : budC(bud)).text_color(bud.level === "ok" ? t.muted : budC(bud))
+      .hover((st) => st.border_color(t.accent)).tooltip("Budget: open the run panel with its details")
+      .on_click((_e, cx) => { this.budOpen = true; setShared(PANEL_KEY, true); cx.notify(); })
+      .child(div().text_color(bud.level === "ok" ? t.foreground : budC(bud)).child(c.value)).child(budTrack(bud, 46, 4, false))
+      : h_flex().id(`chip-${c.id}`).gap(4).px(8).py(2).rounded(5).border(1).text_size(11.5)
       .border_color(c.tone === "warn" ? t.blocked : t.border).text_color(c.tone === "warn" ? t.blocked : t.muted)
       .when(Boolean(c.url), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click(() => exec("open", [c.url])))
       .when(Boolean(c.label), (el) => el.child(div().child(c.label)))
@@ -651,15 +662,44 @@ export class TicketV2 {
         .children(chipsFor.map((o) => div().id(`pick-${o.id}`).px(7).py(1).rounded(5).border(1).border_color(t.border).text_color(t.muted).cursor_pointer()
           .hover((st) => st.border_color(t.accent)).on_click((_e, cx) => runCli(o, cx)).child(o.label)))));
     // What sits in the conversation's flow, in order, and what sits just above the composer. Each call builds fresh elements.
-    const flowEls = () => [pickEl(), ...actEls(), startEl(), moveEl()].filter(Boolean);
+    // The budget's own rows (ticket redesign 25): the daemon's one warning, and a spent ticket's own "Your move" in place of the usual one.
+    const budEls = () => budgetRows(ticket, bud).map((r, i) => autoRow(`dbud-${i}`, r.who, r.text, r.rest, null));
+    const raise = bud?.spent ? raiseBudget(ticket) : null;
+    const raiseNow = (cx) => {
+      if (this.startBusy) return;
+      if (s.source !== "daemon") return notify({ title: "This is sample data", body: "Start a factory (factory init) to raise a ticket's budget.", level: "info", timeout: 3500 });
+      this.startBusy = "raise"; cx.notify();
+      this.cli(raise.steps[0]).then((r1) => r1.code !== 0 ? r1 : this.cli(raise.steps[1])).then((r) => {
+        this.startBusy = null;
+        notify(r.code === 0 ? { title: raise.done, level: "info", timeout: 2500 } : { title: "That didn't work", body: TicketV2.why(r), level: "error" });
+        cx.notify();
+      });
+    };
+    const budMoveEl = () => raise && v_flex().id("budget-move").w_full().flex_none().p(14).px(16).gap(10).rounded(11).border(1).border_color(t.blocked).bg(t.surface)
+      .child(h_flex().gap(10).items_center()
+        .child(div().flex_none().px(6).rounded(5).border(1).border_color(t.blocked).text_size(11).text_color(t.blocked).font_semibold().child("YOUR MOVE"))
+        .child(div().flex_1().min_w_0().font_semibold().text_size(14).text_color(t.foreground).child("Nothing is running. This ticket is out of budget.")))
+      .child(div().text_color(t.muted).child(`What happened: it used ${bud.used}. The daemon parked it at the end of ${ticket.stage ?? "its stage"}. Everything it committed is kept.`))
+      .child(h_flex().id("budget-actions").gap(8).flex_wrap()
+        .child(div().id("budget-raise").flex_none().px(12).py(6).rounded(6).border(1).border_color(t.accent).text_size(12.5).font_semibold()
+          .bg(this.startBusy ? t.raised : t.accent).text_color(this.startBusy ? t.dim : t.background)
+          .when(!this.startBusy, (el) => el.cursor_pointer().hover((st) => st.opacity(0.9)).on_click((_e, cx) => raiseNow(cx)))
+          .tooltip(`factory budget ${ticket.id} ${raise.text}, then factory answer ${ticket.id} restarts the stage`)
+          .child(this.startBusy === "raise" ? "Raising…" : `Add budget and resume · ${raise.label}`))
+        .child(div().id("budget-close").flex_none().px(12).py(6).rounded(6).border(1).border_color(t.border).text_size(12.5).text_color(t.foreground)
+          .cursor_pointer().hover((st) => st.border_color(t.accent)).tooltip("factory drop: closes the ticket; its branch and commits stay")
+          .on_click(() => this.act({ kind: "drop" }, ticket, s)).child("Close, keep the commits")))
+      .child(div().text_size(12).text_color(t.dim).child(`Raises this ticket's budget to ${raise.label} (1.5×, what recovery.budget uses) and restarts the stage. The repo default budget.per_ticket stays.`));
+    const flowEls = () => [pickEl(), ...actEls(), ...budEls(), startEl(), raise ? budMoveEl() : moveEl()].filter(Boolean);
     const barEl = () => briefEl();
-    const flowKey = JSON.stringify([move && [move.title, move.reason, move.options.length, this.pick], acts.map((a) => a.line), Boolean(paths), brief && [brief.what, brief.blueprint, brief.questions.length], tpick?.line, chipsFor.length, this.startBusy, this.text]);
-    const banner = turnBanner(ticket);
+    const flowKey = JSON.stringify([move && [move.title, move.reason, move.options.length, this.pick], bud && [bud.level, bud.pct, bud.spent, this.startBusy], acts.map((a) => a.line), Boolean(paths), brief && [brief.what, brief.blueprint, brief.questions.length], tpick?.line, chipsFor.length, this.startBusy, this.text]);
+    const banner = turnBanner(ticket); banner.text = budgetBanner(banner.text, bud);
     const open = panelOpen(shared(PANEL_KEY));
     const panel = panelShown(open, this.chatW);
     if (read && !checking() && (panel || this.tabOf(page) === "memory")) this.loadMemory(ticket, cx);
     if (s.source === "fixture") this.chat.load(ticket, false, cx, true); // the Sessions tab reads these rows even when the lead's chat shows
-    // A smoke run's props (main.js): a search to run, or the digest editor to open once it is read.
+    // A smoke run's props (main.js): a search to run, the digest editor to open once it is read, or the budget card expanded.
+    if (this.seed?.budget) { this.budOpen = true; this.seed.budget = false; }
     if (daemon && !checking() && panel && this.tabOf(page) === "memory") {
       if (this.seed?.search) { this.search.set_value?.(this.seed.search); this.query = this.seed.search; this.seed.search = null; this.recall(cx, true); }
       if (this.seed?.edit && this.memory?.id === ticket.id && !this.memory.error) { this.seed.edit = false; this.edit(cx, true); }
@@ -686,7 +726,6 @@ export class TicketV2 {
           .px(8).py(1).rounded(5).border(1).border_color(t.border).text_size(11.5).text_color(t.accent).cursor_pointer().hover((st) => st.bg(t.hover))
           .on_click(() => exec("open", [l.url])).child(l.label)))))
       .when(Boolean(short), (el) => el.child(div().id("ask-short").truncate().text_size(12).text_color(t.muted).child(short)))
-      .when(Boolean(ticket.warning), (el) => el.child(div().id("budget-warning").text_size(12).text_color(t.blocked).child(`Budget: ${ticket.warning}`)))
       .when(strip.length > 0, (el) => el.child(div().id("chat-strip").child(stripEl())));
     const headerEl = v_flex().id("ticket-header").flex_none().child(topEl).child(headEl);
     const chatEl = lead ? this.leadChat(page, ticket, t, now, { flow: flowEls, bar: barEl, mono })
@@ -791,9 +830,44 @@ export class TicketV2 {
       },
       changes: () => changesTab({ t, mono, ticket, p, rules: this.rules, readyCount: readyCount(ticket), prs: () => section("run-prs", label("Pull requests", run.prs.length > 1 ? String(run.prs.length) : ""), ...run.extra.pr()), askC: run.askC }),
     };
+    // The pinned budget card (ticket redesign 25), above the tabs: the bar, the counts, and on click where it went and the real limits.
+    const bud = budgetBar(ticket);
+    const budC = bud && (bud.level === "out" ? t.blocked : bud.level === "warn" ? t.working : t.accent);
+    const went = whereItWent(rows);
+    const kv = (id, a, b) => v_flex().id(id).w_full().text_size(12).text_color(t.muted).child(div().child(a)).child(div().w_full().text_color(t.foreground).child(b));
+    const budCard = () => bud && v_flex().id("budget-card").flex_none().px(14).py(8).gap(5).border_b(1).border_color(t.border).bg(t.background)
+      .child(v_flex().id("budget-head").gap(5).cursor_pointer().on_click((_e, cx) => { this.budOpen = !this.budOpen; cx.notify(); })
+        .child(h_flex().gap(8).items_baseline().text_size(12).text_color(t.muted)
+          .child(div().font_semibold().text_color(t.foreground).child("Budget"))
+          .child(div().flex_1().text_right().text_color(bud.level === "ok" ? t.muted : budC).child(bud.right))
+          .child(div().flex_none().text_color(t.dim).child(this.budOpen ? "▾" : "▸")))
+        .child(div().relative().w_full().h(6).rounded(3).bg(t.border)
+          .child(div().h(6).w(`${(bud.fill * 100).toFixed(1)}%`).rounded(3).bg(budC))
+          .child(div().absolute().top(-2).left(`${bud.tick * 100}%`).w(1).h(10).bg(t.dim)))
+        .child(h_flex().gap(8).text_size(12).text_color(t.muted)
+          .child(div().flex_1().min_w_0().truncate().child(bud.left))
+          .child(div().flex_none().child(bud.session))))
+      .when(bud.level === "warn" && !this.budOpen, (el) => el.child(div().id("budget-note").text_size(12).text_color(t.muted).pl(8).border_l(2).border_color(t.working)
+        .child(`${bud.pct}% used. The daemon warned once. You are not asked until it hits 100%.`)))
+      .when(bud.spent && !this.budOpen, (el) => el.child(div().id("budget-note").text_size(12).text_color(t.muted).pl(8).border_l(2).border_color(t.blocked)
+        .child("100% used. Parked at the end of its stage, nothing lost. Your move is in the chat.")))
+      .when(this.budOpen, (el) => el.child(v_flex().id("budget-detail").max_h(230).overflow_y_scroll().gap(6).mt(4).pt(8).border_t(1).border_color(t.border).border_dashed()
+        .child(label("Where it went", went.length ? `$${ticket.usd.toFixed(2)}` : ""))
+        .children(went.length ? went.map((w, i) => h_flex().id(`budget-where-${i}`).gap(8).items_center().text_size(12).text_color(t.muted)
+          .child(div().flex_1().min_w_0().truncate().child(w.name))
+          .child(div().w(90).h(4).flex_none().rounded(2).bg(t.border).child(div().h(4).w(`${(w.share * 100).toFixed(0)}%`).rounded(2).bg(t.muted)))
+          .child(div().w(44).flex_none().text_right().text_color(t.dim).child(w.cost)))
+          : [note("budget-where-none", "No cost per session yet: the sessions list has no cost for this ticket. The budget counts tokens for the whole ticket, not per session.")])
+        .child(label("Limits", "this ticket"))
+        .child(kv("budget-limit", "Per ticket", `${bud.limit} (budget.per_ticket)`))
+        .child(kv("budget-warn", "Warn at", `${Math.round(bud.warnAt * 100)}%, once, never asks (budget.warn_at)`))
+        .child(kv("budget-stop", "At 100%", "parks at the end of its stage and asks you; commits kept"))
+        .child(kv("budget-rec", "Recovery", "if on and at most half done: raised 1.5× once, resumed (recovery.budget)"))
+        .child(note("budget-keys", "Config: budget.per_ticket · budget.warn_at · recovery.budget. Dollars are shown, not limited: the budget counts input and output tokens."))));
     // The page's mouse-down focuses the page, which would take focus from the chat's message box.
     return v_flex().id("chat-panel").w(PANEL_W).flex_none().h_full().border_l(1).border_color(t.border).bg(t.surface)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .when(Boolean(bud), (el) => el.child(budCard()))
       .child(h_flex().id("run-tabs").flex_none().px(8).pt(8).gap(0).items_center().border_b(1).border_color(t.border).text_size(12)
         .children(RUN_TABS.map((x) => div().id(`run-tab-${x.id}`).flex_none().whitespace_nowrap().px(6).py(5).cursor_pointer().border_b(2)
           .border_color(x.id === tab.id ? t.accent : t.surface).text_color(x.id === tab.id ? t.foreground : t.muted)

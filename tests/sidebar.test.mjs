@@ -14,7 +14,7 @@ const view = (tickets, roster) => of({ factory: { name: "acme-api" }, tickets },
 test("the sample: waiting on you first, then what works, the queue as one line, the week's settled", () => {
   const v = of(status);
   assert.deepEqual(v.waiting.map((r) => [r.ticket, r.kind]), [[421, "ask"], [409, "ready"], [425, "parked"]]);
-  assert.deepEqual(v.waiting.map((r) => r.sub), ["grooming · 3 questions for you", "PR #511 ready to merge · 6 of 6 rules", "parked · retries used up in verify"]);
+  assert.deepEqual(v.waiting.map((r) => r.sub), ["grooming · 3 questions for you", "PR #511 ready to merge · 6 of 6 rules", "parked · budget used up in verify"]);
   assert.deepEqual(v.working.map((r) => [r.ticket, r.sub]), [[412, "builder · implement (S2 of 3)"], [418, "checker · verify · ☁ cloud"]]);
   assert.equal(elapsed(v.working[0].since, now), "24m");
   assert.equal(v.quiet.text, "3 queued · 1 blocked by #425 →");
