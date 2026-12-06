@@ -330,7 +330,7 @@ export class TicketV2 {
   // The lead's Chat view: LEAD.md and the lead's events, and a box that talks only to the lead.
   leadChat(page, ticket, t, now) {
     const evs = activity(leadEvents(ticket).map((e) => e), now, 50).reverse();
-    return v_flex().id("lead-chat").flex_1().min_w_0().min_h(0)
+    return v_flex().id("lead-chat").size_full().min_w_0().min_h(0)
       .child(v_flex().id("lead-scroll").flex_1().min_h(0).overflow_y_scroll().px(16).py(12).gap(8)
         .child(div().text_size(12).text_color(t.dim).child("You talk to the ticket lead here. It reads what you write at its next run; agents on the ticket stay out of this chat."))
         .when(Boolean(leadSleep(state().status, ticket)?.asleep), (el) => el.child(div().id("lead-asleep").font_family(t.typography?.mono ?? "Menlo").text_size(12).text_color(t.muted).child(leadSleep(state().status, ticket).text)))
@@ -792,7 +792,7 @@ export class TicketV2 {
     const dprs = diffPrs(ticket, s);
     const pr = dprs?.find((p) => p.number === this.diffPr) ?? dprs?.[0];
     const open = panelOpen(shared(PANEL_KEY));
-    const panel = view === "chat" && !lead && panelShown(open, this.chatW);
+    const panel = view === "chat" && panelShown(open, this.chatW);
     if (panel && daemon && !checking()) this.loadMemory(ticket, cx);
     const switchEl = h_flex().id("views").flex_none().gap(10).px(16).py(7).items_center().border_b(1).border_color(t.border)
       .child(div().flex_1().min_w_0().truncate().text_size(12.5).text_color(t.muted)
@@ -806,11 +806,10 @@ export class TicketV2 {
         .bg(this.dock.open ? t.raised : t.background).text_color(this.dock.open ? t.foreground : t.muted).hover((st) => st.text_color(t.foreground))
         .on_click((_e, cx) => { this.dock.open = !this.dock.open; cx.notify(); }).child("Dock")))
       .child(div().flex_none().text_size(11.5).text_color(t.dim).child("⌘⌥7–9"));
-    const chatEl = !lead && (view === "chat" || this.chat.entity) && this.chat.render(ticket, s, cx, view === "chat", { open, folded: open && !panel });
+    const chatEl = lead ? (view === "chat" && this.leadChat(page, ticket, t, now)) : (view === "chat" || this.chat.entity) && this.chat.render(ticket, s, cx, view === "chat", { open, folded: open && !panel });
     // The page focuses itself on mouse down; inside the chat (and its panel) that would pull focus
     // out of its message box right after a click puts it there, so the chat keeps its own clicks.
-    const body = view === "chat" && lead ? this.leadChat(page, ticket, t, now)
-      : view === "chat" ? v_flex().id("chat-shell").flex_1().min_h(0)
+    const body = view === "chat" ? v_flex().id("chat-shell").flex_1().min_h(0)
         .when(Boolean(stripEl), (el) => el.child(div().id("chat-strip").flex_none().px(16).py(8).border_b(1).border_color(t.border).child(stripEl)))
         .child(h_flex().id("turn-banner").flex_none().gap(8).px(16).py(5).items_center().border_b(1).border_color(t.border).text_size(12)
           .child(div().size(7).flex_none().rounded_full().bg(banner.tone === "ask" ? askC : banner.tone === "work" ? t.accent : t.dim))

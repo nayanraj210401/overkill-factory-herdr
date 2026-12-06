@@ -186,8 +186,33 @@ test("lead on: Overview shows the lead and its PRs; Chat talks only to the lead;
 
 test("lead off: none of the lead's parts, and Chat and Diff are as before", () => {
   for (const sx of [{}, { ticket_lead: { enabled: false } }]) {
-    assert.ok(!draw(twoPrs(), "1", "fixture", () => {}, {}, sx).ids.has("lead-line"));
+    // The Overview keeps a lead on/off row (#277), but off it shows none of the lead's PRs or events.
+    const ov = draw(twoPrs(), "1", "fixture", () => {}, {}, sx);
+    assert.ok(!ov.ids.has("lp-0") && !/web #9 open/.test(ov.words));
     assert.ok(!draw(twoPrs(), "1", "fixture", () => {}, { view: "chat" }, sx).ids.has("lead-chat"));
     assert.ok(!draw(twoPrs(), "1", "fixture", () => {}, { view: "diff" }, sx).ids.has("pr-7"));
   }
+});
+
+test("lead on: Chat has the same shell as the regular chat (banner, run panel and tabs, move, daemon rows)", () => {
+  const tk = () => t(412, { prs: [{ repo: "acme/api", number: 7, state: "open" }], events: [
+    { kind: "lead-idle", text: "implement agent silent for 10+ minutes", at: "2026-11-22T11:00:00Z" },
+    { kind: "action", text: "daemon restarted implement", at: "2026-11-22T11:05:00Z" }] });
+  const on = draw(tk(), "1", "fixture", () => {}, { view: "chat", "LEAD.md": "# Lead notes" }, LEAD);
+  for (const id of ["chat-shell", "turn-banner", "lead-chat", "lead-box", "lead-send", "chat-panel", "run-tab-sessions"]) assert.ok(on.ids.has(id), id);
+  const off = draw(tk(), "1", "fixture", () => {}, { view: "chat" }, {});
+  for (const id of ["chat-shell", "turn-banner", "chat-panel"]) assert.ok(off.ids.has(id), id);
+  assert.ok(!off.ids.has("lead-chat"));
+});
+
+test("lead on: a sleeping lead keeps its note in the shell; a blank ticket gets the start card, a triaged one the brief", () => {
+  const sleepy = { ticket_lead: { enabled: true, mode: "sleep" } };
+  const w = draw(twoPrs(), "1", "fixture", () => {}, { view: "chat" }, sleepy);
+  for (const id of ["turn-banner", "lead-chat", "lead-asleep", "chat-panel"]) assert.ok(w.ids.has(id), id);
+  const queued = (o = {}) => t(412, { state: "queued", stage: null, terminal: null, events: [], ...o });
+  const blank = draw(queued(), "1", "fixture", () => {}, { view: "chat" }, LEAD);
+  for (const id of ["turn-banner", "lead-chat", "start-paths", "start-groomed", "start-talk"]) assert.ok(blank.ids.has(id), id);
+  const brief = draw(queued({ events: [{ kind: "groomed", text: "picked quick", at: "2026-11-22T11:00:00Z" }] }), "1", "fixture", () => {}, { view: "chat" }, LEAD);
+  for (const id of ["lead-chat", "brief-card", "brief-push"]) assert.ok(brief.ids.has(id), id);
+  assert.ok(!brief.ids.has("start-paths"));
 });
