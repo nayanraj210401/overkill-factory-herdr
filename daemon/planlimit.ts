@@ -12,6 +12,7 @@ import { planFile, readPlan, usedNow, type Reading } from "./planline.ts";
 import { planMeters } from "./metrics.ts";
 import { estimatedReset, pauseAt } from "./budget.ts";
 import { resumeAtReset, stopAtLimit } from "./handoff.ts";
+import { journal } from "./journal.ts";
 import { readFactory, type Run } from "./runner.ts";
 
 export type Window = "five_hour" | "seven_day";
@@ -135,6 +136,7 @@ export function waitForReset(db: Database, o: { dir: string; repo: string; run: 
   const when = reset.estimated ? `no reset time in the reading, so the next 5-hour boundary is estimated: ${reset.at}` : `the window resets at ${reset.at}`;
   db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'daemon', ?, ?, ?)")
     .run(s.ticket, `stopped at the ${LABEL[hit.window]} plan limit; resumes at ${resumeAt} in a fresh session`, `${evidence}; ${when}; its work in progress is committed`, o.now);
+  journal(db, { ticket: s.ticket, session: s.id, kind: "plan-wait", text: `hit the ${LABEL[hit.window]} plan limit; waiting for the reset, then a fresh session (resumes ${whenText(resumeAt, now)})`, ref: `session:${s.id}`, at: o.now, who: "daemon" });
   o.log?.(`factory: #${s.ticket} hit the ${LABEL[hit.window]} plan limit; its work is committed and it resumes ${whenText(resumeAt, now)}${reset.estimated ? " (no reset time in Claude Code's reading: estimated from the 5-hour window)" : ""}`);
 }
 

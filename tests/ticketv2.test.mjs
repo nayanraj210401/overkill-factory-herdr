@@ -343,3 +343,10 @@ test("the digest reloads when the journal grows; Rebuild on your edit asks first
   assert.match(rebuildAsk(t).detail, /your corrections are kept/);
   assert.deepEqual(activity([{ kind: "digest-edit", text: "you edited the digest", at: "2026-11-24T11:00:00Z" }], NOW).map((e) => e.mark), ["✎"]);
 });
+
+test("activity carries each row's actor, null on rows from before it", () => {
+  const rows = activity([{ kind: "check", text: "tests PASS", at: "2026-11-21T09:00:00Z" }, { kind: "recover-restart", text: "restarted build (1 of 2)", at: "2026-11-21T09:05:00Z", who: "daemon" }], now);
+  assert.equal(rows[0].who, "daemon");
+  assert.equal(rows[0].mark, "↻");
+  assert.equal(rows[1].who, undefined);
+});

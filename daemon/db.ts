@@ -450,6 +450,8 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
      id INTEGER PRIMARY KEY, job INTEGER NOT NULL REFERENCES script_jobs(id), at TEXT NOT NULL, model TEXT NOT NULL,
      tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, usd REAL, outcome TEXT NOT NULL, note TEXT);
    CREATE INDEX IF NOT EXISTS script_job_runs_at ON script_job_runs(at);`,
+  // Who did what the journal row says (journal.ts `who`): you, triage, daemon, agent, learner, lead. Null on older rows.
+  addColumn("ticket_events", "who", "TEXT"),
 ];
 
 export function open(path: string): Database {

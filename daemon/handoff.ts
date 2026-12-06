@@ -231,7 +231,7 @@ function nextSession(db: Database, o: { dir: string; repo: string; run: Run; now
   const why = o.compacted ? "Claude Code began compacting the last one; its last commit and the PreCompact snapshot are the brief" : o.ceiling ? `the last one reached ${pct(o.fill)} of its context; its last commit is the brief` : `handoff at ${pct(o.fill)} of context${o.missing.length ? `; missing ${o.missing.join(", ")}` : ""}`;
   // The handoff, journaled before the session that follows it, with the HANDOFF.md it left.
   journal(db, { ticket: s.ticket, session: s.id, kind: "handoff", text: `${s.stage}: session ${n - 1} handed off to session ${n}: ${why}`,
-    ref: !o.ceiling && existsSync(join(o.folder, "HANDOFF.md")) ? `file:${join(o.folder, `HANDOFF.session-${n - 1}.md`)}` : null, at: o.now });
+    ref: !o.ceiling && existsSync(join(o.folder, "HANDOFF.md")) ? `file:${join(o.folder, `HANDOFF.session-${n - 1}.md`)}` : null, at: o.now, who: "daemon" });
   launch(db, { ...o, n, text, why: `after a handoff at ${pct(o.fill)}`, stop: () => {
     run(["hc", "kill", s.terminal]);
     endSessions(db, { ticket: s.ticket, id: s.id, at: o.now, why: o.ceiling ? `out of context (${pct(o.fill)})` : "handed off" });

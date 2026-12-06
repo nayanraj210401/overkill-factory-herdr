@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
-import { TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, defaultView, turnBanner, yourMove, RUN_TABS, runTab, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
+import { TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, daemonActions, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, defaultView, turnBanner, yourMove, RUN_TABS, runTab, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
 
 // The V2 Chat view (mods/factory-chat): which session it shows, the transcript it reads and the
 // terminal it types into, then its real render() against tests/fake-gpui.mjs, and the gate.
@@ -610,4 +610,23 @@ test("Your move: the end step's label and name come from the blueprint; no PR st
   assert.ok(withPr.buttons.some((b) => b.id === "merge"));
   // no blueprint: today's wording
   assert.match(yourMove({ id: 1, state: "ready", pr: 5, repos: [] }).title, /PR is ready/);
+});
+
+test("daemon actions: only what the factory did on its own, newest first, each a quiet line with its actor", () => {
+  const ev = [
+    { kind: "stage", text: "entered build", at: "2026-11-21T09:00:00Z" },
+    { kind: "recover-restart", text: "restarted build (1 of 2): silent for 20+ minutes", at: "2026-11-21T09:10:00Z", who: "daemon" },
+    { kind: "conflict", text: "acme#4: merge conflicts, sent back to rebase", at: "2026-11-21T09:20:00Z" },
+    { kind: "restart", text: "restarted build (run 3)", at: "2026-11-21T09:30:00Z", who: "you" },
+    { kind: "recovery-parked", text: "parked: gave up", at: "2026-11-21T09:40:00Z", who: "daemon" },
+  ];
+  const a = daemonActions(ev, Date.parse("2026-11-21T10:00:00Z"), 10);
+  assert.deepEqual(a.map((x) => x.kind), ["recovery-parked", "restart", "conflict", "recover-restart"]);
+  assert.equal(a[3].line, "daemon restarted build (1 of 2): silent for 20+ minutes · nothing for you to do");
+  assert.equal(a[2].who, "daemon"); // an old row with no actor gets its kind's usual one
+  assert.equal(a[1].line, "restarted build (run 3)"); // your own action isn't told back as the daemon's
+  assert.match(a[0].line, /it needs you$/);
+  assert.equal(a[0].mark, "⏸");
+  assert.equal(daemonActions(ev, 0, 2).length, 2);
+  assert.deepEqual(daemonActions(undefined), []);
 });

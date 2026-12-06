@@ -125,7 +125,7 @@ export function watchPrs(db: Database, o: { dir: string; repo: string; me: strin
           if (rec && "parked" in rec) return void out.push({ id, event: "merge conflicts, parked" });
           const note = rec?.note ?? conflicts.map((p) => conflictNote(name(p.r), null)).join("\n\n");
           const park = rec ? undefined : tried >= CONFLICT_TRIES ? `${on} still conflicts after ${CONFLICT_TRIES} rebase tries` : reviewRoundsLeft(db, o.repo, id) <= 0 ? `merge conflicts on ${on}; away.review_rounds is used up while you're away` : undefined;
-          journal(db, { ticket: id, kind: "conflict", text: `${on}: merge conflicts${park ? `; parked: ${park}` : ", sent back to rebase"}`, at: o.now });
+          journal(db, { ticket: id, kind: "conflict", text: `${on}: merge conflicts${park ? `; parked: ${park}` : ", sent back to rebase"}`, at: o.now, who: "daemon" });
           reviewBack(db, { dir: o.dir, repo: o.repo, id, run: o.run, now: o.now, park, text: note, heading: `merge conflicts on ${on} · ${o.now.slice(0, 16).replace("T", " ")}` });
           return void out.push({ id, event: `merge conflicts${park ? ", parked" : ""}` });
         }
@@ -136,7 +136,7 @@ export function watchPrs(db: Database, o: { dir: string; repo: string; me: strin
         const notes = stored.map((s) => commentsNote({ ticket: id, pr: s.pr, rows: s.rows, limit }));
         if (conflicts.length && tried < CONFLICT_TRIES) {
           notes.push(conflicts.map((p) => conflictNote(name(p.r), null)).join("\n\n"));
-          journal(db, { ticket: id, kind: "conflict", text: `${conflicts.map((p) => name(p.r)).join(", ")}: merge conflicts, sent back with the comments`, at: o.now });
+          journal(db, { ticket: id, kind: "conflict", text: `${conflicts.map((p) => name(p.r)).join(", ")}: merge conflicts, sent back with the comments`, at: o.now, who: "daemon" });
         }
         const on = open.length > 1 ? open.map((p) => name(p.r)).join(", ") : name(open[0].r);
         const park = reviewRoundsLeft(db, o.repo, id) <= 0 ? `${count} new review comment${count > 1 ? "s" : ""} on ${on}; away.review_rounds is used up while you're away` : undefined;

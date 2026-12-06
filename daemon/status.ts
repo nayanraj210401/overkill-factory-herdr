@@ -168,7 +168,7 @@ export function buildStatus(db: Database, now = new Date(), build = appBuild()) 
     ...((r.state === "grooming" || r.state === "parked") && open.has(r.id) ? { questions: questionsOf(r.id) } : {}),
     ...(shared.has(r.id) ? { artifacts: shared.get(r.id)!.map((a) => ({ file: a.file, url: a.url, kind: a.kind, at: a.published_at })) } : {}),
     ...(events.has(r.id) && !(["merged", "closed"].includes(r.state) && r.updated_at < settledBefore)
-      ? { events: events.get(r.id)!.map((e) => ({ kind: e.kind, text: e.text, at: e.at })) } : {}),
+      ? { events: events.get(r.id)!.map((e) => ({ kind: e.kind, text: e.text, at: e.at, ...(e.who ? { who: e.who } : {}) })) } : {}),
     ...(links.has(r.id) ? { links: links.get(r.id)!.map((l) => ({ kind: l.kind, target: l.target, by: l.by, at: l.at })) } : {}),
     ...(progressOf(r) ? { progress: progressOf(r) } : {}),
     ...(() => { const l = recoveryLog(db, r.id); return l.length ? { recovery: l } : {}; })(),

@@ -38,6 +38,11 @@ test("a silent agent is restarted, then the ticket parks with the command that u
   const t = db.query("SELECT state, needs_text FROM tickets WHERE id = 1").get() as any;
   expect(t.state).toBe("parked");
   expect(t.needs_text).toContain("factory talk 1");
+  // the retry budget: each restart says its place in it, and the daemon did all of it
+  expect(db.query("SELECT kind, who, text FROM ticket_events WHERE kind IN ('recover-restart', 'parked') ORDER BY id").all()).toEqual([
+    { kind: "recover-restart", who: "daemon", text: expect.stringMatching(/^restarted build \(1 of 2\): silent/) },
+    { kind: "recover-restart", who: "daemon", text: expect.stringMatching(/^restarted build \(2 of 2\)/) },
+    { kind: "parked", who: "daemon", text: expect.stringContaining("2 automatic restarts") }]);
 });
 
 test("an agent asking the person, or still working, is left alone", () => {

@@ -201,7 +201,7 @@ export function leadTick(db: Database, o: { dir: string; now: string; run: Run }
     // A park waiting on the person goes to the lead first, once per park.
     const w = db.query("SELECT state, needs_kind, needs_text, updated_at FROM tickets WHERE id = ?").get(t.id) as any;
     if (w.state === "parked" && w.needs_text && t.repo && !db.query("SELECT 1 FROM ticket_events WHERE ticket = ? AND kind = 'lead-park' AND ref = ?").get(t.id, `park:${w.updated_at}`)) {
-      journal(db, { ticket: t.id, kind: "lead-park", text: `parked: ${w.needs_text}`, ref: `park:${w.updated_at}`, at: o.now });
+      journal(db, { ticket: t.id, kind: "lead-park", text: `parked: ${w.needs_text}`, ref: `park:${w.updated_at}`, at: o.now, who: "daemon" });
       routeToLead(db, { id: t.id, repo: t.repo, run: o.run, now: o.now, text: `Ticket #${t.id} is parked waiting on the person: ${w.needs_text}. Decide it yourself if it is low risk (factory answer ${t.id} "<answer>"); otherwise ask overwatch once, with a recommendation.` });
     }
   }

@@ -473,13 +473,13 @@ export function settleOutput(db: Database, o: { dir: string; repo: string; id: n
   recordProblem(db, { kind: "no-output", agent: s!.agent!, item: s!.output!, detail: `The ${t!.stage} stage ended or went idle without writing ${s!.output}.`, ticket: o.id, now });
   const since = (db.query("SELECT started_at FROM stages WHERE ticket = ? AND ended_at IS NULL ORDER BY id DESC LIMIT 1").get(o.id) as { started_at: string } | null)?.started_at ?? "";
   if (!db.query("SELECT 1 FROM ticket_events WHERE ticket = ? AND kind = 'output-retry' AND at >= ?").get(o.id, since)) {
-    journal(db, { ticket: o.id, kind: "output-retry", text: `${t!.stage} ended without ${s!.output}; retrying once in a fresh session`, at: now });
+    journal(db, { ticket: o.id, kind: "output-retry", text: `${t!.stage} ended without ${s!.output}; retrying once in a fresh session`, at: now, who: "daemon" });
     endSessions(db, { ticket: o.id, at: now, why: `no ${s!.output}; retrying` });
     startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now, blueprint: bp!, stage: key! });
     return "retried";
   }
   writeFileSync(f, `# DEGRADED\n\nThe ${s!.agent} agent ended the ${t!.stage} stage twice without writing ${s!.output}. This placeholder lets the ticket go on; the stage's work is not recorded here. See Factory health on Home.\n`);
-  journal(db, { ticket: o.id, kind: "output-degraded", text: `${t!.stage}: still no ${s!.output} after a retry; a DEGRADED placeholder takes its place and the ticket goes on`, at: now });
+  journal(db, { ticket: o.id, kind: "output-degraded", text: `${t!.stage}: still no ${s!.output} after a retry; a DEGRADED placeholder takes its place and the ticket goes on`, at: now, who: "daemon" });
   return "degraded";
 }
 
@@ -627,7 +627,7 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
       if (!stage.on_fail || retries > (stage.max_retries ?? 3)) {
         db.query("UPDATE tickets SET state = 'parked', needs_kind = 'parked', needs_text = ?, updated_at = ? WHERE id = ?")
           .run(`${title(at)} failed ${retries} times: ${failed}`, now, o.id);
-        journal(db, { ticket: o.id, kind: "parked", text: `parked: ${title(at)} failed ${retries} times: ${failed}`, at: now });
+        journal(db, { ticket: o.id, kind: "parked", text: `parked: ${title(at)} failed ${retries} times: ${failed}`, at: now, who: "daemon" });
         db.query("UPDATE stages SET ended_at = ? WHERE ticket = ? AND ended_at IS NULL").run(now, o.id);
         return { parked: true, stage: at };
       }
@@ -635,7 +635,7 @@ function follow(db: Database, o: { dir: string; repo: string; id: number; run: R
       to = stage.on_fail;
       const ev = db.query("SELECT detail FROM evidence WHERE ticket = ? AND result = 'FAIL' ORDER BY id DESC LIMIT 1").get(o.id) as { detail: string | null } | null;
       why = `${failed}${stage.check && ev?.detail ? `: ${ev.detail}` : ""}: fix it, then run stage-done`;
-      journal(db, { ticket: o.id, kind: "retry", text: `${at} failed (${failed}); back to ${to}, try ${retries}`, at: now });
+      journal(db, { ticket: o.id, kind: "retry", text: `${at} failed (${failed}); back to ${to}, try ${retries}`, at: now, who: "daemon" });
     } else if (stage.requires === "ready" && stage.agent && at === o.at && !o.opened) {
       // The pr stage's agent wrote PR.md: the ready rules decide whether the PR opens now
       // (tryPr moves on once it has), or the stage waits and the daemon retries each tick.
@@ -799,7 +799,7 @@ function backToVerify(db: Database, o: { dir: string; repo: string; id: number; 
   if (!s || (!s.check && !s.agent)) return null;
   db.query("UPDATE tickets SET pr_tries = 0 WHERE id = ?").run(o.id);
   db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'daemon', ?, ?, ?)").run(o.id, `pr stage red ${PR_TRIES} times: back to ${to}`, o.why, o.now);
-  journal(db, { ticket: o.id, kind: "retry", text: `pr stage red ${PR_TRIES} times (${o.why}); back to ${to}`, at: o.now });
+  journal(db, { ticket: o.id, kind: "retry", text: `pr stage red ${PR_TRIES} times (${o.why}); back to ${to}`, at: o.now, who: "daemon" });
   if (s.agent) return { stage: to, terminal: startStage(db, { dir: o.dir, repo: o.repo, id: o.id, run: o.run, now: o.now, blueprint: b, stage: to }) };
   enterStage(db, o.id, title(to), `check: ${s.check}`, plannedPath(b, to).map(title), o.now);
   const ok = runCheck(db, { id: o.id, repo: o.repo, worktree: o.t.worktree, check: s.check!, run: o.run, now: o.now, dir: o.dir });
