@@ -8,7 +8,7 @@ import { RowMenu } from "./lib/rowmenu.js";
 import { STACK, activePage } from "./lib/pages.js";
 import { PICK as PICK_KEY } from "./lib/scope.js";
 import { VIEW_KEY, OPEN_KEY } from "./lib/ticketchat.js";
-import { status, liveAgents, pickTicket, pickedTicket, allFactories, factoryRows, pickRail, repoFilter, setRepoFilter } from "./lib/store.js";
+import { status, liveAgents, pickTicket, pickedTicket, act, allFactories, factoryRows, pickRail, repoFilter, setRepoFilter } from "./lib/store.js";
 
 const FOLD = "factory.sidebar.settled"; // Settled unfolded: this viewer's choice, kept in shared.json
 const FOLD_WORK = "factory.sidebar.working"; // Working folded (v2 sidebar): the same, off by default
@@ -92,7 +92,7 @@ export default class FactoryTickets extends View {
   glyph(t, r) {
     if (r.kind === "work") return r.idle ? div().w(14).flex_none().text_color(t.dim).child("·")
       : div().w(14).flex_none().child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
-    const color = { ask: t.blocked, ready: t.done, parked: t.ansi1 }[r.kind] ?? t.dim;
+    const color = { ask: t.blocked, ready: t.done, parked: t.ansi1, draft: t.accent }[r.kind] ?? t.dim;
     return div().w(14).flex_none().text_size(12).font_semibold().text_color(color).child(GLYPH[r.kind] ?? "·");
   }
 
@@ -211,6 +211,14 @@ export default class FactoryTickets extends View {
       .child(div().truncate().text_size(14).font_semibold().text_color(t.foreground).child(h.title))
       .when(!!h.sub, (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(h.sub)))
       .when(repos.length > 0, (el) => el.child(subs));
+    const drafts = [
+      head("drafts", "Drafts", v.drafts.length, t.muted),
+      ...rows(v.drafts),
+    ];
+    // "+ New ticket": the existing new-ticket dialog (actions.js newAsk), the same as `n` on Tickets.
+    const newBtn = h_flex().id("new-ticket").mx(4).mt(2).px(8).py(5).gap(8).items_center().rounded(7).cursor_pointer().text_size(13).text_color(t.accent)
+      .hover((st) => st.bg(t.hover)).tooltip("Start a new ticket").on_click(() => act({ kind: "new" }))
+      .child(div().w(13).flex_none().text_center().child("+")).child(div().flex_1().min_w_0().truncate().child("New ticket"));
     const waiting = [
       head("waiting", "Waiting on you", v.waiting.length, t.blocked),
       ...rows(v.waiting),
@@ -229,6 +237,8 @@ export default class FactoryTickets extends View {
       .child(v_flex().flex_none().w_full().min_h_full().px(8)
         .child(head2)
         .child(search)
+        .child(newBtn)
+        .when(v.drafts.length > 0, (el) => el.children(drafts))
         .when(v.waiting.length > 0, (el) => el.children(waiting))
         .child(div().flex_1().min_h(12))
         .children([...working, ...settled])

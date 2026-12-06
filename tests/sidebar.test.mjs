@@ -25,7 +25,7 @@ test("the sample: waiting on you first, then what works, the queue as one line, 
 test("every group empty: nothing waits, Working is empty, no quiet line, nothing settled", () => {
   const v = view([]);
   assert.deepEqual([v.waiting, v.working, v.quiet, v.settled, v.settledCount], [[], [], null, [], 0]);
-  assert.deepEqual(of(null), { waiting: [], working: [], quiet: null, settled: [], settledCount: 0 });
+  assert.deepEqual(of(null), { drafts: [], waiting: [], working: [], quiet: null, settled: [], settledCount: 0 });
 });
 
 test("a stage agent waiting on you in its terminal is in Waiting on you, not Working", () => {
@@ -233,4 +233,16 @@ test("sumUsage: tokens and budgets add across factories; no budget, no percentag
   assert.deepEqual(u.limit, { input: 2000, output: 200 });
   assert.deepEqual(u.pct, { input: 0.2, output: 0.5 });
   assert.equal(sumUsage([f(5, 5, 0, 0)]).pct.input, null);
+});
+
+test("a blank ticket is a draft row: its own group, a blank subtitle, and untitled reads New ticket", async () => {
+  const { sidebarView, rowTitle } = await import("../lib/sidebar.js");
+  const v = sidebarView({ factory: { name: "f" }, tickets: [
+    { id: 1, title: "Webhook retries", state: "queued", updated_at: "2026-01-01T00:00:00Z" },
+    { id: 2, title: "", state: "queued", updated_at: "2026-01-01T00:00:00Z" },
+    { id: 3, title: "Groomed", state: "queued", events: [{ kind: "groomed" }], updated_at: "2026-01-01T00:00:00Z" },
+  ] }, [], Date.parse("2026-01-02T00:00:00Z"));
+  assert.deepEqual(v.drafts.map((r) => [r.ticket, r.kind, r.sub]), [[1, "draft", "blank · talk it through or push it"], [2, "draft", "blank · talk it through or push it"]]);
+  assert.equal(rowTitle(v.drafts[0]), "#1 Webhook retries");
+  assert.equal(rowTitle(v.drafts[1]), "New ticket");
 });
