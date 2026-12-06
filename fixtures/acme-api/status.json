@@ -556,6 +556,55 @@
       },
       "blocked_by": null,
       "needs": null,
+      "round": {
+        "n": 1,
+        "started_at": "2026-11-21T09:20:00Z",
+        "closed_at": "2026-11-21T09:58:00Z",
+        "comments": [
+          {
+            "id": 1,
+            "author": "dana",
+            "path": "package.json",
+            "line": 14,
+            "body": "Pin this to the exact version, not a range.",
+            "verdict": "fix",
+            "suggested": "fix",
+            "decided_by": "babysitter",
+            "state": "fixed",
+            "sha": "a1b2c3d",
+            "url": "https://github.com/acme/api/pull/511#discussion_r1"
+          },
+          {
+            "id": 2,
+            "author": "dana",
+            "path": "package-lock.json",
+            "body": "Regenerate the lockfile after the bump.",
+            "verdict": "fix",
+            "suggested": "fix",
+            "decided_by": "babysitter",
+            "state": "fixed",
+            "sha": "e4f5a6b"
+          },
+          {
+            "id": 3,
+            "author": "dana",
+            "path": "README.md",
+            "line": 3,
+            "body": "Can this also drop Node 18 support?",
+            "verdict": "pushback",
+            "suggested": "escalate",
+            "decided_by": "babysitter",
+            "state": "replied"
+          }
+        ],
+        "away_pushbacks": 0,
+        "agreement": {
+          "rate": 0.91,
+          "examples": 11,
+          "min": 0.85,
+          "ok": true
+        }
+      },
       "events": [
         {
           "kind": "lead-wake",
