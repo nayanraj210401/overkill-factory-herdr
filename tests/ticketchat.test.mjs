@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
-import { TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, defaultView, turnBanner, RUN_TABS, runTab, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
+import { TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, defaultView, turnBanner, yourMove, RUN_TABS, runTab, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
 
 // The V2 Chat view (mods/factory-chat): which session it shows, the transcript it reads and the
 // terminal it types into, then its real render() against tests/fake-gpui.mjs, and the gate.
@@ -553,4 +553,43 @@ test("a page with no view picked opens on Chat with the banner; V2_UI off keeps 
   assert.ok(ids.has("chat-view") && ids.has("turn-banner"));
   assert.match(words, /agent working/);
   assert.ok(!ids.has("overview"));
+});
+
+test("Your move: an agent question offers its options, a text box that sends, and the ask buttons", () => {
+  const t = { id: 1, state: "running", stage: "implement", agent: "S2", terminal: "w1", needs: { kind: "attention", text: "Which db?" } };
+  const m = yourMove(t, { question: { question: "Which db?", options: [{ n: 1, label: "pg" }] } });
+  assert.equal(m.kind, "asks");
+  assert.equal(m.title, "S2 asks you");
+  assert.equal(m.reason, "Which db?");
+  assert.equal(m.options.length, 1);
+  assert.equal(m.input.submit, "Send");
+  assert.ok(m.buttons.some((b) => b.id === "answer" && b.action.kind === "terminal"));
+});
+
+test("Your move: a parked ticket says hard stop or question, and answers with Answer & resume", () => {
+  const stop = yourMove({ id: 1, state: "parked", stage: "implement", needs: { kind: "stop", text: "Hard stop: loop" } });
+  assert.equal(stop.kind, "parked");
+  assert.equal(stop.title, "Parked on a hard stop");
+  assert.equal(stop.reason, "Hard stop: loop");
+  assert.equal(stop.input.submit, "Answer & resume");
+  assert.match(stop.input.hint, /Restarts implement/);
+  assert.ok(stop.buttons.some((b) => b.action.kind === "answer") && stop.buttons.some((b) => b.action.kind === "drop"));
+  const q = yourMove({ id: 1, state: "parked", needs: { kind: "question" } }, { waiting: [{ label: "A", text: "x?" }, { label: "B", text: "y?" }] });
+  assert.equal(q.title, "Parked on a question");
+  assert.equal(q.reason, "A · x?\nB · y?");
+});
+
+test("Your move: a ready ticket offers merge (PR) or accept (no PR), send back, no text box", () => {
+  const pr = yourMove({ id: 1, state: "ready", pr: 5, repos: [] });
+  assert.equal(pr.kind, "ready");
+  assert.equal(pr.input, null);
+  assert.match(pr.title, /PR is ready/);
+  assert.ok(pr.buttons.some((b) => b.id === "merge") && pr.buttons.some((b) => b.id === "send-back"));
+  const none = yourMove({ id: 1, state: "ready" });
+  assert.ok(none.buttons.some((b) => b.id === "accept") && !none.buttons.some((b) => b.id === "merge"));
+});
+
+test("Your move: nothing for the person means no card", () => {
+  for (const state of ["running", "queued", "merged", "closed", "paused"]) assert.equal(yourMove({ id: 1, state }), null, state);
+  assert.equal(yourMove(null), null);
 });
