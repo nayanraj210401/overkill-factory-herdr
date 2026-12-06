@@ -224,7 +224,7 @@ One feature per sub-agent. Each slice ends with its tests and `scripts/check.sh`
    - The `{{scripts}}` placeholder and filling it in `runner.ts`, filtered by role and repo, ranked, capped at `brief_max`.
    - Add to the brief snapshot test.
    - Done when: a builder's brief lists the right scripts, and the section disappears with none.
-4. **The reminder hook.**
+4. **The reminder hook.** **Built** (PostToolUse with `additionalContext`, `daemon/nudge.ts`, `nudgeScriptsFor` in `daemon/runner.ts`, `scripts.nudge`; listed scripts in `<ticket folder>/nudge-scripts.json`).
    - Check PostToolUse `additionalContext` on the pinned Claude Code first.
    - `daemon/nudge.ts`, once per script per session, behind `scripts.nudge`.
    - Done when: a test session making `gh issue view` gets the line once.

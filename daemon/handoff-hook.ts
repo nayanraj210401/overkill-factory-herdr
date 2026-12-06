@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "
 import { basename, dirname, join } from "node:path";
 import { planStatusLine } from "./planline.ts";
 import { agentAllow } from "./allow.ts";
+import { listedFile, NUDGE_TOOLS, stateFile, type Listed } from "./nudge.ts";
 
 export const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 
@@ -68,7 +69,8 @@ export function refusal(flag: { message?: string } | null, input: { tool_name?: 
 // worktrees): Claude Code asks before touching a folder outside its working directories, even in
 // auto mode, so they go in additionalDirectories.
 // `allow`: tools beyond agentAllow, such as Artifact when the factory shares plans (artifacts.ts).
-export function withHandoffHook(argv: string[], dir: string, id: number, also?: string | null, commands: string[] = [], dirs: string[] = [], allow: string[] = []) {
+// `nudge`: the scripts the brief lists; with any, the reminder hook (nudge.ts) goes in as a PostToolUse hook.
+export function withHandoffHook(argv: string[], dir: string, id: number, also?: string | null, commands: string[] = [], dirs: string[] = [], allow: string[] = [], nudge: Listed[] = []) {
   const flag = flagFile(dir, id);
   for (const f of [flag, snapshotFile(dir, id)]) if (existsSync(f)) unlinkSync(f);
   if (argv[0] !== "claude") return argv;
@@ -79,11 +81,13 @@ export function withHandoffHook(argv: string[], dir: string, id: number, also?: 
   const ours = { matcher: EDIT_TOOLS.join("|"), hooks: [{ type: "command", command: `${hook} ${quote(flag)}` }] };
   const precompact = { hooks: [{ type: "command", command: `${hook} --precompact ${quote(snapshotFile(dir, id))}` }] };
   const others = also ? JSON.parse(also).hooks?.PreToolUse ?? [] : [];
+  const dirOf = dirname(flag);
+  const post = nudge.length ? (writeFileSync(listedFile(dirOf), JSON.stringify(nudge, null, 2) + "\n"), [{ matcher: NUDGE_TOOLS.join("|"), hooks: [{ type: "command", command: `${quote(process.execPath)} ${quote(join(import.meta.dir, "nudge.ts"))} ${quote(listedFile(dirOf))} ${quote(stateFile(dirOf))}` }] }]) : [];
   // The status line saves Claude Code's plan-usage reading for the plan meters (planline.ts).
   const statusLine = planStatusLine();
   // skipAutoPermissionPrompt: registering a repo with the factory is the consent to auto mode, so
   // Claude Code's one-time "Enable auto mode?" dialog never holds up an agent.
-  writeFileSync(settings, JSON.stringify({ skipAutoPermissionPrompt: true, permissions: { allow: [...agentAllow(commands), ...allow], additionalDirectories: [...new Set(dirs.filter(Boolean))] }, hooks: { PreToolUse: [...others, ours], PreCompact: [precompact] }, statusLine }, null, 2) + "\n");
+  writeFileSync(settings, JSON.stringify({ skipAutoPermissionPrompt: true, permissions: { allow: [...agentAllow(commands), ...allow], additionalDirectories: [...new Set(dirs.filter(Boolean))] }, hooks: { PreToolUse: [...others, ours], PreCompact: [precompact], ...(post.length ? { PostToolUse: post } : {}) }, statusLine }, null, 2) + "\n");
   return ["claude", "--permission-mode", "auto", "--settings", settings, ...argv.slice(1)];
 }
 

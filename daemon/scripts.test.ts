@@ -171,8 +171,8 @@ test("an archived script does not run, and a run outside a session has no ticket
 });
 
 test("scripts config: defaults, factory.yaml over the account, and bad values are refused", () => {
-  expect(scriptsConfig()).toEqual({ enabled: true, max_output_kb: 16, brief_max: 5 });
-  expect(scriptsConfig({ scripts: { max_output_kb: 4 } }, { scripts: { enabled: false, max_output_kb: 8 } })).toEqual({ enabled: false, max_output_kb: 4, brief_max: 5 });
+  expect(scriptsConfig()).toEqual({ enabled: true, nudge: true, max_output_kb: 16, brief_max: 5 });
+  expect(scriptsConfig({ scripts: { max_output_kb: 4 } }, { scripts: { enabled: false, max_output_kb: 8 } })).toEqual({ enabled: false, nudge: true, max_output_kb: 4, brief_max: 5 });
   expect(scriptsConfig({ scripts: { brief_max: 2 } }, { scripts: { brief_max: 9 } }).brief_max).toBe(2);
   expect(validateFile("factory.yaml", "name: x\nscripts: { brief_max: -1 }\n").join()).toContain("scripts.brief_max");
   expect(validateFile("factory.yaml", "name: x\nscripts: { brief_max: 1.5 }\n").join()).toContain("scripts.brief_max");
