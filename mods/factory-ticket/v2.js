@@ -10,7 +10,7 @@
 // digest, short, with the journal's last events.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, h_resizable, resizable_panel, v_virtual_list, Scrollbar, TextView, InputState, Input, EditorState, Editor } from "gpui-base";
-import { theme, exec, hc, notify, checking, shared, setShared } from "herdr";
+import { theme, exec, hc, notify, checking, shared, setShared, readTextFile } from "herdr";
 import { parseStatusMd, repoBadge, prLinks, prColor, watchNote, crossRepoCards, sharedLinks, questionCards } from "./lib/model.js";
 import { root, state, peekAgent, act, ask } from "./lib/store.js";
 import { keyAction } from "./lib/keys.js";
@@ -24,6 +24,7 @@ const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
 import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadStatus, leadSend, leadEvents, leadLine, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { laneRows, laneStates } from "./lib/blueprints.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
 const TAIL_MS = 2000; // the live terminal's tail, while it shows
@@ -54,6 +55,8 @@ export class TicketV2 {
     this.chat = new TicketChat(); // the Chat view; its retained view is made the first time it shows
     this.chatW = 0; // the Chat view's width, for folding the panel away on a narrow window
     this.dock = { open: false, tab: "files", scope: "changed", dirs: new Set(), file: null, text: null, tree: null, id: null }; // the right dock (lib/dock.js)
+    this.bps = null; // blueprints.json's blueprints (the daemon writes it), for the ticket's stages and end step
+    this.bpAt = 0; // when it was last read
     this.diffFile = null; // { id, path }: the Diff view shows this one file (a click in the panel)
   }
 
@@ -196,6 +199,18 @@ export class TicketV2 {
         }
         await new Promise((done) => cx.timer.after(TAIL_MS, done));
       }
+    });
+  }
+
+  // blueprints.json beside status.json, at most every 5 s: the ticket's blueprint draws its lanes and names its end step.
+  loadBlueprints(cx) {
+    if (Date.now() - this.bpAt < 5000) return;
+    this.bpAt = Date.now();
+    cx.spawn(async (cx) => {
+      let doc = null;
+      try { doc = JSON.parse((await readTextFile(`${root()}/blueprints.json`)) ?? "null"); } catch {}
+      const list = Array.isArray(doc?.blueprints) ? doc.blueprints.filter((b) => !b.error && Array.isArray(b.stages)) : null;
+      if (JSON.stringify(list) !== JSON.stringify(this.bps)) { this.bps = list; cx.notify(); }
     });
   }
 
@@ -380,7 +395,10 @@ export class TicketV2 {
     const showTail = daemon && ticket.terminal && (kind === "working" || kind === "asks");
     const live = showTail ? { id: ticket.id, terminal: ticket.terminal } : null;
     if (live?.terminal !== this.live?.terminal) { this.live = live; this.lines = null; this.pick = null; }
-    if (daemon && !checking()) this.loadCli(ticket, kind, cx);
+    if (daemon && !checking()) { this.loadCli(ticket, kind, cx); this.loadBlueprints(cx); }
+    const bp = this.bps?.find((b) => b.name === ticket.blueprint) ?? null;
+    const lanes = bp ? laneStates(laneRows(bp), ticket.stage ?? null) : [];
+    const grouped = lanes.some((r) => r.branches);
 
     const files = page.files;
     const { stages } = parseStatusMd(files["STATUS.md"]);
@@ -417,7 +435,12 @@ export class TicketV2 {
       .when(Boolean(c.url), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click(() => exec("open", [c.url])))
       .when(Boolean(c.label), (el) => el.child(div().child(c.label)))
       .child(div().text_color(c.tone === "warn" ? t.blocked : t.foreground).child(c.value));
-    const strip = stageStrip(stages, ticket, kind);
+    const base = stageStrip(stages, ticket, kind);
+    // A blueprint with a parallel group draws its own stages (a bracket, a line per branch); else STATUS.md's.
+    const nowOf = base.find((x) => x.state === "now");
+    const strip = grouped ? lanes.map((r) => ({ name: r.name, state: r.state, branches: r.branches,
+      sub: r.state === "now" ? (nowOf?.sub ?? "") : r.state === "done" ? (base.find((x) => x.name.toLowerCase() === r.name)?.sub ?? "") : "",
+      pulse: r.state === "now" && Boolean(nowOf?.pulse), asks: r.state === "now" && Boolean(nowOf?.asks) })) : base;
     const stripEl = strip.length > 0 && h_flex().id("strip").rounded(8).border(1).border_color(t.border).overflow_hidden()
       .children(strip.map((st, i) => {
         const c = st.state === "now" ? (st.asks ? askC : t.accent) : st.state === "done" ? t.foreground : t.dim;
@@ -428,7 +451,11 @@ export class TicketV2 {
             .when(st.state === "done", (el) => el.child(div().flex_none().text_color(t.done).child("✓")))
             .when(st.pulse, (el) => el.child(div().size(7).flex_none().rounded_full().bg(c).loop("opacity", { from: 1, to: 0.3, period: 1400 })))
             .child(div().truncate().text_size(12.5).font_semibold().text_color(c).child(st.name)))
-          .child(div().truncate().text_size(11.5).text_color(t.muted).child(st.sub || " "));
+          .child(div().truncate().text_size(11.5).text_color(t.muted).child(st.sub || " "))
+          .when(Boolean(st.branches), (el) => el.child(v_flex().id(`st-${i}-lanes`).mt(2).ml(2).pl(6).border_l(2).border_color(t.border).gap(1)
+            .children(st.branches.map((b, k) => h_flex().id(`st-${i}-b${k}`).gap(5).min_w_0().text_size(11.5)
+              .child(div().flex_none().text_color(b.state === "done" ? t.done : b.state === "now" ? c : t.dim).child(b.state === "done" ? "✓" : b.state === "now" ? "●" : "○"))
+              .child(div().truncate().text_color(b.state === "next" ? t.dim : t.foreground).child(b.name))))));
       }));
 
     const sl = slices(files["SLICES.md"], ticket, kind);
@@ -686,7 +713,7 @@ export class TicketV2 {
       });
     }
     const lead = leadOn(s);
-    const move = yourMove(ticket, { question: kind === "asks" ? terminalQuestion(this.lines ?? []) : null, waiting });
+    const move = yourMove(ticket, { question: kind === "asks" ? terminalQuestion(this.lines ?? []) : null, waiting, blueprint: bp });
     const moveEl = move && v_flex().id("your-move").flex_none().mx(16).my(10).p(12).gap(8).rounded(8).border(1).border_color(askC).bg(t.surface)
       .child(h_flex().gap(8).text_size(11).font_semibold().text_color(askC).child(div().flex_1().child("YOUR MOVE")))
       .child(div().font_semibold().text_color(t.foreground).child(move.title))
@@ -736,7 +763,7 @@ export class TicketV2 {
         .child(v_flex().flex_1().min_w_0().h_full()
           .child(div().flex_1().min_h(0).child(chatEl))
           .when(Boolean(moveEl), (el) => el.child(moveEl)))
-        .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC }))))
+        .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC, lanes, grouped }))))
       : view === "diff" && pr ? v_flex().id("diff-prs").flex_1().min_h(0)
         .child(h_flex().flex_none().gap(6).px(16).py(6).border_b(1).border_color(t.border).children(dprs.map((p) => div().id(`pr-${p.number}`).px(10).py(2).rounded(6).border(1)
           .border_color(p.number === pr.number ? t.accent : t.border).text_size(12).cursor_pointer().text_color(p.number === pr.number ? t.foreground : t.muted)
@@ -786,10 +813,16 @@ export class TicketV2 {
       .child(v_flex().flex_1().min_w_0().child(div().text_color(t.foreground).child(title)).when(Boolean(sub), (el) => el.child(div().text_color(t.dim).child(sub))))
       .when(Boolean(right), (el) => el.child(div().flex_none().text_color(t.dim).child(right)));
     const section = (id, ...kids) => v_flex().id(id).gap(3).children(kids);
+    // A parallel group: a bracket down its left, one lane per branch with its own status.
+    const bracket = (i, r) => v_flex().id(`run-grp-${i}`).gap(2)
+      .child(line(`run-st-${i}`, MARK[r.state] ?? MARK.next, r.name, `${r.branches.length} in parallel`, null))
+      .child(v_flex().id(`run-grp-${i}-lanes`).ml(5).pl(10).gap(2).border_l(2).border_color(r.state === "now" ? run.askC : t.border)
+        .children(r.branches.map((b, k) => line(`run-grp-${i}-b${k}`, MARK[b.state] ?? MARK.next, b.name, b.who, b.state === "now" ? "now" : b.state === "done" ? "done" : null))));
     const panes = {
       blueprint: () => [
         section("run-stages", label("Stages"),
-          ...(run.strip.length ? run.strip.map((st, i) => line(`run-st-${i}`, MARK[st.state] ?? MARK.next, st.name, st.sub, null)) : [note("stages-empty", "No stages yet.")])),
+          ...(run.grouped ? run.lanes.flatMap((r, i) => r.branches ? [bracket(i, r)] : [line(`run-st-${i}`, MARK[r.state] ?? MARK.next, r.label ? `${r.name} · ${r.label}` : r.name, [r.irreversible ? "can't be undone" : null, r.gate === "human" ? "waits for you" : null].filter(Boolean).join(" · "), null)])
+          : run.strip.length ? run.strip.map((st, i) => line(`run-st-${i}`, MARK[st.state] ?? MARK.next, st.name, st.sub, null)) : [note("stages-empty", "No stages yet.")])),
         section("run-plan", label("Plan", run.sl.length ? `${run.sl.filter((x) => x.state === "done").length} of ${run.sl.length}` : ""),
           ...(run.sl.length ? run.sl.map((x) => line(`run-slice-${x.n}`, MARK[x.state] ?? MARK.next, x.title, x.note, x.state === "done" ? "done" : x.state === "now" ? "now" : null))
             : [note("plan-empty", "No plan yet. The plan stage writes SLICES.md.")])),

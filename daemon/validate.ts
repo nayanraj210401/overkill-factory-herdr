@@ -44,9 +44,11 @@ const WORK = {
   max_retries: num, per: { enum: ["ticket", "slice"] }, requires: str, template: str, gate,
 } satisfies Record<string, Rule>;
 const SPAWN: Rule = { enum: ["allow", "deny"] }; // may an agent at this stage run factory new --from
+// `label`: the text the page shows for the stage (a button or step, "Publish v1.8.0"); `irreversible`:
+// the stage does something that can't be undone (the page says so; the daemon doesn't act on it yet).
 // `parallel`: a group stage. Its branches (stages of their own) run at once; the group's next
 // and on_fail apply once every branch is over (runner.ts startGroup).
-const STAGE: Rule = { object: { step: str, ...WORK, spawn: SPAWN, next: strs, on_fail: str, parallel: strs, stages: "any" } };
+const STAGE: Rule = { object: { step: str, ...WORK, spawn: SPAWN, next: strs, on_fail: str, parallel: strs, label: str, irreversible: "boolean", stages: "any" } };
 
 export const KINDS: Record<string, Rule> = {
   factory: {
@@ -203,6 +205,7 @@ function blueprintRefs(b: any, errors: string[]) {
   for (const [id, s] of Object.entries<any>(b?.stages ?? {})) {
     for (const n of s?.next ?? []) if (n !== "end" && !ids.has(n)) errors.push(`stages.${id}.next: no stage "${n}"`);
     if (s?.on_fail && !ids.has(s.on_fail)) errors.push(`stages.${id}.on_fail: no stage "${s.on_fail}"`);
+    if (typeof s?.label === "string" && !s.label.trim()) errors.push(`stages.${id}.label: text for the page's button or step, like "Publish v1.8.0" (or remove it)`);
   }
   parallelRefs(b?.stages ?? {}, ids, errors);
 }
