@@ -698,10 +698,10 @@ test("lead sleeps: text and wake count only in sleep mode", () => {
 const blank = (o = {}) => ({ id: 10071, title: "Add CSV export", state: "queued", blueprint: "feature", terminal: null, stage: null, events: [{ kind: "created", text: "you added a goal", at: "2026-11-30T10:00:00Z" }], ...o });
 const groomedEv = { kind: "groomed", text: "groomed: runs the quick blueprint", at: "2026-11-30T10:05:00Z", who: "triage" };
 
-test("a blank ticket offers Already groomed (start) and Hand it to the factory (groom), no Talk it through", () => {
+test("a blank ticket offers Talk it through (groom) and Already groomed (start), and no duplicate third button", () => {
   assert.ok(blankStart(blank()));
   const p = startPaths(blank());
-  assert.deepEqual(p.map((x) => [x.label, x.args]), [["Already groomed", ["start", "10071"]], ["Hand it to the factory", ["groom", "10071"]]]);
+  assert.deepEqual(p.map((x) => [x.label, x.args]), [["Talk it through", ["groom", "10071"]], ["Already groomed", ["start", "10071"]]]);
   for (const t of [blank({ state: "running", stage: "plan" }), blank({ state: "grooming" }), blank({ events: [groomedEv] }), blank({ terminal: "t1" }), null]) assert.equal(startPaths(t), null);
 });
 
@@ -730,7 +730,7 @@ test("triage's pick reads the groom event and GROOMING.md's reason; chips only u
 
 test("the page: a blank ticket shows the start buttons, Interview and the blueprint note; after triage, the pick row", () => {
   let { ids, words } = chatPage({ tweak: blank({ id: 412 }) }).draw();
-  assert.ok(ids.has("start-groomed") && ids.has("start-factory") && !ids.has("your-move"));
+  assert.ok(ids.has("start-groomed") && ids.has("start-talk") && !ids.has("start-factory") && !ids.has("your-move"));
   assert.match(words, /Interview/); assert.match(words, /steps appear once triage picks a blueprint/);
   assert.ok(!ids.has("run-plan"));
   assert.match(words, new RegExp(NO_BLUEPRINT.slice(0, 20)));

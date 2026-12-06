@@ -755,7 +755,7 @@ export class TicketV2 {
       .child(div().text_size(11).font_semibold().text_color(t.dim).child("START"))
       .child(div().text_color(t.muted).child("Nothing has started on this ticket. Pick how it begins."))
       .child(h_flex().id("start-actions").gap(8).flex_wrap().children(paths.map((o) => div().id(`start-${o.id}`).px(11).py(6).rounded(6).border(1).text_size(12.5)
-        .border_color(o.id === "factory" ? t.accent : t.border).text_color(this.startBusy ? t.dim : o.id === "factory" ? t.accent : t.foreground).bg(t.background)
+        .border_color(o.id === "talk" ? t.accent : t.border).text_color(this.startBusy ? t.dim : o.id === "talk" ? t.accent : t.foreground).bg(t.background)
         .when(!this.startBusy, (el) => el.cursor_pointer().hover((st) => st.border_color(t.accent)).on_click((_e, cx) => runCli(o, cx))).tooltip(o.tip)
         .child(this.startBusy === o.id ? "Starting…" : o.label))));
     // After triage: its pick and why, as a quiet row; chips change it (`factory pick`) until the ticket starts.
