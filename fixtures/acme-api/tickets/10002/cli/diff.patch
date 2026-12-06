@@ -1,0 +1,17 @@
+diff --git a/src/audit/list.ts b/src/audit/list.ts
+--- a/src/audit/list.ts
++++ b/src/audit/list.ts
+@@ -50,6 +50,12 @@ export async function list(req, res) {
++  const cursor = req.query.cursor
++  const rows = await db.audit.after(cursor, 50)
++  return res.json({ rows, next: rows.at(-1)?.id })
+}
+diff --git a/tests/audit.test.ts b/tests/audit.test.ts
+new file mode 100644
+--- /dev/null
++++ b/tests/audit.test.ts
+@@ -0,0 +1,5 @@
++test("first page", async () => {
++  const r = await get("/audit")
++  expect(r.rows).toHaveLength(50)
++})

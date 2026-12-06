@@ -133,6 +133,8 @@ export class ChatView extends View {
   update(props) {
     if (props?.ticket?.id !== this.props?.ticket?.id) this.picked = null;
     this.props = props ?? {};
+    // A button on the page fills the message box (props.prefill: { text, n }, once per n).
+    if (props?.prefill && props.prefill.n !== this.prefillN) { this.prefillN = props.prefill.n; this.input.set_value(props.prefill.text); this.input.focus?.(); }
   }
 
   // What the props and the pick come to: the sessions, the one shown, and what the chat may do with it.
@@ -756,6 +758,7 @@ export class ChatView extends View {
     const { start, ents } = this.shown();
     const shown = ents.slice(start);
     const flow = this.props.slot?.flow?.() ?? [];
+    const head = this.props.slot?.head?.() ?? []; // the page's rows before the first message (a review's intake)
     const side = Math.max(18, Math.round((this.width - WIDTH) / 2));
     const content = v_flex().id("content").absolute().left(0).right(0).bottom(-this.off).px(side).py(18).gap(12)
       .on_size_change((size, cx) => {
@@ -773,6 +776,7 @@ export class ChatView extends View {
           .child(`Show earlier (${start})`))))
       .when(start === 0 && Boolean(this.truncated), (el) => el.child(h_flex().w_full().justify_center()
         .child(div().text_size(11.5).text_color(t.dim).child("Older history is in the log but not loaded"))))
+      .children(head)
       .children(shown.map((e, n) => this.entry(e, t, n === shown.length - 1)))
       .when(Boolean(this.streamShown()), (el) => el.child(this.entry({ kind: "assistant", text: this.streamShown(), key: "streaming" }, t, true)))
       .when(Boolean(this.running), (el) => el.child(this.runningView(t)))
@@ -794,7 +798,7 @@ export class ChatView extends View {
         .bg(t.popover).border_1().border_color(t.border).text_size(12).text_color(t.foreground)
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.off = 0; cx.notify(); }).child("↓ Latest"));
     }
-    if (!this.t?.entries.length && flow.length === 0) {
+    if (!this.t?.entries.length && flow.length === 0 && head.length === 0) {
       const msg = this.error ?? (session?.own && target.terminal ? OWN_READY : this.t ? "Nothing in this session yet." : chatEmpty(session, sessions, target));
       scroll.child(v_flex().id("chat-empty").absolute().inset_0().items_center().justify_center().p(24).child(div().text_color(t.dim).child(msg)));
     }

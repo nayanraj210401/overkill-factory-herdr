@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { validateReviews, parseOutcome, parseReviews, shapeReviews, splitFindings, reviewCount, riskLevel, findingsTally, age, approveAsk, startAsk, label, key, fitText } from "../lib/reviews.js";
 import { keyAction } from "../lib/keys.js";
 
-const fixture = JSON.parse(readFileSync(new URL("../fixtures/acme-api/reviews.json", import.meta.url), "utf8"));
+const whole = JSON.parse(readFileSync(new URL("../fixtures/acme-api/reviews.json", import.meta.url), "utf8"));
+// The queue's five PRs; the three that have review tickets (`ticket` set) are tested in ticketreview.test.mjs.
+const fixture = { ...whole, prs: whole.prs.filter((p) => p.ticket == null) };
 const copy = () => structuredClone(fixture);
 
 test("the fixture's reviews.json passes the contract", () => {

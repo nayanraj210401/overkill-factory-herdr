@@ -10,7 +10,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, h_resizable, resizable_panel, TextView, InputState, Input, TextareaState, Textarea, EditorState, Editor } from "gpui-base";
 import { theme, exec, hc, run as herdrRun, notify, checking, shared, setShared, readTextFile } from "herdr";
 import { parseStatusMd, repoBadge, prLinks, prColor, watchNote, crossRepoCards, sharedLinks, questionCards } from "./lib/model.js";
-import { root, state, peekAgent, act, ask, showFile } from "./lib/store.js";
+import { root, state, peekAgent, act, ask, showFile, readReviews } from "./lib/store.js";
 import { keyAction } from "./lib/keys.js";
 import { cliCommand, answerResumeAsk, dropAsk, talkable } from "./lib/actions.js";
 import { ticketKind, waitsOnYou, stageStrip, chips, askShort, askSource, slices, checks, checkCount, readyRules, readyCount,
@@ -26,6 +26,8 @@ import { turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, 
 import { laneRows, laneStates } from "./lib/blueprints.js";
 import { blueprintStages } from "./panel-blueprint.js";
 import { memoryTab, sessionsTab } from "./panel-memory.js";
+import { isReviewTicket, reviewKeyOf, reviewEntry, reviewState, reviewBanner, REVIEW_RUN_TABS, reviewTab } from "./lib/ticketreview.js";
+import * as RV from "./review.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
 // A memory hit that belongs to a ticket tab (lib/ticketv2.js hitRows names the old numbers): the run panel tab that holds it now.
@@ -59,6 +61,8 @@ export class TicketV2 {
     this.dock = { open: false, tab: "files", scope: "changed", dirs: new Set(), file: null, text: null, tree: null, id: null }; // the right dock (lib/dock.js)
     this.bps = null; // blueprints.json's blueprints (the daemon writes it), for the ticket's stages and end step
     this.bpAt = 0; // when it was last read
+    this.reviews = null; // reviews.json's doc (lib/reviews.js), for a peer-review ticket's page
+    this.reviewsAt = 0;
     this.diffFile = null; // { id, path }: the dock's Diff tab shows this one file (a click in its tree)
   }
 
@@ -218,6 +222,17 @@ export class TicketV2 {
       try { doc = JSON.parse((await readTextFile(`${root()}/blueprints.json`)) ?? "null"); } catch {}
       const list = Array.isArray(doc?.blueprints) ? doc.blueprints.filter((b) => !b.error && Array.isArray(b.stages)) : null;
       if (JSON.stringify(list) !== JSON.stringify(this.bps)) { this.bps = list; cx.notify(); }
+    });
+  }
+
+  // reviews.json beside status.json, at most every 5 s, only while a review ticket shows: its PR's risk, budget, findings.
+  loadReviews(cx) {
+    if (Date.now() - this.reviewsAt < 5000) return;
+    this.reviewsAt = Date.now();
+    cx.spawn(async (cx) => {
+      const r = await readReviews().catch(() => null);
+      const doc = r?.doc ?? null;
+      if (JSON.stringify(doc) !== JSON.stringify(this.reviews)) { this.reviews = doc; cx.notify(); }
     });
   }
 
@@ -415,6 +430,12 @@ export class TicketV2 {
     if (read && !checking()) { this.loadCli(ticket, kind, cx); this.loadBlueprints(cx); }
     const bp = this.bps?.find((b) => b.name === ticket.blueprint) ?? null;
     const lanes = bp ? laneStates(laneRows(bp), ticket.stage ?? null) : [];
+    // A peer review (a teammate's PR): its own header, banner, chat cards and run panel (review.js). The PR's risk, budget and findings are reviews.json's.
+    if (reviewKeyOf(ticket) && !checking()) this.loadReviews(cx);
+    const rt = isReviewTicket(ticket, this.reviews);
+    const rpr = rt ? reviewEntry(ticket, this.reviews) : null;
+    const rstate = rt ? reviewState(ticket) : null;
+    page.review = rt;
     const grouped = lanes.some((r) => r.branches);
 
     const files = page.files;
@@ -694,6 +715,20 @@ export class TicketV2 {
     const barEl = () => briefEl();
     const flowKey = JSON.stringify([move && [move.title, move.reason, move.options.length, this.pick], bud && [bud.level, bud.pct, bud.spent, this.startBusy], acts.map((a) => a.line), Boolean(paths), brief && [brief.what, brief.blueprint, brief.questions.length], tpick?.line, chipsFor.length, this.startBusy, this.text]);
     const banner = turnBanner(ticket); banner.text = budgetBanner(banner.text, bud);
+    const rb = rt ? reviewBanner(ticket, rpr, rstate) : null; // a review's own words per state; a parked one keeps the usual banner
+    const rc = rt ? { t, mono: cx.theme?.()?.typography?.mono ?? "Menlo", ticket, pr: rpr, rstate, askC, bp, open: (url) => exec("open", [url]) } : null;
+    const openBudget = (cx2) => { this.budOpen = true; setShared(PANEL_KEY, true); cx2.notify(); };
+    const rcb = rt ? { busy: this.startBusy, press: (b, cx2) => {
+      if (b.cmd) return runCli({ id: b.id, args: b.cmd, done: `Review started: ${b.cmd[2]}` }, cx2);
+      if (b.url) return exec("open", [b.url]);
+      if (b.file) { showFile(ticket, b.file); return cx2.notify(); }
+      if (b.prefill) { this.chat.prefill(b.prefill); return cx2.notify(); }
+      if (b.action) return this.act(b.action, ticket, s);
+      return notify({ title: b.label, body: b.tip, level: "info", timeout: 4500 });
+    } } : null;
+    const rflow = () => [RV.findingsCard(rc), RV.moveCard(rc, rcb)].filter(Boolean);
+    const rhead = () => RV.headRows(rc, autoRow);
+    const rkey = rt && JSON.stringify([rstate, rpr?.verdict, rpr?.findings?.length, rpr?.budget?.fits, rpr?.pending_review, this.startBusy, Boolean(ticket.terminal), rpr?.risk?.reasons]);
     const open = panelOpen(shared(PANEL_KEY));
     const panel = panelShown(open, this.chatW);
     if (read && !checking() && (panel || this.tabOf(page) === "memory")) this.loadMemory(ticket, cx);
@@ -727,19 +762,22 @@ export class TicketV2 {
           .on_click(() => exec("open", [l.url])).child(l.label)))))
       .when(Boolean(short), (el) => el.child(div().id("ask-short").truncate().text_size(12).text_color(t.muted).child(short)))
       .when(strip.length > 0, (el) => el.child(div().id("chat-strip").child(stripEl())));
-    const headerEl = v_flex().id("ticket-header").flex_none().child(topEl).child(headEl);
-    const chatEl = lead ? this.leadChat(page, ticket, t, now, { flow: flowEls, bar: barEl, mono })
+    const rvHead = rt && v_flex().id("ticket-head").flex_none().gap(8).px(20).pt(12).pb(10).border_b(1).border_color(t.border)
+      .child(RV.headTitle(rc)).child(RV.headChips(rc, openBudget)).child(div().id("chat-strip").child(RV.headStrip(rc)));
+    const headerEl = v_flex().id("ticket-header").flex_none().child(topEl).child(rt ? rvHead : headEl);
+    const chatEl = rt ? this.chat.render(ticket, s, cx, true, { open, folded: open && !panel }, { flow: rflow, head: rhead, bar: () => null, key: rkey })
+      : lead ? this.leadChat(page, ticket, t, now, { flow: flowEls, bar: barEl, mono })
       : this.chat.render(ticket, s, cx, true, { open, folded: open && !panel }, { flow: flowEls, bar: barEl, key: flowKey });
     const shell = v_flex().id("chat-shell").flex_1().min_h(0)
         .child(h_flex().id("turn-banner").flex_none().gap(8).px(20).py(7).items_center().border_b(1).border_color(t.border).text_size(12.5)
-          .child(div().size(8).flex_none().rounded_full().bg(kind === "parked" ? t.blocked : banner.tone === "ask" ? askC : banner.tone === "work" ? t.accent : kind === "merged" || ticket.state === "merged" ? t.done : t.dim))
-          .child(div().flex_none().font_semibold().text_color(t.foreground).child(banner.text.split(" · ")[0]))
-          .child(div().flex_1().min_w_0().truncate().text_color(t.muted).child(banner.text.split(" · ").slice(1).join(" · "))))
+          .child(div().size(8).flex_none().rounded_full().bg(rb ? (rb.tone === "ask" ? askC : rb.tone === "work" ? t.accent : t.dim) : kind === "parked" ? t.blocked : banner.tone === "ask" ? askC : banner.tone === "work" ? t.accent : kind === "merged" || ticket.state === "merged" ? t.done : t.dim))
+          .child(div().flex_none().font_semibold().text_color(t.foreground).child(rb ? rb.head : banner.text.split(" · ")[0]))
+          .child(div().flex_1().min_w_0().truncate().text_color(t.muted).child(rb ? rb.rest : banner.text.split(" · ").slice(1).join(" · "))))
         .child(h_flex().id("chat-view").flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_size_change((size, cx) => { const w = Math.round(size.width); if (w !== this.chatW) { this.chatW = w; cx.notify(); } })
         .child(v_flex().flex_1().min_w_0().h_full()
           .child(div().flex_1().min_h(0).child(chatEl)))
-        .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC, lanes, grouped, picked, prs, extra, rules, started, sections, files, lead: leadInfo }))));
+        .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC, lanes, grouped, picked, prs, extra, rules, started, sections, files, lead: leadInfo, rv: rt ? { c: rc, bp, intake: files["INTENT.md"], openBudget } : null }))));
     // The dock (lib/dock.js) opens beside the page from the header: every file of the ticket, its diff.
     const body = this.dock.open ? h_resizable("ticket-dock").flex_1().min_h(0)
       .child(resizable_panel().child(shell))
@@ -763,7 +801,8 @@ export class TicketV2 {
   // the journal's last events. What it says is lib/ticketchat.js chatPanel's.
   panelView(page, ticket, s, d, t, mono, now, run) {
     const p = chatPanel({ ticket, diff: d, memory: this.memory?.id === ticket.id ? this.memory : null, daemon: s.source === "daemon" || s.source === "fixture", now, events: 12 });
-    const tab = runTab(page.runTab);
+    const rv = run.rv; // a peer review's tabs and budget card (review.js)
+    const tab = rv ? reviewTab(page.runTab) : runTab(page.runTab);
     const tone = (k) => ({ ok: t.done, bad: t.ansi1, warn: t.blocked, ask: t.blocked, accent: t.accent, dim: t.dim })[k] ?? t.muted;
     const label = (text, right) => h_flex().gap(8).items_center().text_size(11).text_color(t.dim)
       .child(div().flex_1().child(text.toUpperCase())).when(Boolean(right), (el) => el.child(div().text_size(11.5).text_color(t.muted).child(right)));
@@ -830,6 +869,12 @@ export class TicketV2 {
       },
       changes: () => changesTab({ t, mono, ticket, p, rules: this.rules, readyCount: readyCount(ticket), prs: () => section("run-prs", label("Pull requests", run.prs.length > 1 ? String(run.prs.length) : ""), ...run.extra.pr()), askC: run.askC }),
     };
+    if (rv) Object.assign(panes, {
+      blueprint: () => RV.stagesTab(rv.c, rv.bp),
+      brief: () => RV.prTab(rv.c, rv.intake),
+      findings: () => RV.findingsTab(rv.c),
+      changes: () => RV.changesTabRv(rv.c, d, (path, cx2) => { showFile(ticket, path); cx2.notify(); }),
+    });
     // The pinned budget card (ticket redesign 25), above the tabs: the bar, the counts, and on click where it went and the real limits.
     const bud = budgetBar(ticket);
     const budC = bud && (bud.level === "out" ? t.blocked : bud.level === "warn" ? t.working : t.accent);
@@ -867,9 +912,10 @@ export class TicketV2 {
     // The page's mouse-down focuses the page, which would take focus from the chat's message box.
     return v_flex().id("chat-panel").w(PANEL_W).flex_none().h_full().border_l(1).border_color(t.border).bg(t.surface)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .when(Boolean(bud), (el) => el.child(budCard()))
+      .when(Boolean(bud) && !rv, (el) => el.child(budCard()))
+      .when(Boolean(rv), (el) => el.child(RV.budgetCard(rv.c, this.budOpen, (cx2) => { this.budOpen = !this.budOpen; cx2.notify(); }) ?? div()))
       .child(h_flex().id("run-tabs").flex_none().px(8).pt(8).gap(0).items_center().border_b(1).border_color(t.border).text_size(12)
-        .children(RUN_TABS.map((x) => div().id(`run-tab-${x.id}`).flex_none().whitespace_nowrap().px(6).py(5).cursor_pointer().border_b(2)
+        .children((rv ? REVIEW_RUN_TABS : RUN_TABS).map((x) => div().id(`run-tab-${x.id}`).flex_none().whitespace_nowrap().px(6).py(5).cursor_pointer().border_b(2)
           .border_color(x.id === tab.id ? t.accent : t.surface).text_color(x.id === tab.id ? t.foreground : t.muted)
           .hover((st) => st.text_color(t.foreground)).on_click((_e, cx) => { page.runTab = x.id; cx.notify(); }).child(x.title)))
         .child(div().flex_1())
