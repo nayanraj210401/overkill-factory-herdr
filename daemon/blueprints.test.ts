@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setRepo, setWork } from "./db.ts";
@@ -74,4 +74,12 @@ test("a pending maintainer request's changed blueprint shows as a draft; an unch
   expect(buildBlueprints(db, repo).blueprints.find((b) => b.name === "chore")!.stages.map((s) => s.id)).toContain("verify");
   writeFileSync(chore, "name: chore\nstart: nope\nstages:\n  a: { agent: builder, nxt: [] }\n");
   expect(buildBlueprints(db, repo).drafts.find((d) => d.name === "chore")!.error).toContain("unknown key");
+});
+
+test("a stage's label and irreversible reach blueprints.json; stages without them read null and false", () => {
+  const repo = mkdtempSync(join(tmpdir(), "bp-label-"));
+  mkdirSync(join(repo, ".factory", "blueprints"), { recursive: true });
+  writeFileSync(join(repo, ".factory", "blueprints", "ship.yaml"), "name: ship\nstart: build\nstages:\n  build: { agent: builder, next: [publish] }\n  publish: { gate: human, label: Publish v1.8.0, irreversible: true, next: [end] }\n");
+  const b = buildBlueprints(null, repo).blueprints[0] as any;
+  expect(b.stages.map((s: any) => [s.id, s.label, s.irreversible])).toEqual([["build", null, false], ["publish", "Publish v1.8.0", true]]);
 });

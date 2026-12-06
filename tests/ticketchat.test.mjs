@@ -593,3 +593,21 @@ test("Your move: nothing for the person means no card", () => {
   for (const state of ["running", "queued", "merged", "closed", "paused"]) assert.equal(yourMove({ id: 1, state }), null, state);
   assert.equal(yourMove(null), null);
 });
+
+test("Your move: the end step's label and name come from the blueprint; no PR step means no PR wording", () => {
+  const st = (id, extra = {}) => ({ id, runs: 0, next: [], ...extra });
+  const bp = { start: "build", stages: [st("build", { next: ["publish"] }), st("publish", { gate: "human", label: "Publish v1.8.0", next: ["end"] })] };
+  const m = yourMove({ id: 1, state: "ready", pr: 5, repos: [] }, { blueprint: bp });
+  assert.equal(m.title, "publish is ready for you");
+  assert.doesNotMatch(`${m.title} ${m.reason}`, /PR|merge/i);
+  assert.ok(m.buttons.some((b) => b.id === "accept" && b.label === "Publish v1.8.0"));
+  assert.ok(!m.buttons.some((b) => b.id === "merge"));
+  const plain = yourMove({ id: 1, state: "ready" }, { blueprint: { start: "a", stages: [st("a", { next: ["end"] })] } });
+  assert.equal(plain.title, "a is ready for you");
+  assert.equal(plain.buttons.find((b) => b.id === "accept").label, "Accept");
+  const withPr = yourMove({ id: 1, state: "ready", pr: 5, repos: [] }, { blueprint: { start: "pr", stages: [st("pr", { gate: "human", next: ["end"] })] } });
+  assert.match(withPr.title, /PR is ready/);
+  assert.ok(withPr.buttons.some((b) => b.id === "merge"));
+  // no blueprint: today's wording
+  assert.match(yourMove({ id: 1, state: "ready", pr: 5, repos: [] }).title, /PR is ready/);
+});

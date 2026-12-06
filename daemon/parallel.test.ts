@@ -143,3 +143,12 @@ test("forcing a ticket to a branch starts its whole group", () => {
   expect(ticket().stage).toBe("checks");
   expect(openSessions()).toEqual(["holdout", "review"]);
 });
+
+test("validation: label is text and irreversible is a boolean; a stage without them is as before", () => {
+  const errs = (stages: string) => validateFile("blueprints/x.yaml", `name: x\nstart: a\nstages:\n${stages}`);
+  expect(errs("  a: { agent: builder, next: [p] }\n  p: { gate: human, label: Publish v1.8.0, irreversible: true, next: [end] }\n")).toEqual([]);
+  expect(errs("  a: { agent: builder, label: 3 }\n")).toContain("stages.a.label: expected text, got number");
+  expect(errs("  a: { agent: builder, irreversible: yes please }\n").join()).toMatch(/stages\.a\.irreversible/);
+  expect(errs('  a: { agent: builder, label: "  " }\n').join()).toMatch(/stages\.a\.label: text for the page/);
+  expect(errs("  a: { parallel: [b, c], label: Checks, next: [end] }\n  b: { agent: x }\n  c: { agent: y }\n")).toEqual([]);
+});
