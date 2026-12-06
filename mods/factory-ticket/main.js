@@ -52,7 +52,7 @@ export default class FactoryTicket extends View {
     this.at = state().at;
     cx.spawn(async (cx) => {
       const dir = `${root()}/tickets/${id}`;
-      for (const name of ["STATUS.md", ...TICKET_TABS.map((t) => t.file), ...(v2UI(status()) ? V2_FILES : []), ...(leadOn(status()) ? ["LEAD.md"] : [])]) this.files[name] = await readTextFile(`${dir}/${name}`);
+      for (const name of ["STATUS.md", ...TICKET_TABS.map((t) => t.file), ...(v2UI(status()) ? V2_FILES : []), ...(leadOn(status()) ? ["LEAD.md"] : []), ...(v2UI(status()) && status()?.tickets?.find((x) => x.id === id)?.round?.n ? [`REVIEW-ROUND-${status().tickets.find((x) => x.id === id).round.n}.md`] : [])]) this.files[name] = await readTextFile(`${dir}/${name}`);
       if (this.id === id) cx.notify();
     });
   }
