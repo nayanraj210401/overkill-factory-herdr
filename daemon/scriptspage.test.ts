@@ -148,3 +148,28 @@ test("factory script live: goes live and records a promote by the person; refuse
   expect(() => run("script", "live", "old")).toThrow(/archived/);
   expect(() => run("script", "live", "nope")).toThrow(/no script/);
 });
+
+test("the page carries each script's scripter cost, its params and output, and the scripter's jobs", () => {
+  const { db, home } = fixture();
+  writeFileSync(join(home, "scripts", "fn"), "#!/usr/bin/env bash\n# factory-script\n# name: fn\n# description: a function\n# effects: read\n# params: ticket: the ticket number; repo: owner/name\n# output: one line\necho hi\n");
+  chmodSync(join(home, "scripts", "fn"), 0o755);
+  const job = (kind: string, name: string, status: string, ti: number, to: number, usd: number | null, runs: number, at: string, result: string | null) => {
+    const id = Number(db.query("INSERT INTO script_jobs (kind, name, scope, spec, status, tokens_in, tokens_out, usd, runs, created_at, done_at, result) VALUES (?, ?, 'global', '{}', ?, ?, ?, ?, ?, ?, ?, ?)").run(kind, name, status, ti, to, usd, runs, at, status === "done" || status === "failed" ? at : null, result).lastInsertRowid);
+    if (runs) db.query("INSERT INTO script_job_runs (job, at, model, tokens_in, tokens_out, usd, outcome) VALUES (?, ?, 'm', ?, ?, ?, 'ok')").run(id, at, ti, to, usd);
+  };
+  job("build", "fn", "done", 40000, 8000, 0.5, 1, "2026-12-01T00:00:00Z", "wrote fn");
+  job("fix", "fn", "done", 10000, 2000, 0.1, 1, "2026-12-03T00:00:00Z", "fixed fn");
+  job("build", "other", "held", 0, 0, null, 0, "2026-12-05T00:00:00Z", "budget.scripts is spent for today");
+  job("build", "old-one", "done", 99999, 1, null, 1, "2026-09-01T00:00:00Z", "old");
+  const page = scriptsPage(db, { now: NOW });
+  expect(validateScriptsPage(page)).toEqual([]);
+  const fn = page.scripts.find((s) => s.name === "fn")!;
+  expect(fn.cost).toEqual({ build: { input: 40000, output: 8000, usd: 0.5, runs: 1 }, fix: { input: 10000, output: 2000, usd: 0.1, runs: 1 }, total_tokens: 60000 });
+  expect(fn.params).toEqual([{ name: "ticket", meaning: "the ticket number" }, { name: "repo", meaning: "owner/name" }]);
+  expect(fn.output).toBe("one line");
+  const lint = page.scripts.find((s) => s.name === "lint")!;
+  expect(lint.cost).toEqual({ build: { input: 0, output: 0, usd: null, runs: 0 }, fix: { input: 0, output: 0, usd: null, runs: 0 }, total_tokens: 0 });
+  expect([lint.params, lint.output]).toEqual([null, null]);
+  expect(page.jobs.map((j) => [j.name, j.status])).toEqual([["other", "held"], ["old-one", "done"], ["fn", "done"], ["fn", "done"]]);
+  expect(page.totals.build_tokens_30d).toBe(48000); // build runs in the last 30 days only
+});

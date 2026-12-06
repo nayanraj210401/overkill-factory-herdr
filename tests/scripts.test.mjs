@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateScriptsPage, autoCreateLine, headerTiles, budgetView, libraryGroups, libraryOrder, dailyBars, detailView, candidateRows, decisionRows, scriptButtons, kb } from "../lib/scripts.js";
+import { validateScriptsPage, autoCreateLine, headerTiles, budgetView, libraryGroups, libraryOrder, dailyBars, detailView, candidateRows, decisionRows, scriptButtons, kb, payBackRuns, costView, functionView, jobRows, SCRIPTER_NOTE } from "../lib/scripts.js";
 
 const doc = JSON.parse(readFileSync(new URL("../fixtures/acme-api/scripts.json", import.meta.url), "utf8"));
 const by = (n) => doc.scripts.find((s) => s.name === n);
@@ -132,4 +132,52 @@ test("decisions: newest first; an open Overwatch question links to Overwatch", (
 
 test("kb formats MB, null and negatives", () => {
   assert.deepEqual([kb(0.5), kb(2048), kb(null), kb(-1536)], ["0.5 KB", "2 MB", "–", "−1.5 MB"]);
+});
+
+test("validate: the new fields (cost, params, output, jobs, build_tokens_30d) are accepted and bad ones rejected", () => {
+  const bad = (f) => { const d = structuredClone(doc); f(d); return validateScriptsPage(d).join("\n"); };
+  assert.match(bad((d) => { delete d.scripts[0].cost; }), /scripts\[0\]\.cost/);
+  assert.match(bad((d) => { d.scripts[0].cost.build.input = "5"; }), /cost/);
+  assert.match(bad((d) => { d.scripts[0].params = [{ name: 1 }]; }), /params/);
+  assert.match(bad((d) => { d.scripts[0].output = 5; }), /output/);
+  assert.match(bad((d) => { delete d.jobs; }), /jobs: needs a list/);
+  assert.match(bad((d) => { d.jobs[0].status = "paused"; }), /jobs\[0\]/);
+  assert.match(bad((d) => { d.jobs[0].tokens_in = null; }), /jobs\[0\]/);
+  assert.match(bad((d) => { delete d.totals.build_tokens_30d; }), /build_tokens_30d/);
+  assert.equal(bad((d) => { d.scripts[0].params = null; d.scripts[0].output = null; d.jobs[0].usd = null; d.scripts[0].cost.build.usd = null; }), "");
+  assert.deepEqual(new Set(doc.jobs.map((j) => j.status)), new Set(["queued", "running", "held", "done", "failed"]));
+});
+
+test("pay-back: the scripter's tokens over what one run keeps out of the context, 1 KB = 250 tokens", () => {
+  // ticket-context: 48k spent; 5120 KB over 184 runs = 27.83 KB = 6957 tokens a run; 48000 / 6957 = 6.9 -> 7
+  assert.equal(payBackRuns(by("ticket-context")), 7);
+  assert.equal(payBackRuns({ cost: { total_tokens: 1000 }, runs: 1, output_saved_kb: 4 }), 1);
+  assert.equal(payBackRuns({ cost: { total_tokens: 1001 }, runs: 1, output_saved_kb: 4 }), 2);
+  for (const s of [{ ...by("ticket-context"), output_saved_kb: null }, { ...by("ticket-context"), output_saved_kb: -3 }, { ...by("ticket-context"), runs: 0 }, { ...by("ticket-context"), cost: { total_tokens: 0 } }]) assert.equal(payBackRuns(s), null);
+  assert.match(costView(by("ticket-context")).payback, /^Pays back after ≈7 runs: ≈6\.96k|^Pays back after ≈7 runs: ≈7k/);
+  assert.equal(costView(by("worktree-state")).payback, "");
+});
+
+test("function and cost cards", () => {
+  assert.equal(functionView(by("ticket-context")).signature, "ticket-context(issue) -> the issue, its comments, linked PRs and commits as one short answer");
+  assert.equal(functionView(by("test-changed")).none, true);
+  assert.equal(functionView(by("worktree-state")), null);
+  const c = costView(by("test-changed"));
+  assert.deepEqual(c.lines, ["Built for 38k tokens ($0.48)", "Fixed once for 24k tokens ($0.31)"]);
+  assert.equal(c.total, "Total 62k tokens ($0.79)");
+  assert.equal(costView(by("ticket-context")).lines.length, 1);
+  assert.match(costView({ ...by("ticket-context"), cost: { build: { input: 0, output: 0, usd: null, runs: 0 }, fix: { input: 0, output: 0, usd: null, runs: 0 }, total_tokens: 0 } }).empty, /No scripter job/);
+});
+
+test("scripter jobs: running, queued, held, failed, done; the buttons only ask the maintainer", () => {
+  const rows = jobRows(doc.jobs, NOW);
+  assert.deepEqual(rows.map((r) => r.status), ["running", "queued", "held", "failed", "done", "done", "done", "done"]);
+  assert.equal(rows.find((r) => r.status === "held").line, "budget.scripts has nothing left");
+  assert.match(rows.find((r) => r.status === "failed").line, /^failed: the script printed more than it replaced/);
+  assert.equal(rows[0].spend, "129k tokens ($1.10)");
+  assert.deepEqual(rows.filter((r) => r.buttons.length).map((r) => r.status), ["queued", "held"]);
+  const [run, cancel] = rows[1].buttons;
+  assert.deepEqual(run.ask.args, ["ask", "maintainer", "Run the scripter's job #11 (fix pr-checks) now: run factory scripter run 11", "--why", "Asked from the Scripts page"]);
+  assert.deepEqual(cancel.ask.args.slice(0, 3), ["ask", "maintainer", "Cancel the scripter's job #11 (fix pr-checks): run factory scripter cancel 11"]);
+  assert.match(SCRIPTER_NOTE, /Every token it spends is script cost/);
 });

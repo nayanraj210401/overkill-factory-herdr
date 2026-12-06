@@ -11,7 +11,8 @@
       42,
       48.1
     ],
-    "candidates": 3
+    "candidates": 3,
+    "build_tokens_30d": 309000
   },
   "budget": {
     "limit": {
@@ -66,8 +67,19 @@
       "problems": [],
       "errors": 1,
       "cost": {
-        "input": 90000,
-        "output": 8000
+        "build": {
+          "input": 41000,
+          "output": 7000,
+          "usd": 0.62,
+          "runs": 1
+        },
+        "fix": {
+          "input": 0,
+          "output": 0,
+          "usd": null,
+          "runs": 0
+        },
+        "total_tokens": 48000
       },
       "source_cut": 0,
       "recent_runs": [
@@ -309,7 +321,14 @@
           }
         ]
       },
-      "source": "#!/usr/bin/env bash\n# factory-script\n# name: ticket-context\n# description: An issue's body\n# effects: read\nset -euo pipefail\n# ...\n"
+      "source": "#!/usr/bin/env bash\n# factory-script\n# name: ticket-context\n# description: An issue's body\n# effects: read\nset -euo pipefail\n# ...\n",
+      "params": [
+        {
+          "name": "issue",
+          "meaning": "the issue number"
+        }
+      ],
+      "output": "the issue, its comments, linked PRs and commits as one short answer"
     },
     {
       "effects": "read",
@@ -321,8 +340,19 @@
       "problems": [],
       "errors": 2,
       "cost": {
-        "input": 90000,
-        "output": 8000
+        "build": {
+          "input": 52000,
+          "output": 8000,
+          "usd": 0.74,
+          "runs": 1
+        },
+        "fix": {
+          "input": 0,
+          "output": 0,
+          "usd": null,
+          "runs": 0
+        },
+        "total_tokens": 60000
       },
       "source_cut": 0,
       "recent_runs": [
@@ -545,7 +575,14 @@
           }
         ]
       },
-      "source": "#!/usr/bin/env bash\n# factory-script\n# name: pr-checks\n# description: Failed checks\n# effects: read\nset -euo pipefail\n# ...\n"
+      "source": "#!/usr/bin/env bash\n# factory-script\n# name: pr-checks\n# description: Failed checks\n# effects: read\nset -euo pipefail\n# ...\n",
+      "params": [
+        {
+          "name": "pr",
+          "meaning": "the PR number"
+        }
+      ],
+      "output": "each failed check with its first failing lines"
     },
     {
       "effects": "read",
@@ -557,8 +594,19 @@
       "problems": [],
       "errors": 1,
       "cost": {
-        "input": 90000,
-        "output": 8000
+        "build": {
+          "input": 33000,
+          "output": 5000,
+          "usd": 0.48,
+          "runs": 1
+        },
+        "fix": {
+          "input": 21000,
+          "output": 3000,
+          "usd": 0.31,
+          "runs": 1
+        },
+        "total_tokens": 62000
       },
       "source_cut": 0,
       "recent_runs": [
@@ -781,7 +829,9 @@
           }
         ]
       },
-      "source": "#!/usr/bin/env bash\n# factory-script\n# name: test-changed\n# description: Changed tests\n# effects: read\nset -euo pipefail\n# ...\n"
+      "source": "#!/usr/bin/env bash\n# factory-script\n# name: test-changed\n# description: Changed tests\n# effects: read\nset -euo pipefail\n# ...\n",
+      "params": [],
+      "output": "pass or fail per test file that covers the branch's changes"
     },
     {
       "effects": "read",
@@ -793,8 +843,19 @@
       "problems": [],
       "errors": 0,
       "cost": {
-        "input": 90000,
-        "output": 8000
+        "build": {
+          "input": 120000,
+          "output": 9000,
+          "usd": 1.1,
+          "runs": 0
+        },
+        "fix": {
+          "input": 0,
+          "output": 0,
+          "usd": null,
+          "runs": 0
+        },
+        "total_tokens": 129000
       },
       "source_cut": 0,
       "recent_runs": [
@@ -1029,7 +1090,9 @@
           }
         ]
       },
-      "source": "#!/usr/bin/env bash\n# factory-script\n# name: worktree-state\n# description: State\n# effects: read\nset -euo pipefail\n# ...\n"
+      "source": "#!/usr/bin/env bash\n# factory-script\n# name: worktree-state\n# description: State\n# effects: read\nset -euo pipefail\n# ...\n",
+      "params": null,
+      "output": null
     },
     {
       "effects": "read",
@@ -1041,8 +1104,19 @@
       "problems": [],
       "errors": 0,
       "cost": {
-        "input": 90000,
-        "output": 8000
+        "build": {
+          "input": 30000,
+          "output": 4000,
+          "usd": 0.44,
+          "runs": 1
+        },
+        "fix": {
+          "input": 0,
+          "output": 0,
+          "usd": null,
+          "runs": 0
+        },
+        "total_tokens": 34000
       },
       "source_cut": 0,
       "recent_runs": [],
@@ -1234,7 +1308,14 @@
           }
         ]
       },
-      "source": "#!/usr/bin/env bash\n# factory-script\n# name: lint-explain\n# description: Lint\n# effects: read\nset -euo pipefail\n# ...\n"
+      "source": "#!/usr/bin/env bash\n# factory-script\n# name: lint-explain\n# description: Lint\n# effects: read\nset -euo pipefail\n# ...\n",
+      "params": [
+        {
+          "name": "file",
+          "meaning": "the file to lint"
+        }
+      ],
+      "output": "lint problems for the file, each with its rule explained"
     }
   ],
   "candidates": [
@@ -1289,6 +1370,128 @@
       "state": "new",
       "dependent": true,
       "request": null
+    }
+  ],
+  "jobs": [
+    {
+      "id": 11,
+      "kind": "fix",
+      "name": "pr-checks",
+      "scope": "global",
+      "status": "queued",
+      "why": "its answer was cut at the first failing log; the learner wants the first 20 lines",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "usd": null,
+      "runs": 0,
+      "started_at": null,
+      "done_at": null,
+      "result": null
+    },
+    {
+      "id": 10,
+      "kind": "build",
+      "name": "pr-comments",
+      "scope": "global",
+      "status": "held",
+      "why": "three tickets read PR review comments with the same three calls",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "usd": null,
+      "runs": 0,
+      "started_at": null,
+      "done_at": null,
+      "result": "budget.scripts is spent for today (2000000/2000000 in, 100000/100000 out)"
+    },
+    {
+      "id": 9,
+      "kind": "build",
+      "name": "worktree-state",
+      "scope": "global",
+      "status": "running",
+      "why": "the learner's spec: branch, last commits and changed files in one block",
+      "tokens_in": 120000,
+      "tokens_out": 9000,
+      "usd": 1.1,
+      "runs": 1,
+      "started_at": "2026-12-06T08:40:00Z",
+      "done_at": null,
+      "result": null
+    },
+    {
+      "id": 8,
+      "kind": "build",
+      "name": "ci-summary",
+      "scope": "repo",
+      "status": "failed",
+      "why": "repeated gh run view calls across tickets",
+      "tokens_in": 38000,
+      "tokens_out": 6000,
+      "usd": 0.58,
+      "runs": 2,
+      "started_at": "2026-12-05T14:02:00Z",
+      "done_at": "2026-12-05T14:21:00Z",
+      "result": "the script printed more than it replaced (9.1 KB against 3.4 KB)"
+    },
+    {
+      "id": 7,
+      "kind": "fix",
+      "name": "test-changed",
+      "scope": "repo",
+      "status": "done",
+      "why": "exit 1 in 3 of its last 5 runs: a missing package.json made it fail",
+      "tokens_in": 21000,
+      "tokens_out": 3000,
+      "usd": 0.31,
+      "runs": 1,
+      "started_at": "2026-12-03T10:10:00Z",
+      "done_at": "2026-12-03T10:16:00Z",
+      "result": "fixed: it now exits 0 with 'no tests' when there is no package.json (test-changed)"
+    },
+    {
+      "id": 6,
+      "kind": "build",
+      "name": "test-changed",
+      "scope": "repo",
+      "status": "done",
+      "why": "8 tickets ran git diff then bun test",
+      "tokens_in": 33000,
+      "tokens_out": 5000,
+      "usd": 0.48,
+      "runs": 1,
+      "started_at": "2026-11-26T09:00:00Z",
+      "done_at": "2026-11-26T09:08:00Z",
+      "result": "wrote test-changed (repo script, read-only, 11 lines)"
+    },
+    {
+      "id": 5,
+      "kind": "build",
+      "name": "pr-checks",
+      "scope": "global",
+      "status": "done",
+      "why": "12 tickets read PR checks then the failed log",
+      "tokens_in": 52000,
+      "tokens_out": 8000,
+      "usd": 0.74,
+      "runs": 1,
+      "started_at": "2026-11-12T13:00:00Z",
+      "done_at": "2026-11-12T13:12:00Z",
+      "result": "wrote pr-checks (global script, read-only)"
+    },
+    {
+      "id": 4,
+      "kind": "build",
+      "name": "ticket-context",
+      "scope": "global",
+      "status": "done",
+      "why": "30 tickets read an issue with its comments, PRs and commits",
+      "tokens_in": 41000,
+      "tokens_out": 7000,
+      "usd": 0.62,
+      "runs": 1,
+      "started_at": "2026-11-05T11:00:00Z",
+      "done_at": "2026-11-05T11:09:00Z",
+      "result": "wrote ticket-context (global script, read-only)"
     }
   ],
   "decisions": [
