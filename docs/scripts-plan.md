@@ -231,7 +231,7 @@ One feature per sub-agent. Each slice ends with its tests and `scripts/check.sh`
 5. **Measuring.** **Built** (`scriptStats` in `daemon/scriptstats.ts`, `script_listings` written at session start and handoff, `callRuns` shared with `batchCandidates`, `factory script stats`; cost stays null until slice 7).
    - `factory script stats`: calls saved, output saved, misses, adoption, cost.
    - Done when: the numbers on fixture transcripts match a hand count.
-6. **The learner.**
+6. **The learner.** **Built** (`parseVerdicts` and `applyVerdict` in `daemon/learner.ts`: digest `scripts` and `budget`, verdicts to `script_decisions`, `promote`/`archive` change state, `build`/`fix`/archive go to the maintainer, `ask`, write builds and over-budget builds go to Overwatch; the `scripts.*` thresholds in config).
    - Digest `scripts` and `budget`.
    - The verdict format and parser.
    - Applying `keep`, `promote` and `archive`; filing `build` and `fix`; `ask` → Overwatch.

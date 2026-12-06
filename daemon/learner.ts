@@ -20,6 +20,10 @@ import { pinModel } from "./models.ts";
 import { reviewDigest } from "./review-outcomes.ts";
 import { parseTokens } from "../lib/model.js";
 import { batchCandidates, toolStats } from "./toolcalls.ts";
+import { readAccount } from "./account.ts";
+import { listScripts, scriptsConfig, type ScriptsSettings } from "./scripts.ts";
+import { badSkillName } from "./skills.ts";
+import { scriptStats } from "./scriptstats.ts";
 
 export const PROMOTE_AFTER = 30;
 const TARGET = "cost_per_pr";
@@ -66,8 +70,8 @@ function filed(db: Database, key: string, ever = false) {
   return !!t && (ever || !FINISHED.includes(t.state));
 }
 
-function file(db: Database, o: { keys: string[]; text: string; evidence: string; slug: string; run: Run; now: string }) {
-  const r = ask(db, { to: "maintainer", text: o.text, why: o.evidence, from: "learner", slug: o.slug, run: o.run, now: o.now });
+function file(db: Database, o: { keys: string[]; text: string; evidence: string; slug: string; run: Run; now: string; to?: string }) {
+  const r = ask(db, { to: o.to ?? "maintainer", text: o.text, why: o.evidence, from: "learner", slug: o.slug, run: o.run, now: o.now });
   for (const k of o.keys) setMeta(db, `learner:${k}`, `note:${r.ask.id}`);
   return { id: r.ask.id, title: r.ask.text };
 }
@@ -230,13 +234,42 @@ export type Digest = {
   // Tool calls (toolcalls.ts): totals and where they went, calls made again and again, the biggest outputs,
   // and runs of calls several tickets made that one script could do (batch_candidates).
   tools: ReturnType<typeof toolStats> & { per_ticket: number | null; batch_candidates: ReturnType<typeof batchCandidates> };
+  // Factory scripts (scriptstats.ts) with the numbers a verdict needs; empty when scripts.enabled is off.
+  scripts: DigestScript[];
+  // budget.learning today: the cap, what learning spent, what is left (null: no cap). Slice 7 splits the spending.
+  budget: { limit: { input: number | null; output: number | null } | null; spent: Tokens; left: { input: number | null; output: number | null } | null };
 };
+export type DigestScript = { name: string; scope: string; state: string; runs: number; error_rate: number | null; calls_saved: number; output_saved_kb: number | null; misses: number; adoption: number | null; tickets_since_trial: number; effects: string | null };
+
+// Tickets that finished since the script's trial began (its state row, else its first run); 0 before either.
+function ticketsSince(db: Database, name: string, scope: string): number {
+  const t = (db.query("SELECT trial_at FROM script_state WHERE script = ? AND scope = ?").get(name, scope) as { trial_at: string | null } | null)?.trial_at
+    ?? (db.query("SELECT MIN(at) AS at FROM script_runs WHERE script = ? AND scope = ?").get(name, scope) as { at: string | null }).at;
+  return t ? (db.query("SELECT COUNT(*) AS n FROM tickets WHERE state IN ('merged', 'closed') AND blueprint != 'factory' AND updated_at >= ?").get(t) as { n: number }).n : 0;
+}
+
+// JSON has no Infinity: an unlimited side is null.
+const side = (n: number) => (Number.isFinite(n) ? Math.round(n) : null);
+export function learningBudget(db: Database, repo: string, now: Date): Digest["budget"] {
+  const cap = learningCap(repo), spent = learningSpent(db, now);
+  return {
+    limit: cap && { input: side(cap.input), output: side(cap.output) },
+    spent: { input: Math.round(spent.input), output: Math.round(spent.output) },
+    left: cap && { input: side(Math.max(0, cap.input - spent.input)), output: side(Math.max(0, cap.output - spent.output)) },
+  };
+}
 
 const round = (v: number | null) => (v == null ? null : +v.toFixed(3));
 
 // The compact view of the factory's history the learner reads, all from SQLite.
-export function learnerDigest(db: Database, repo: string): Digest {
+export function learnerDigest(db: Database, repo: string, now = new Date()): Digest {
   const learn = learnOf(repo);
+  const cfg = scriptsConfig(readFactory(repo), readAccount());
+  const stats = cfg.enabled ? scriptStats(db, { repo, now: now.toISOString() }).scripts : [];
+  const effects = new Map(listScripts({ repo, all: true }).map((s) => [`${s.scope}/${s.name}`, s.effects ?? null]));
+  const scripts: DigestScript[] = stats.map((s) => ({ name: s.name, scope: s.scope, state: s.state, runs: s.runs, error_rate: s.runs ? round(s.errors / s.runs) : null, calls_saved: s.calls_saved, output_saved_kb: s.output_saved_kb, misses: s.misses, adoption: s.adoption, tickets_since_trial: ticketsSince(db, s.name, s.scope), effects: effects.get(`${s.scope}/${s.name}`) ?? null }));
+  // A run a (non-archived) script already replaces is not a candidate any more.
+  const replaced = new Set(listScripts({ repo }).map((s) => s.replaces.join(" > ")).filter(Boolean));
   const target = learn.target ?? TARGET;
   const every = learn.review_every ?? REVIEW_EVERY;
   const rows = (db.query(`SELECT id, state, settings, reverted_by FROM tickets WHERE state IN ('merged', 'closed') AND blueprint != 'factory' ORDER BY id DESC LIMIT ?`)
@@ -293,18 +326,28 @@ export function learnerDigest(db: Database, repo: string): Digest {
     tools: (() => {
       const s = toolStats(db, null);
       const n = (db.query("SELECT COUNT(DISTINCT ticket) AS n FROM tool_calls").get() as { n: number }).n;
-      return { ...s, per_ticket: n ? +(s.calls / n).toFixed(1) : null, batch_candidates: batchCandidates(db) };
+      return { ...s, per_ticket: n ? +(s.calls / n).toFixed(1) : null, batch_candidates: batchCandidates(db).filter((c) => !replaced.has(c.run.join(" > "))) };
     })(),
+    scripts, budget: learningBudget(db, repo, now),
   };
 }
 
 // ---- the call and its answer ----
+
+const VERDICTS = ["build", "keep", "fix", "promote", "archive", "ask"] as const;
+type Verdict = (typeof VERDICTS)[number];
+const MAX_VERDICTS = 20;
 
 const FORMAT = [
   "Answer in exactly this format and nothing else. For each change you propose, two lines:",
   "PROPOSAL: <the change, in one sentence>",
   "WHY: <the evidence from the digest, in one line: the metric, before and after, the ticket count, the override or lesson id>",
   `At most ${MAX_PROPOSALS} proposals. When nothing is worth proposing, answer with the single line NONE.`,
+  "Scripts: for each script, and for each batch candidate worth building, one block (any number, besides the proposals):",
+  `SCRIPT: <${VERDICTS.join(" | ")}> <name>`,
+  "WHY: <the numbers behind it, in one line>",
+  "For build, also: LEVEL: repo|global, REPLACES: <the run, calls joined by \" > \">, ARGS: <arguments>, PRINTS: <the one answer it prints>, SAVING: <calls and output saved>, EFFECTS: read|write.",
+  "For ask, also: QUESTION: <what the person decides>.",
 ];
 
 export const learnerPrompt = (role: string, d: Digest) => [role.trim(), "", ...FORMAT, "", "The digest (JSON):", JSON.stringify(d)].join("\n");
@@ -330,6 +373,39 @@ export function parseProposals(out: string): LearnerProposal[] | null {
   return none ? [] : null;
 }
 
+export type ScriptVerdict = { verdict: Verdict; name: string; why: string; question: string; spec: Partial<Record<"level" | "replaces" | "args" | "prints" | "saving" | "effects", string>> };
+const FIELDS = ["why", "question", "level", "replaces", "args", "prints", "saving", "effects"] as const;
+
+// SCRIPT: <verdict> <name> blocks, each with a WHY line (and the spec fields a build needs, the QUESTION an ask needs).
+// A block that is missing something, names no known verdict or a bad name, is malformed: skipped and counted.
+export function parseVerdicts(out: string): { verdicts: ScriptVerdict[]; malformed: number } {
+  const lines = out.split("\n").map((l) => l.trim().replace(/^[-*>\s`]+/, "").replace(/\*\*/g, "").replace(/`+$/, "").trim()).filter(Boolean);
+  const verdicts: ScriptVerdict[] = [];
+  let malformed = 0;
+  let cur: { head: string; f: Partial<Record<(typeof FIELDS)[number], string>> } | null = null;
+  const close = () => {
+    if (!cur) return;
+    const m = cur.head.match(/^(\w+)\s+(\S+)$/);
+    const verdict = m?.[1].toLowerCase() as Verdict | undefined;
+    const f = cur.f;
+    const bad = !m || !VERDICTS.includes(verdict!) || badSkillName(m[2]) || !f.why
+      || (verdict === "ask" && !f.question)
+      || (verdict === "build" && (!["repo", "global"].includes((f.level ?? "").toLowerCase()) || !f.replaces || !f.prints || (f.effects && !["read", "write"].includes(f.effects.toLowerCase()))));
+    if (bad) malformed++;
+    else verdicts.push({ verdict: verdict!, name: m![2], why: f.why!.slice(0, 1000), question: (f.question ?? "").slice(0, 500), spec: { level: f.level?.toLowerCase(), replaces: f.replaces, args: f.args, prints: f.prints, saving: f.saving, effects: f.effects?.toLowerCase() } });
+    cur = null;
+  };
+  for (const line of lines) {
+    const h = line.match(/^script\s*:\s*(.*)$/i);
+    if (h) { close(); cur = { head: h[1].trim(), f: {} }; continue; }
+    if (/^(proposal\s*:|none\.?$)/i.test(line)) { close(); continue; }
+    const k = cur && line.match(/^(why|question|level|replaces|args|prints|saving|effects)\s*:\s*(.*)$/i);
+    if (k && cur) cur.f[k[1].toLowerCase() as (typeof FIELDS)[number]] ??= k[2].trim();
+  }
+  close();
+  return { verdicts: verdicts.slice(0, MAX_VERDICTS), malformed: malformed + Math.max(0, verdicts.length - MAX_VERDICTS) };
+}
+
 // claude -p --output-format json gives the answer and its usage; anything else is read as
 // plain text, with tokens estimated from its length so the budget still counts it.
 function readAnswer(out: string, prompt: string) {
@@ -349,24 +425,89 @@ function alreadyAsked(db: Database, text: string) {
   return openAsks(db, "maintainer").some((a) => normal(a.text) === n);
 }
 
-export type LearnerResult = { ran: boolean; why: string; status?: "done" | "failed" | "unreadable"; filed: { id: number; title: string }[]; skipped: string[] };
+export type ScriptOutcome = { script: string; verdict: string; applied: string; ask: number | null };
+export type LearnerResult = { ran: boolean; why: string; status?: "done" | "failed" | "unreadable"; filed: { id: number; title: string }[]; skipped: string[]; scripts: ScriptOutcome[]; malformed: number };
+
+const openAskOf = (db: Database, key: string) => (filed(db, key) ? Number(getMeta(db, `learner:${key}`)!.slice(5)) : null);
+
+// A script verdict, applied (inside the run's transaction): its script_decisions row, and what it changes.
+function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: ScriptsSettings; repo: string; run: number; model: string; slug: string; runner: Run; now: string; hold: string | null }): { outcome: ScriptOutcome; requests: { id: number; title: string }[] } | null {
+  const row = o.digest.scripts.find((x) => x.name === v.name);
+  if (v.verdict === "build" ? row && row.state !== "archived" : !row) return null; // builds what exists, or judges what doesn't
+  const base = { slug: o.slug, run: o.runner, now: o.now };
+  const evidence = (extra: string[] = []) => [`- ${v.why}`, ...extra, `- From learner run #${o.run} on ${o.now.slice(0, 10)} (${o.model}); script verdict: ${v.verdict}.`].join("\n");
+  const numbers = row ? `- Numbers: ${row.runs} runs, error rate ${row.error_rate ?? "n/a"}, adoption ${row.adoption ?? "n/a"}, ${row.tickets_since_trial} tickets since the trial began, ${row.calls_saved} calls saved.` : "";
+  const requests: { id: number; title: string }[] = [];
+  let askId: number | null = null, applied = "recorded";
+  // A question for the person, through Overwatch; the same question isn't asked while it is open.
+  const toOverwatch = (key: string, text: string, why: string) => {
+    const open = openAskOf(db, key);
+    if (open) return open;
+    return file(db, { keys: [key], text, evidence: why, to: "overwatch", ...base }).id;
+  };
+  // A request to the maintainer; not again while an open one asks the same.
+  const toMaintainer = (key: string, text: string, why: string) => {
+    const open = openAskOf(db, key);
+    if (open) return open;
+    if (alreadyAsked(db, text)) return null;
+    const r = file(db, { keys: [key], text, evidence: why, ...base });
+    requests.push(r);
+    return r.id;
+  };
+  const scope = row?.scope ?? v.spec.level ?? "repo";
+  const where = scope === "global" ? "~/.factory/scripts/" : ".factory/scripts/";
+  const spec = v.spec;
+  const specText = `Level ${spec.level ?? scope}; replaces: ${spec.replaces ?? "?"}; args: ${spec.args ?? "none"}; prints: ${spec.prints ?? "?"}; saving: ${spec.saving ?? "?"}; effects: ${spec.effects ?? "read"}.`;
+  let why = v.why;
+  if ((v.verdict === "build" || v.verdict === "fix") && o.hold) {
+    askId = toOverwatch(`script-ask:budget:${v.name}`, `Archive a script or raise budget.learning? The learner wants to ${v.verdict} "${v.name}" but ${o.hold}.`, evidence([`- Wanted: ${v.verdict} ${v.name}.`, specText, numbers].filter(Boolean)));
+    applied = "asked Overwatch (budget.learning has nothing left)";
+  } else if (v.verdict === "build" && spec.effects === "write" && o.cfg.write_needs_approval) {
+    askId = toOverwatch(`script-ask:approve:${v.name}`, `Approve building the write script "${v.name}"? It changes things, so scripts.write_needs_approval holds it for you.`, evidence([specText]));
+    applied = "asked Overwatch (write script needs approval)";
+  } else if (v.verdict === "build") {
+    askId = toMaintainer(`script-build:${v.name}`, `Write factory script "${v.name}" (${spec.level} level, in ${spec.level === "global" ? "~/.factory/scripts/" : ".factory/scripts/"})`, evidence([`- Spec: ${specText}`]));
+    applied = "requested from the maintainer";
+  } else if (v.verdict === "fix") {
+    askId = toMaintainer(`script-fix:${scope}/${v.name}`, `Fix factory script "${v.name}" (${where})`, evidence([numbers].filter(Boolean)));
+    applied = "requested from the maintainer";
+  } else if (v.verdict === "ask") {
+    askId = toOverwatch(`script-ask:${v.name}`, v.question, evidence([numbers].filter(Boolean)));
+    applied = "asked Overwatch";
+  } else if (v.verdict === "promote") {
+    const c = o.cfg;
+    const short = row!.state === "live" ? "already live" : row!.state === "archived" ? "archived" : row!.tickets_since_trial < c.trial_tickets ? `${row!.tickets_since_trial} of scripts.trial_tickets ${c.trial_tickets} trial tickets` : (row!.adoption ?? 0) < c.min_adoption ? `adoption ${row!.adoption ?? "n/a"} below scripts.min_adoption ${c.min_adoption}` : null;
+    if (short) { why = `Not applied: ${short}. ${v.why}`; applied = `refused: ${short}`; }
+    else {
+      db.query("INSERT INTO script_state (script, scope, state, trial_at, updated_at) VALUES (?, ?, 'live', NULL, ?) ON CONFLICT(script, scope) DO UPDATE SET state = 'live', updated_at = excluded.updated_at").run(v.name, scope, o.now);
+      applied = "live";
+    }
+  } else if (v.verdict === "archive") {
+    db.query("INSERT INTO script_state (script, scope, state, trial_at, updated_at) VALUES (?, ?, 'archived', NULL, ?) ON CONFLICT(script, scope) DO UPDATE SET state = 'archived', updated_at = excluded.updated_at").run(v.name, scope, o.now);
+    askId = toMaintainer(`script-archive:${scope}/${v.name}`, `Move factory script "${v.name}" to ${where}.archive/`, evidence([numbers].filter(Boolean)));
+    applied = "archived";
+  }
+  db.query("INSERT INTO script_decisions (script, verdict, why, run, at, ask) VALUES (?, ?, ?, ?, ?, ?)").run(v.name, v.verdict, why, o.run, o.now, askId == null ? null : String(askId));
+  return { outcome: { script: v.name, verdict: v.verdict, applied, ask: askId }, requests };
+}
 
 // One learner run, when it's due and nothing holds it (`force` skips the schedule, never the
 // holds). The call runs outside any transaction; the run's record and its requests land in one.
 export function runLearner(db: Database, o: { dir: string; repo: string; slug: string; run: Run; now: string; force?: boolean; commit?: (fn: () => void) => void }): LearnerResult {
   const now = new Date(o.now);
   const due = learnerDue(db, o.repo, now);
-  if (!due.due && !o.force) return { ran: false, why: due.why, filed: [], skipped: [] };
+  if (!due.due && !o.force) return { ran: false, why: due.why, filed: [], skipped: [], scripts: [], malformed: 0 };
   const held = learnerHold(db, o.repo, now);
-  if (held) return { ran: false, why: held, filed: [], skipped: [] };
+  if (held) return { ran: false, why: held, filed: [], skipped: [], scripts: [], malformed: 0 };
   const agent = loadAgent(o.repo, "learner");
   if (!agent) throw new Error("no learner agent: neither ~/.factory/agents/learner.md nor the shipped agents/learner.md is there");
-  const digest = learnerDigest(db, o.repo);
+  const digest = learnerDigest(db, o.repo, now);
+  const cfg = scriptsConfig(readFactory(o.repo), readAccount());
   const notes = openAsks(db, "learner"); // factory ask learner: read now, handled once the run answers
   // The neighbour map first (stable, cached), then its role, the digest and any notes for it.
   const prompt = [factoryMap(db, null), learnerPrompt(agent.prompt as string, digest), notesSection(notes)].filter(Boolean).join("\n\n");
   const hold = learnerHold(db, o.repo, now, Math.ceil(prompt.length / 4));
-  if (hold) return { ran: false, why: hold, filed: [], skipped: [] };
+  if (hold) return { ran: false, why: hold, filed: [], skipped: [], scripts: [], malformed: 0 };
   const model = pinModel(typeof agent.model === "string" ? agent.model : "sonnet")!;
   let a = { text: "", input: 0, output: 0, usd: null as number | null, error: true }, code = 0, why: string | null = null;
   try {
@@ -375,9 +516,11 @@ export function runLearner(db: Database, o: { dir: string; repo: string; slug: s
     a = readAnswer(r.out, prompt);
     if (code !== 0 || a.error) why = `exit ${code}: ${a.text.split("\n")[0].slice(0, 160)}`;
   } catch (e) { why = (e as Error).message.slice(0, 160); a.input = Math.ceil(prompt.length / 4); }
-  const proposals = why ? null : parseProposals(a.text);
+  const parsed = why ? null : parseProposals(a.text);
+  const found = why || !cfg.enabled ? { verdicts: [], malformed: 0 } : parseVerdicts(a.text);
+  const proposals = parsed ?? (found.verdicts.length ? [] : null);
   const status = why ? "failed" : proposals ? "done" : "unreadable";
-  const out: LearnerResult = { ran: true, why: why ?? (proposals ? due.why : "unreadable answer"), status, filed: [], skipped: [] };
+  const out: LearnerResult = { ran: true, why: why ?? (proposals ? due.why : "unreadable answer"), status, filed: [], skipped: [], scripts: [], malformed: found.malformed };
   (o.commit ?? ((fn) => db.transaction(fn)()))(() => {
     const id = Number(db.query("INSERT INTO learner_runs (started_at, ended_at, model, status, why, merged, tokens_in, tokens_out, usd, proposals) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(o.now, new Date().toISOString(), model, status, status === "done" ? null : out.why, mergedWork(db), a.input, a.output, a.usd, proposals?.length ?? 0).lastInsertRowid);
@@ -389,6 +532,14 @@ export function runLearner(db: Database, o: { dir: string; repo: string; slug: s
         `- From learner run #${id} on ${o.now.slice(0, 10)} (${model}), over the newest ${digest.tickets.finished} finished tickets; learn.target: ${digest.target}.`,
       ].join("\n");
       out.filed.push(file(db, { keys: [key], text: p.change, evidence, slug: o.slug, run: o.run, now: o.now }));
+    }
+    // Script verdicts: judged against the budget as it stands now, this run included.
+    const hold = learningHold(db, o.repo, now);
+    for (const v of status === "done" ? found.verdicts : []) {
+      const r = applyVerdict(db, v, { digest, cfg, repo: o.repo, run: id, model, slug: o.slug, runner: o.run, now: o.now, hold });
+      if (!r) { out.malformed++; continue; }
+      out.scripts.push(r.outcome);
+      out.filed.push(...r.requests);
     }
     if (status === "done") takeNotes(db, "learner", o.now);
     db.query("UPDATE learner_runs SET filed = ? WHERE id = ?").run(out.filed.length ? out.filed.map((f) => f.id).join(",") : null, id);

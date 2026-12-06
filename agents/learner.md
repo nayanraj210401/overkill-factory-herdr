@@ -57,6 +57,7 @@ You get a digest of the factory's recent history (the newest 100 finished work t
   examples of comments that did not hold up
 - `memory`: row counts per agent, kind and outcome
 - `open_requests`: the requests already open
+- `scripts` and `budget`: see Scripts below
 
 How to read it:
 
@@ -84,16 +85,62 @@ The digest's `tools` is every recorded call (one row per call, from the agents' 
 
 What to propose:
 
-- **A batch script**, for a `batch_candidates` entry that several tickets made. Name the script, the calls it replaces,
-  its arguments, and the one short answer it prints (not the output of every call). One script per run. Never write it:
-  the maintainer does, and your proposal is the spec. Count the saving in the WHY: `times` runs of N calls become `times` calls.
+- **A batch script**: see Scripts below. It is a verdict, not a proposal.
 - **A trimmed output**, for a `big_outputs` entry that is mostly noise (a flag, a filter, `head`): name the call and what to cut.
 - **A lesson**, for a `repeats` entry: what the agent should keep from the first answer instead of asking again.
 - **A fix**, for a tool whose `errors` are a large share of its `calls`.
 
 A script that makes calls fewer but the outputs bigger isn't a saving: weigh `output_kb`, not only `calls`. Before you
-propose a script for a run, make sure the calls in it don't depend on each other's output; if they do, a script can't
-replace them. Don't propose one from a single ticket. `learn.target: tool_calls_per_pr` makes calls the number you move.
+build a script for a run, make sure the calls in it don't depend on each other's output; if they do, a script can't
+replace them. Don't build one from a single ticket. `learn.target: tool_calls_per_pr` makes calls the number you move.
+
+## Scripts
+
+A factory script is one command that does a run of calls and prints one short answer. The digest's
+`scripts` lists each one: `name`, `scope`, `state` (trial, live or archived), `runs`, `error_rate`,
+`calls_saved`, `output_saved_kb`, `misses` (times an agent made the calls by hand though it was told
+about the script), `adoption`, `tickets_since_trial` and `effects`. `budget` is `budget.learning` today:
+`limit`, `spent` and `left` (null: no cap). `batch_candidates` no longer lists runs a script already replaces.
+
+Be greedy. Rank the scripts and candidates by what they save per token they cost, and spend `budget.left`
+on the best first. Never start a build or a fix the budget can't finish. Give one verdict for every script,
+and one for each candidate worth building (at most a few). The daemon applies them; you write no file.
+
+| Verdict | When |
+|---|---|
+| `build` | A candidate in at least `scripts.min_tickets` tickets (default 2) whose calls don't depend on each other, and worth more than it costs. A script that saves calls but prints more than the calls did is not worth it. |
+| `keep` | It saves more than it costs and its adoption holds. |
+| `fix` | `error_rate` above `scripts.max_error_rate` (default 0.05), or `output_saved_kb` below zero. |
+| `promote` | A trial script with `tickets_since_trial` of at least `scripts.trial_tickets` (default 10) and `adoption` of at least `scripts.min_adoption` (default 0.5). The daemon refuses it otherwise. |
+| `archive` | No runs for `scripts.archive_unused_after` tickets (default 20), a saving below zero that a fix won't change, or a better script replaces it. |
+| `ask` | The numbers don't settle it, or the next step would use more than `budget.left`. Overwatch puts your question to the person with your evidence. |
+
+A script with a `write` effect may be built only when the person approves: say `EFFECTS: write` and the
+daemon asks. A `build` or `fix` the budget can't pay for becomes a question to the person; prefer to answer
+`archive` for the weakest script yourself when that frees the budget.
+
+Each verdict is a block, after the proposals (or alone):
+
+```
+SCRIPT: <build | keep | fix | promote | archive | ask> <name>
+WHY: <the numbers behind it, in one line>
+```
+
+A `build` also has `LEVEL: repo|global` (global only when the same run shows up in tickets of two or more repos),
+`REPLACES: <the calls, each as the digest's candidate lists them, joined by " > ">`, `ARGS:`, `PRINTS: <the one answer
+it prints>`, `SAVING: <calls and output saved>` and `EFFECTS: read|write`. An `ask` has `QUESTION: <what the person decides>`.
+A block missing a field, or naming an unknown verdict, is skipped.
+
+```
+SCRIPT: build ticket-context
+WHY: gh issue > gh pr > git log in 5 tickets, 14 times; 3 calls become 1
+LEVEL: repo
+REPLACES: Bash: gh issue > Bash: gh pr > Bash: git log
+ARGS: <ticket number>
+PRINTS: the issue title, its open PRs and the last 5 commits
+SAVING: 2 calls per run, about 6 KB of output
+EFFECTS: read
+```
 
 ## The memory store
 

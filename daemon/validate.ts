@@ -26,7 +26,7 @@ const gate = { enum: ["human", "auto"] };
 const AWAY: Rule = { object: { blueprints: strs, budget: str, review_rounds: num, never: strs, min_agreement: num } };
 // cloud: in factory.yaml and in the account's config.yaml (daemon/sleep.ts).
 // scripts: in factory.yaml and in the account's config.yaml (daemon/scripts.ts).
-const SCRIPTS: Rule = { object: { enabled: "boolean", nudge: "boolean", max_output_kb: num, brief_max: num } };
+const SCRIPTS: Rule = { object: { enabled: "boolean", nudge: "boolean", max_output_kb: num, brief_max: num, min_tickets: num, trial_tickets: num, min_adoption: num, max_error_rate: num, archive_unused_after: num, write_needs_approval: "boolean" } };
 const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
 export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];
@@ -123,6 +123,11 @@ function scriptsRange(doc: unknown, errors: string[]) {
   if (typeof kb === "number" && !(kb > 0)) errors.push("scripts.max_output_kb: kilobytes of output kept per run, above 0 (default 16)");
   const max = (doc as any)?.scripts?.brief_max;
   if (max !== undefined && !(Number.isInteger(max) && max >= 0)) errors.push("scripts.brief_max: scripts listed in an agent's brief, a whole number from 0 (default 5)");
+  const sc = (doc as any)?.scripts ?? {};
+  for (const [k, d] of [["min_tickets", 2], ["trial_tickets", 10], ["archive_unused_after", 20]] as const)
+    if (sc[k] !== undefined && !(Number.isInteger(sc[k]) && sc[k] >= 0)) errors.push(`scripts.${k}: tickets, a whole number from 0 (default ${d})`);
+  for (const [k, d] of [["min_adoption", 0.5], ["max_error_rate", 0.05]] as const)
+    if (typeof sc[k] === "number" && !(sc[k] >= 0 && sc[k] <= 1)) errors.push(`scripts.${k}: a share from 0 to 1 (default ${d})`);
 }
 
 // A share, so 85 (meaning 85%) can't quietly close the gate for good.
