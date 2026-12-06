@@ -26,7 +26,7 @@ const gate = { enum: ["human", "auto"] };
 const AWAY: Rule = { object: { blueprints: strs, budget: str, review_rounds: num, never: strs, min_agreement: num } };
 // cloud: in factory.yaml and in the account's config.yaml (daemon/sleep.ts).
 // scripts: in factory.yaml and in the account's config.yaml (daemon/scripts.ts).
-const SCRIPTS: Rule = { object: { enabled: "boolean", max_output_kb: num } };
+const SCRIPTS: Rule = { object: { enabled: "boolean", nudge: "boolean", max_output_kb: num, brief_max: num, min_tickets: num, trial_tickets: num, min_adoption: num, max_error_rate: num, archive_unused_after: num, auto_create: { enum: ["off", "read", "all"] }, write_needs_approval: "boolean", scripter: { object: { max_per_tick: num, model: str } } } };
 const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
 export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];
@@ -56,7 +56,7 @@ export const KINDS: Record<string, Rule> = {
       queue: { object: { github_project: str, column: str, assignee: str } },
       grooming: { object: { agent: str, blueprints: strs, questions: strs, product_owner: str } },
       max_running: num, max_spawned: num, defaults: { object: { harness: str, model: str, effort: str } },
-      budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", show_cost: str, warn_at: "any" } }, plan: { object: { pause_at: "any", warn_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, scripts: SCRIPTS, maintainer: { object: { gate } },
+      budget: { object: { per_ticket: open, per_day: open, headroom: num, floor: "any", learning: "any", scripts: "any", show_cost: str, warn_at: "any" } }, plan: { object: { pause_at: "any", warn_at: "any" } }, learn: { object: { target: { enum: LEARN_TARGETS }, quality_floor: { object: { ci_pass_rate: num, first_try: num, max_revert_rate: num } }, tunable: strs, arms: open, warmup_tickets: num, pause_above: "any", promote_after: num, review_every: num, retire_after: num, memory_max_kb: num, memory_declined_days: num } }, review: { object: { pushbacks: num, judge_model: str, round_budget: "any", gate, queue: strs, never_low_risk: strs, blueprint: str, agent: str, auto_start: "boolean", concurrency: num, story: { enum: ["artifact", "off"] }, budget: "any", levels: REVIEW_LEVELS, format: str }, open: true }, away: AWAY, cloud: CLOUD, artifacts: ARTIFACTS, scripts: SCRIPTS, maintainer: { object: { gate } },
       attention: { object: { review_minutes_per_day: num } }, // the Reviews tab's line: your review minutes a day
       verify: { object: { features: str } }, memory: { object: { chunk_days: num } },
       ready: strs, quality_floor: strs, hard_stops: strs, merge: gate, merge_method: { enum: ["squash", "merge", "rebase"] }, pr: { object: { draft: "boolean" } }, ticket_lead: { object: { enabled: "any", idle_minutes: num, escalate: "any", lead_cap: "any" } }, recovery: { object: { enabled: "any", idle_minutes: num, max_attempts: num, actions: strs, budget: { object: { done_percent: num, factor: num, ceiling: "any" } } } }, secrets: { map: "any" }, mcp: "any",
@@ -69,7 +69,7 @@ export const KINDS: Record<string, Rule> = {
   agent: {
     object: {
       // overwatch, babysit, maintain and learn are the factory agents' roles (agents.ts).
-      role: { enum: ["orchestrator", "triage", "spec", "plan", "build", "review", "verify", "scorer", "peer-review", "maintain", "overwatch", "babysit", "learn"] },
+      role: { enum: ["orchestrator", "triage", "spec", "plan", "build", "review", "verify", "scorer", "peer-review", "maintain", "overwatch", "babysit", "learn", "script"] },
       territory: str, // one line: what only this agent acts on, for every brief's neighbour map
       harness: str, model: str, effort: str, from: str, tools: strs, mcp: strs, skills: strs, context: strs,
     },
@@ -117,10 +117,19 @@ export function validateAccount(text: string): string[] {
   return errors;
 }
 
-// scripts.max_output_kb: a positive number of kilobytes.
+// scripts.max_output_kb: a positive number of kilobytes. scripts.brief_max: a whole number, 0 or more.
 function scriptsRange(doc: unknown, errors: string[]) {
   const kb = (doc as any)?.scripts?.max_output_kb;
   if (typeof kb === "number" && !(kb > 0)) errors.push("scripts.max_output_kb: kilobytes of output kept per run, above 0 (default 16)");
+  const max = (doc as any)?.scripts?.brief_max;
+  if (max !== undefined && !(Number.isInteger(max) && max >= 0)) errors.push("scripts.brief_max: scripts listed in an agent's brief, a whole number from 0 (default 5)");
+  const sc = (doc as any)?.scripts ?? {};
+  for (const [k, d] of [["min_tickets", 2], ["trial_tickets", 10], ["archive_unused_after", 20]] as const)
+    if (sc[k] !== undefined && !(Number.isInteger(sc[k]) && sc[k] >= 0)) errors.push(`scripts.${k}: tickets, a whole number from 0 (default ${d})`);
+  const mpt = sc.scripter?.max_per_tick;
+  if (mpt !== undefined && !(Number.isInteger(mpt) && mpt >= 1)) errors.push("scripts.scripter.max_per_tick: scripter jobs run in one tick, a whole number from 1 (default 1)");
+  for (const [k, d] of [["min_adoption", 0.5], ["max_error_rate", 0.05]] as const)
+    if (typeof sc[k] === "number" && !(sc[k] >= 0 && sc[k] <= 1)) errors.push(`scripts.${k}: a share from 0 to 1 (default ${d})`);
 }
 
 // A share, so 85 (meaning 85%) can't quietly close the gate for good.
@@ -419,13 +428,22 @@ export function gateWarnings(path: string, file: string): string[] {
   if (kind !== "blueprint" && kind !== "factory") return [];
   let doc: any;
   try { doc = Bun.YAML.parse(readFileSync(file, "utf8")); } catch { return []; }
-  if (kind === "factory") return doc?.maintainer?.gate != null ? ["maintainer.gate is ignored: the maintainer edits the factory's files in place, with backups, and has no PR to gate. Remove it"] : [];
+  if (kind === "factory") return [...(doc?.maintainer?.gate != null ? ["maintainer.gate is ignored: the maintainer edits the factory's files in place, with backups, and has no PR to gate. Remove it"] : []), ...scriptsDeprecations(doc)];
   // A gate set by a shared step counts too; the repo is the folder above .factory/ (steps.ts).
   const repo = dirname(file.endsWith(path) ? file.slice(0, -path.length - 1) : dirname(file));
   const stages = applySteps(doc?.stages && typeof doc.stages === "object" ? doc.stages : {}, repo, () => {});
   return [...Object.entries<any>(stages).filter(([, s]) => s?.gate === "auto")
     .map(([id]) => `stages.${id}.gate is auto: this stage passes without you${(stages[id].next ?? []).every((n: string) => n === "end") ? ", and ready PRs of this blueprint merge themselves" : ""}. Check this blueprint's revert rate on Home`),
     ...parallelWarnings(stages, repo)];
+}
+
+// scripts.write_needs_approval still works when scripts.auto_create is unset; `factory validate` says to move to auto_create.
+export function scriptsDeprecations(doc: any): string[] {
+  return doc?.scripts?.write_needs_approval !== undefined ? ["scripts.write_needs_approval is deprecated: use scripts.auto_create (off, read or all); false is all, true is read"] : [];
+}
+
+export function accountDeprecations(text: string): string[] {
+  try { return scriptsDeprecations(Bun.YAML.parse(text)); } catch { return []; }
 }
 
 // Branches share the ticket's one worktree: two that build can edit the same files at once.

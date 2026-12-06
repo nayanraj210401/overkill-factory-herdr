@@ -26,7 +26,8 @@ function element(kind) {
     get(target, prop) {
       if (prop === "node") return node;
       if (prop === "then" || typeof prop === "symbol") return undefined;
-      if (prop === "child") return (c) => { if (c != null && c !== false) node.kids.push(c); return proxy; };
+      // Herdr refuses child(null): "child(value) expects an element, a string, or an entity". Use .when() instead.
+      if (prop === "child") return (c) => { if (c == null || c === false) throw new Error(`child(${c}): expects an element, a string, or an entity`); node.kids.push(c); return proxy; };
       if (prop === "children") return (cs) => { for (const c of cs ?? []) if (c != null) node.kids.push(c); return proxy; };
       if (prop === "when") return (cond, f) => (cond ? f(proxy) : proxy);
       if (prop === "hover") return () => proxy;

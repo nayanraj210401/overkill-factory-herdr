@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { transcriptDir, parseTranscript, type Use } from "./usage.ts";
 import { flagFile, snapshotFile, withHandoffHook } from "./handoff-hook.ts";
 import { openAgent, withFactory } from "./herdr.ts";
-import { agentSettings, argvFor, brief, loadBlueprint, readFactory, shareFor, type Run } from "./runner.ts";
+import { agentSettings, argvFor, brief, loadBlueprint, nudgeScriptsFor, readFactory, recordBriefListings, scriptsFor, shareFor, type Run } from "./runner.ts";
 import { agentRepos, factoryMap, loadAgent } from "./agents.ts";
 import { publishStep } from "./artifacts.ts";
 import { loadPrompt, render } from "./prompts.ts";
@@ -183,7 +183,7 @@ function handoffBrief(db: Database, o: { dir: string; repo: string; run: Run; s:
   let stagePrompt: string | undefined, output: string | undefined;
   try { ({ prompt: stagePrompt, output } = own ? loadBlueprint(o.repo, own).stages[o.s.stage] ?? {} : {}); } catch {}
   const share = shareFor(db, { repo: o.repo, id: t.id, folder: o.folder, output });
-  const stageBrief = brief(t, o.s.stage, agent?.prompt ?? null, o.folder, agent?.role, repos, [], loadPrompt(o.repo, stagePrompt ?? "stage"), "", share, "", "", digestBlock(db, t.id));
+  const stageBrief = brief(t, o.s.stage, agent?.prompt ?? null, o.folder, agent?.role, repos, [], loadPrompt(o.repo, stagePrompt ?? "stage"), "", share, "", "", digestBlock(db, t.id), scriptsFor(db, { repo: o.repo, repos: repos.flatMap((r) => r.worktree ?? []), role: agent?.role }));
   // The handoff this session starts from is renamed HANDOFF.session-<n-1>.md; it is shared as HANDOFF.md.
   const kept = join(o.folder, `HANDOFF.session-${o.n - 1}.md`);
   return render(loadPrompt(o.repo, "handoff"), {
@@ -274,7 +274,7 @@ function launch(db: Database, o: { dir: string; repo: string; run: Run; now: str
   const agent = s.agent ? degraded(loadAgent(from, s.agent), from, ["Bash", "Write"]) : null; // as the first session got it (runner.ts startStage)
   const defaults = { harness: "claude", model: DEFAULT_MODEL };
   const access = (argv: string[]) => giveAccess(argv, agent, join(o.folder, ".skills", s.agent ?? "agent"), from); // the same skills and tools as the stage's first session
-  const cs = claudeSession(withHandoffHook(access(argvFor(agentSettings(s, s.agent ?? "", agent, defaults), defaults, o.text)), o.dir, s.ticket, null, readFactory(o.repo).quality_floor ?? [], [o.folder, ...ticketRepos(db, s.ticket).flatMap((r) => r.worktree ?? [])], shareFor(db, { repo: o.repo, id: s.ticket, folder: o.folder }).allow), s.worktree);
+  const cs = claudeSession(withHandoffHook(access(argvFor(agentSettings(s, s.agent ?? "", agent, defaults), defaults, o.text)), o.dir, s.ticket, null, readFactory(o.repo).quality_floor ?? [], [o.folder, ...ticketRepos(db, s.ticket).flatMap((r) => r.worktree ?? [])], shareFor(db, { repo: o.repo, id: s.ticket, folder: o.folder }).allow, nudgeScriptsFor(db, { repo: o.repo, repos: from.flatMap((r) => r.worktree ?? []), role: agent?.role })), s.worktree);
   const argv = cs.argv;
   const cmd = withFactory(argv, o.dir, { agent: s.agent, ticket: s.ticket, repo: ticketRepos(db, s.ticket)[0].repo });
   o.stop?.();
@@ -296,6 +296,7 @@ function launch(db: Database, o: { dir: string; repo: string; run: Run; now: str
   // The next session goes on with the same slice.
   const session = Number(db.query("INSERT INTO sessions (ticket, stage, agent, terminal, argv, started_at, in_space, cwd, slice, claude_session, transcript) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(s.ticket, s.stage, s.agent, terminal, JSON.stringify(argv), o.now, made ? 1 : 0, s.worktree, s.slice ?? null, cs.id, cs.transcript).lastInsertRowid);
+  recordBriefListings(db, session, { repo: o.repo, repos: ticketRepos(db, s.ticket).flatMap((r) => r.worktree ?? []), role: agent?.role }, o.now);
   journalSessionStart(db, { ticket: s.ticket, session, stage: s.stage, agent: s.agent, transcript: cs.transcript, at: o.now, why: o.why });
   const detail = `${s.agent} agent · session ${n}`;
   db.query("UPDATE stages SET detail = ? WHERE ticket = ? AND ended_at IS NULL").run(detail, s.ticket);

@@ -13,6 +13,7 @@ budget:
   headroom: 1.5
   per_day: { input: 40M, output: 2M }
   learning: 10%
+  scripts: 5%
 ready: [evidence, holdout, quality_floor, review, template, budget]
 quality_floor: [npm test, npm run typecheck]
 hard_stops: [push-to-main, outside-worktree, destructive-commands, secrets-in-output]

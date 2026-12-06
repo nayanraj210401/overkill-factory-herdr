@@ -122,7 +122,7 @@ export function noteText(a: Ask, name?: string) {
 // The learner's or babysitter's run: the notes waiting for it. Its runs are one-shot answers, so
 // a note the run read is handled (delivered and done); read them with openAsks first, and take
 // them once the run has answered.
-export function takeNotes(db: Database, to: "learner" | "babysitter", now: string) {
+export function takeNotes(db: Database, to: "learner" | "babysitter" | "scripter", now: string) {
   const notes = openAsks(db, to);
   for (const a of notes) db.query("UPDATE asks SET delivered_at = ?, done_at = ? WHERE id = ?").run(now, now, a.id);
   return notes;

@@ -13,7 +13,7 @@ const TICKET = ["ticket.id", "ticket.title", "ticket.notes"];
 // groom templates may name {{digest}}, the ticket's memory (digest.ts).
 export const PLACEHOLDERS: Record<string, string[]> = {
   groom: [...TICKET, "neighbours", "repo", "slug", "folder", "blueprints", "agent.prompt", "repos", "issue", "digest"],
-  stage: [...TICKET, "neighbours", "stage", "folder", "agent.prompt", "repos", "repo_count", "verdict", "profile", "lessons", "memory", "digest", "fix_brief", "slice", "shared", "publish"],
+  stage: [...TICKET, "neighbours", "stage", "folder", "agent.prompt", "repos", "repo_count", "verdict", "profile", "lessons", "scripts", "memory", "digest", "fix_brief", "slice", "shared", "publish"],
   handoff: [...TICKET, "neighbours", "stage", "folder", "session", "stage_brief", "previous", "rerun", "handoff", "slice", "acceptance", "acceptance_missing", "diff", "last_check", "snapshot", "tail", "publish_handoff"],
   overwatch: ["neighbours", "agent.prompt", "home", "factories"],
   maintainer: ["neighbours", "agent.prompt", "home", "factories", "app", "notes"],

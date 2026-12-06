@@ -16,6 +16,9 @@ Your person's rules and taste, for every ticket:
 Lessons for the code this ticket touches (from earlier tickets and reviews):
 {{lessons}}
 
+Scripts: use these instead of the calls they replace (one call, one short answer):
+{{scripts}}
+
 From your memory: your closest past work in this repo, with what came of it (`factory memory search <words>` finds more; `factory memory add` keeps something worth remembering):
 {{memory}}
 

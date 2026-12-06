@@ -1,0 +1,1528 @@
+{
+  "at": "2026-12-06T09:00:00Z",
+  "auto_create": "read",
+  "totals": {
+    "scripts_in_use": 4,
+    "calls_saved": 1009,
+    "output_saved_kb": 11059,
+    "runs": 315,
+    "misses": 88,
+    "calls_per_ticket": [
+      42,
+      48.1
+    ],
+    "candidates": 3,
+    "build_tokens_30d": 309000
+  },
+  "budget": {
+    "limit": {
+      "input": 2000000,
+      "output": 100000
+    },
+    "spent": {
+      "input": 412000,
+      "output": 30000
+    },
+    "left": {
+      "input": 1588000,
+      "output": 70000
+    },
+    "resets_at": "2026-12-07T00:00:00Z",
+    "by_script": [
+      {
+        "name": "worktree-state",
+        "input": 120000,
+        "output": 9000
+      },
+      {
+        "name": "pr-checks",
+        "input": 100000,
+        "output": 8000
+      },
+      {
+        "name": "ticket-context",
+        "input": 90000,
+        "output": 6000
+      },
+      {
+        "name": "test-changed",
+        "input": 60000,
+        "output": 4000
+      },
+      {
+        "name": "lint-explain",
+        "input": 42000,
+        "output": 3000
+      }
+    ]
+  },
+  "scripts": [
+    {
+      "effects": "read",
+      "roles": [
+        "builder",
+        "checker"
+      ],
+      "origin": "learner request #88",
+      "problems": [],
+      "errors": 1,
+      "cost": {
+        "build": {
+          "input": 41000,
+          "output": 7000,
+          "usd": 0.62,
+          "runs": 1
+        },
+        "fix": {
+          "input": 0,
+          "output": 0,
+          "usd": null,
+          "runs": 0
+        },
+        "total_tokens": 48000
+      },
+      "source_cut": 0,
+      "recent_runs": [
+        {
+          "id": 1,
+          "script": "x",
+          "scope": "global",
+          "ticket": 418,
+          "session": 1,
+          "agent": "checker",
+          "at": "2026-12-06T08:00:00Z",
+          "ms": 1100,
+          "exit": 0,
+          "output_bytes": 2700,
+          "args": []
+        },
+        {
+          "id": 2,
+          "script": "x",
+          "scope": "global",
+          "ticket": 409,
+          "session": 1,
+          "agent": "spec-writer",
+          "at": "2026-12-06T08:00:00Z",
+          "ms": 0,
+          "exit": 1,
+          "output_bytes": 200,
+          "args": []
+        }
+      ],
+      "name": "ticket-context",
+      "scope": "global",
+      "state": "live",
+      "description": "An issue's body, comments, linked PRs and commits, as one short answer.",
+      "usage": "factory script ticket-context <issue>",
+      "runs": 184,
+      "avg_output_kb": 2.9,
+      "calls_saved": 736,
+      "replaced_kb": 27.9,
+      "output_saved_kb": 5120,
+      "misses": 18,
+      "adoption": 0.91,
+      "daily": [
+        {
+          "day": "2026-11-07",
+          "runs": 6,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-08",
+          "runs": 9,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-09",
+          "runs": 11,
+          "misses": 1
+        },
+        {
+          "day": "2026-11-10",
+          "runs": 8,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-11",
+          "runs": 14,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-12",
+          "runs": 6,
+          "misses": 1
+        },
+        {
+          "day": "2026-11-13",
+          "runs": 9,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-14",
+          "runs": 11,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-15",
+          "runs": 8,
+          "misses": 1
+        },
+        {
+          "day": "2026-11-16",
+          "runs": 14,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-17",
+          "runs": 6,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-18",
+          "runs": 9,
+          "misses": 1
+        },
+        {
+          "day": "2026-11-19",
+          "runs": 11,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-20",
+          "runs": 8,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-21",
+          "runs": 14,
+          "misses": 1
+        },
+        {
+          "day": "2026-11-22",
+          "runs": 6,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-23",
+          "runs": 9,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-24",
+          "runs": 11,
+          "misses": 1
+        },
+        {
+          "day": "2026-11-25",
+          "runs": 8,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-26",
+          "runs": 14,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-27",
+          "runs": 6,
+          "misses": 1
+        },
+        {
+          "day": "2026-11-28",
+          "runs": 9,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-29",
+          "runs": 11,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-30",
+          "runs": 8,
+          "misses": 1
+        },
+        {
+          "day": "2026-12-01",
+          "runs": 14,
+          "misses": 3
+        },
+        {
+          "day": "2026-12-02",
+          "runs": 6,
+          "misses": 2
+        },
+        {
+          "day": "2026-12-03",
+          "runs": 9,
+          "misses": 1
+        },
+        {
+          "day": "2026-12-04",
+          "runs": 11,
+          "misses": 3
+        },
+        {
+          "day": "2026-12-05",
+          "runs": 8,
+          "misses": 2
+        },
+        {
+          "day": "2026-12-06",
+          "runs": 14,
+          "misses": 1
+        }
+      ],
+      "replaces": [
+        {
+          "label": "gh issue view 412",
+          "avg_output_kb": 3.1
+        },
+        {
+          "label": "gh issue view 412 --comments",
+          "avg_output_kb": 8.4
+        },
+        {
+          "label": "gh pr list --search 412",
+          "avg_output_kb": 1.2
+        },
+        {
+          "label": "gh api .../timeline",
+          "avg_output_kb": 14.6
+        },
+        {
+          "label": "git log --grep #412",
+          "avg_output_kb": 0.6
+        }
+      ],
+      "brief": [
+        "- factory script ticket-context <issue>",
+        "  An issue's body, comments, linked PRs and commits.",
+        "  Use instead of: gh issue view, gh pr list"
+      ],
+      "history": {
+        "trial_at": "2026-11-04T09:00:00Z",
+        "request": "request #88",
+        "state_at": "2026-11-09T09:00:00Z",
+        "decisions": [
+          {
+            "verdict": "keep",
+            "why": "Best saving per token.",
+            "at": "2026-12-06T07:00:00Z",
+            "ask": null
+          }
+        ],
+        "events": [
+          {
+            "at": "2026-11-03T10:00:00Z",
+            "kind": "built",
+            "text": "maintainer built it"
+          }
+        ]
+      },
+      "source": "#!/usr/bin/env bash\n# factory-script\n# name: ticket-context\n# description: An issue's body\n# effects: read\nset -euo pipefail\n# ...\n",
+      "params": [
+        {
+          "name": "issue",
+          "meaning": "the issue number"
+        }
+      ],
+      "output": "the issue, its comments, linked PRs and commits as one short answer"
+    },
+    {
+      "effects": "read",
+      "roles": [
+        "builder",
+        "checker"
+      ],
+      "origin": "learner request #88",
+      "problems": [],
+      "errors": 2,
+      "cost": {
+        "build": {
+          "input": 52000,
+          "output": 8000,
+          "usd": 0.74,
+          "runs": 1
+        },
+        "fix": {
+          "input": 0,
+          "output": 0,
+          "usd": null,
+          "runs": 0
+        },
+        "total_tokens": 60000
+      },
+      "source_cut": 0,
+      "recent_runs": [
+        {
+          "id": 1,
+          "script": "x",
+          "scope": "global",
+          "ticket": 418,
+          "session": 1,
+          "agent": "checker",
+          "at": "2026-12-06T08:00:00Z",
+          "ms": 1100,
+          "exit": 0,
+          "output_bytes": 2700,
+          "args": []
+        },
+        {
+          "id": 2,
+          "script": "x",
+          "scope": "global",
+          "ticket": 409,
+          "session": 1,
+          "agent": "spec-writer",
+          "at": "2026-12-06T08:00:00Z",
+          "ms": 0,
+          "exit": 1,
+          "output_bytes": 200,
+          "args": []
+        }
+      ],
+      "name": "pr-checks",
+      "scope": "global",
+      "state": "live",
+      "description": "Which checks failed on a PR, with the first failing lines.",
+      "usage": "factory script pr-checks <pr>",
+      "runs": 97,
+      "avg_output_kb": 3.8,
+      "calls_saved": 194,
+      "replaced_kb": 64.6,
+      "output_saved_kb": 5600,
+      "misses": 27,
+      "adoption": 0.78,
+      "daily": [
+        {
+          "day": "2026-11-07",
+          "runs": 2,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-08",
+          "runs": 4,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-09",
+          "runs": 6,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-10",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-11",
+          "runs": 4,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-12",
+          "runs": 6,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-13",
+          "runs": 2,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-14",
+          "runs": 4,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-15",
+          "runs": 6,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-16",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-17",
+          "runs": 4,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-18",
+          "runs": 6,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-19",
+          "runs": 2,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-20",
+          "runs": 4,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-21",
+          "runs": 6,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-22",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-23",
+          "runs": 4,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-24",
+          "runs": 6,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-25",
+          "runs": 2,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-26",
+          "runs": 4,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-27",
+          "runs": 6,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-28",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-29",
+          "runs": 4,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-30",
+          "runs": 6,
+          "misses": 2
+        },
+        {
+          "day": "2026-12-01",
+          "runs": 2,
+          "misses": 3
+        },
+        {
+          "day": "2026-12-02",
+          "runs": 4,
+          "misses": 2
+        },
+        {
+          "day": "2026-12-03",
+          "runs": 6,
+          "misses": 3
+        },
+        {
+          "day": "2026-12-04",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-12-05",
+          "runs": 4,
+          "misses": 3
+        },
+        {
+          "day": "2026-12-06",
+          "runs": 6,
+          "misses": 2
+        }
+      ],
+      "replaces": [
+        {
+          "label": "gh pr checks",
+          "avg_output_kb": 1.4
+        },
+        {
+          "label": "gh run view --log-failed",
+          "avg_output_kb": 61
+        }
+      ],
+      "brief": [
+        "- factory script pr-checks <pr>",
+        "  Failed checks with log heads.",
+        "  Use instead of: gh pr checks"
+      ],
+      "history": {
+        "trial_at": "2026-11-04T09:00:00Z",
+        "request": "request #88",
+        "state_at": "2026-11-09T09:00:00Z",
+        "decisions": [],
+        "events": [
+          {
+            "at": "2026-11-03T10:00:00Z",
+            "kind": "built",
+            "text": "maintainer built it"
+          }
+        ]
+      },
+      "source": "#!/usr/bin/env bash\n# factory-script\n# name: pr-checks\n# description: Failed checks\n# effects: read\nset -euo pipefail\n# ...\n",
+      "params": [
+        {
+          "name": "pr",
+          "meaning": "the PR number"
+        }
+      ],
+      "output": "each failed check with its first failing lines"
+    },
+    {
+      "effects": "read",
+      "roles": [
+        "builder",
+        "checker"
+      ],
+      "origin": "learner request #88",
+      "problems": [],
+      "errors": 1,
+      "cost": {
+        "build": {
+          "input": 33000,
+          "output": 5000,
+          "usd": 0.48,
+          "runs": 1
+        },
+        "fix": {
+          "input": 21000,
+          "output": 3000,
+          "usd": 0.31,
+          "runs": 1
+        },
+        "total_tokens": 62000
+      },
+      "source_cut": 0,
+      "recent_runs": [
+        {
+          "id": 1,
+          "script": "x",
+          "scope": "global",
+          "ticket": 418,
+          "session": 1,
+          "agent": "checker",
+          "at": "2026-12-06T08:00:00Z",
+          "ms": 1100,
+          "exit": 0,
+          "output_bytes": 2700,
+          "args": []
+        },
+        {
+          "id": 2,
+          "script": "x",
+          "scope": "global",
+          "ticket": 409,
+          "session": 1,
+          "agent": "spec-writer",
+          "at": "2026-12-06T08:00:00Z",
+          "ms": 0,
+          "exit": 1,
+          "output_bytes": 200,
+          "args": []
+        }
+      ],
+      "name": "test-changed",
+      "scope": "repo",
+      "state": "trial",
+      "description": "Runs only the tests that cover the branch's changes.",
+      "usage": "factory script test-changed",
+      "runs": 11,
+      "avg_output_kb": 0.9,
+      "calls_saved": 33,
+      "replaced_kb": 27,
+      "output_saved_kb": 296,
+      "misses": 9,
+      "adoption": 0.55,
+      "daily": [
+        {
+          "day": "2026-11-07",
+          "runs": 0,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-08",
+          "runs": 0,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-09",
+          "runs": 1,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-10",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-11",
+          "runs": 0,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-12",
+          "runs": 0,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-13",
+          "runs": 1,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-14",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-15",
+          "runs": 0,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-16",
+          "runs": 0,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-17",
+          "runs": 1,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-18",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-19",
+          "runs": 0,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-20",
+          "runs": 0,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-21",
+          "runs": 1,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-22",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-23",
+          "runs": 0,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-24",
+          "runs": 0,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-25",
+          "runs": 1,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-26",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-27",
+          "runs": 0,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-28",
+          "runs": 0,
+          "misses": 2
+        },
+        {
+          "day": "2026-11-29",
+          "runs": 1,
+          "misses": 3
+        },
+        {
+          "day": "2026-11-30",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-12-01",
+          "runs": 0,
+          "misses": 3
+        },
+        {
+          "day": "2026-12-02",
+          "runs": 0,
+          "misses": 2
+        },
+        {
+          "day": "2026-12-03",
+          "runs": 1,
+          "misses": 3
+        },
+        {
+          "day": "2026-12-04",
+          "runs": 2,
+          "misses": 2
+        },
+        {
+          "day": "2026-12-05",
+          "runs": 0,
+          "misses": 3
+        },
+        {
+          "day": "2026-12-06",
+          "runs": 0,
+          "misses": 2
+        }
+      ],
+      "replaces": [
+        {
+          "label": "git diff --name-only",
+          "avg_output_kb": 0.4
+        },
+        {
+          "label": "bun test",
+          "avg_output_kb": 22.5
+        }
+      ],
+      "brief": [
+        "- factory script test-changed",
+        "  Tests for the changed files.",
+        "  Use instead of: bun test"
+      ],
+      "history": {
+        "trial_at": "2026-11-04T09:00:00Z",
+        "request": "request #88",
+        "state_at": "2026-11-09T09:00:00Z",
+        "decisions": [],
+        "events": [
+          {
+            "at": "2026-11-03T10:00:00Z",
+            "kind": "built",
+            "text": "maintainer built it"
+          }
+        ]
+      },
+      "source": "#!/usr/bin/env bash\n# factory-script\n# name: test-changed\n# description: Changed tests\n# effects: read\nset -euo pipefail\n# ...\n",
+      "params": [],
+      "output": "pass or fail per test file that covers the branch's changes"
+    },
+    {
+      "effects": "read",
+      "roles": [
+        "builder",
+        "checker"
+      ],
+      "origin": "learner request #88",
+      "problems": [],
+      "errors": 0,
+      "cost": {
+        "build": {
+          "input": 120000,
+          "output": 9000,
+          "usd": 1.1,
+          "runs": 0
+        },
+        "fix": {
+          "input": 0,
+          "output": 0,
+          "usd": null,
+          "runs": 0
+        },
+        "total_tokens": 129000
+      },
+      "source_cut": 0,
+      "recent_runs": [
+        {
+          "id": 1,
+          "script": "x",
+          "scope": "global",
+          "ticket": 418,
+          "session": 1,
+          "agent": "checker",
+          "at": "2026-12-06T08:00:00Z",
+          "ms": 1100,
+          "exit": 0,
+          "output_bytes": 2700,
+          "args": []
+        },
+        {
+          "id": 2,
+          "script": "x",
+          "scope": "global",
+          "ticket": 409,
+          "session": 1,
+          "agent": "spec-writer",
+          "at": "2026-12-06T08:00:00Z",
+          "ms": 0,
+          "exit": 1,
+          "output_bytes": 200,
+          "args": []
+        }
+      ],
+      "name": "worktree-state",
+      "scope": "global",
+      "state": "trial",
+      "description": "Branch, last commits and changed files in one block.",
+      "usage": "factory script worktree-state",
+      "runs": 23,
+      "avg_output_kb": null,
+      "calls_saved": 46,
+      "replaced_kb": null,
+      "output_saved_kb": null,
+      "misses": 34,
+      "adoption": null,
+      "daily": [
+        {
+          "day": "2026-11-07",
+          "runs": 0,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-08",
+          "runs": 2,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-09",
+          "runs": 4,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-10",
+          "runs": 0,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-11",
+          "runs": 2,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-12",
+          "runs": 4,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-13",
+          "runs": 0,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-14",
+          "runs": 2,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-15",
+          "runs": 4,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-16",
+          "runs": 0,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-17",
+          "runs": 2,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-18",
+          "runs": 4,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-19",
+          "runs": 0,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-20",
+          "runs": 2,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-21",
+          "runs": 4,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-22",
+          "runs": 0,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-23",
+          "runs": 2,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-24",
+          "runs": 4,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-25",
+          "runs": 0,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-26",
+          "runs": 2,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-27",
+          "runs": 4,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-28",
+          "runs": 0,
+          "misses": 5
+        },
+        {
+          "day": "2026-11-29",
+          "runs": 2,
+          "misses": 6
+        },
+        {
+          "day": "2026-11-30",
+          "runs": 4,
+          "misses": 5
+        },
+        {
+          "day": "2026-12-01",
+          "runs": 0,
+          "misses": 6
+        },
+        {
+          "day": "2026-12-02",
+          "runs": 2,
+          "misses": 5
+        },
+        {
+          "day": "2026-12-03",
+          "runs": 4,
+          "misses": 6
+        },
+        {
+          "day": "2026-12-04",
+          "runs": 0,
+          "misses": 5
+        },
+        {
+          "day": "2026-12-05",
+          "runs": 2,
+          "misses": 6
+        },
+        {
+          "day": "2026-12-06",
+          "runs": 4,
+          "misses": 5
+        }
+      ],
+      "replaces": [
+        {
+          "label": "git status",
+          "avg_output_kb": null
+        },
+        {
+          "label": "git log --oneline -3",
+          "avg_output_kb": null
+        }
+      ],
+      "brief": [
+        "- factory script worktree-state",
+        "  Branch and changes.",
+        "  Use instead of: git status"
+      ],
+      "history": {
+        "trial_at": "2026-11-04T09:00:00Z",
+        "request": "request #88",
+        "state_at": "2026-11-09T09:00:00Z",
+        "decisions": [
+          {
+            "verdict": "ask",
+            "why": "Adoption is 40%.",
+            "at": "2026-12-06T08:30:00Z",
+            "ask": {
+              "id": 7,
+              "to": "overwatch",
+              "text": "Archive worktree-state, or raise budget.scripts?",
+              "state": "open"
+            }
+          }
+        ],
+        "events": [
+          {
+            "at": "2026-11-03T10:00:00Z",
+            "kind": "built",
+            "text": "maintainer built it"
+          }
+        ]
+      },
+      "source": "#!/usr/bin/env bash\n# factory-script\n# name: worktree-state\n# description: State\n# effects: read\nset -euo pipefail\n# ...\n",
+      "params": null,
+      "output": null
+    },
+    {
+      "effects": "read",
+      "roles": [
+        "builder",
+        "checker"
+      ],
+      "origin": "learner request #88",
+      "problems": [],
+      "errors": 0,
+      "cost": {
+        "build": {
+          "input": 30000,
+          "output": 4000,
+          "usd": 0.44,
+          "runs": 1
+        },
+        "fix": {
+          "input": 0,
+          "output": 0,
+          "usd": null,
+          "runs": 0
+        },
+        "total_tokens": 34000
+      },
+      "source_cut": 0,
+      "recent_runs": [],
+      "name": "lint-explain",
+      "scope": "repo",
+      "state": "archived",
+      "description": "Archived: its answer was bigger than the calls it replaced.",
+      "usage": "factory script lint-explain <file>",
+      "runs": 31,
+      "avg_output_kb": 18,
+      "calls_saved": 62,
+      "replaced_kb": 11,
+      "output_saved_kb": -217,
+      "misses": 0,
+      "adoption": 0.6,
+      "daily": [
+        {
+          "day": "2026-11-07",
+          "runs": 3,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-08",
+          "runs": 2,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-09",
+          "runs": 0,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-10",
+          "runs": 3,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-11",
+          "runs": 2,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-12",
+          "runs": 0,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-13",
+          "runs": 3,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-14",
+          "runs": 2,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-15",
+          "runs": 0,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-16",
+          "runs": 3,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-17",
+          "runs": 2,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-18",
+          "runs": 0,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-19",
+          "runs": 3,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-20",
+          "runs": 2,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-21",
+          "runs": 0,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-22",
+          "runs": 3,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-23",
+          "runs": 2,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-24",
+          "runs": 0,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-25",
+          "runs": 3,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-26",
+          "runs": 2,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-27",
+          "runs": 0,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-28",
+          "runs": 3,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-29",
+          "runs": 2,
+          "misses": 0
+        },
+        {
+          "day": "2026-11-30",
+          "runs": 0,
+          "misses": 0
+        },
+        {
+          "day": "2026-12-01",
+          "runs": 3,
+          "misses": 0
+        },
+        {
+          "day": "2026-12-02",
+          "runs": 2,
+          "misses": 0
+        },
+        {
+          "day": "2026-12-03",
+          "runs": 0,
+          "misses": 0
+        },
+        {
+          "day": "2026-12-04",
+          "runs": 3,
+          "misses": 0
+        },
+        {
+          "day": "2026-12-05",
+          "runs": 2,
+          "misses": 0
+        },
+        {
+          "day": "2026-12-06",
+          "runs": 0,
+          "misses": 0
+        }
+      ],
+      "replaces": [
+        {
+          "label": "bun run lint",
+          "avg_output_kb": 6.2
+        },
+        {
+          "label": "Read biome.json",
+          "avg_output_kb": 1.4
+        }
+      ],
+      "brief": null,
+      "history": {
+        "trial_at": null,
+        "request": "request #88",
+        "state_at": "2026-11-09T09:00:00Z",
+        "decisions": [],
+        "events": [
+          {
+            "at": "2026-11-03T10:00:00Z",
+            "kind": "built",
+            "text": "maintainer built it"
+          }
+        ]
+      },
+      "source": "#!/usr/bin/env bash\n# factory-script\n# name: lint-explain\n# description: Lint\n# effects: read\nset -euo pipefail\n# ...\n",
+      "params": [
+        {
+          "name": "file",
+          "meaning": "the file to lint"
+        }
+      ],
+      "output": "lint problems for the file, each with its rule explained"
+    }
+  ],
+  "candidates": [
+    {
+      "run": [
+        "Bash: gh pr view",
+        "Bash: gh pr diff",
+        "Bash: gh api pulls comments"
+      ],
+      "example": [
+        "gh pr view 52",
+        "gh pr diff 52",
+        "gh api repos/a/b/pulls/52/comments"
+      ],
+      "tickets": 8,
+      "times": 19,
+      "output_kb": 94,
+      "state": "new",
+      "dependent": false,
+      "request": null
+    },
+    {
+      "run": [
+        "Read INTENT.md",
+        "Read PLAN.md",
+        "Bash: git log"
+      ],
+      "example": [],
+      "tickets": 12,
+      "times": 30,
+      "output_kb": 41,
+      "state": "asked",
+      "dependent": false,
+      "request": {
+        "id": 112,
+        "name": "ticket-brief",
+        "spec": "ticket-brief: the intent, plan and last 5 commits.",
+        "at": "2026-12-06T07:00:00Z",
+        "delivered_at": null
+      }
+    },
+    {
+      "run": [
+        "Glob",
+        "Grep",
+        "Read"
+      ],
+      "example": [],
+      "tickets": 3,
+      "times": 4,
+      "output_kb": 12,
+      "state": "new",
+      "dependent": true,
+      "request": null
+    }
+  ],
+  "jobs": [
+    {
+      "id": 11,
+      "kind": "fix",
+      "name": "pr-checks",
+      "scope": "global",
+      "status": "queued",
+      "why": "its answer was cut at the first failing log; the learner wants the first 20 lines",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "usd": null,
+      "runs": 0,
+      "started_at": null,
+      "done_at": null,
+      "result": null
+    },
+    {
+      "id": 10,
+      "kind": "build",
+      "name": "pr-comments",
+      "scope": "global",
+      "status": "held",
+      "why": "three tickets read PR review comments with the same three calls",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "usd": null,
+      "runs": 0,
+      "started_at": null,
+      "done_at": null,
+      "result": "budget.scripts is spent for today (2000000/2000000 in, 100000/100000 out)"
+    },
+    {
+      "id": 9,
+      "kind": "build",
+      "name": "worktree-state",
+      "scope": "global",
+      "status": "running",
+      "why": "the learner's spec: branch, last commits and changed files in one block",
+      "tokens_in": 120000,
+      "tokens_out": 9000,
+      "usd": 1.1,
+      "runs": 1,
+      "started_at": "2026-12-06T08:40:00Z",
+      "done_at": null,
+      "result": null
+    },
+    {
+      "id": 8,
+      "kind": "build",
+      "name": "ci-summary",
+      "scope": "repo",
+      "status": "failed",
+      "why": "repeated gh run view calls across tickets",
+      "tokens_in": 38000,
+      "tokens_out": 6000,
+      "usd": 0.58,
+      "runs": 2,
+      "started_at": "2026-12-05T14:02:00Z",
+      "done_at": "2026-12-05T14:21:00Z",
+      "result": "the script printed more than it replaced (9.1 KB against 3.4 KB)"
+    },
+    {
+      "id": 7,
+      "kind": "fix",
+      "name": "test-changed",
+      "scope": "repo",
+      "status": "done",
+      "why": "exit 1 in 3 of its last 5 runs: a missing package.json made it fail",
+      "tokens_in": 21000,
+      "tokens_out": 3000,
+      "usd": 0.31,
+      "runs": 1,
+      "started_at": "2026-12-03T10:10:00Z",
+      "done_at": "2026-12-03T10:16:00Z",
+      "result": "fixed: it now exits 0 with 'no tests' when there is no package.json (test-changed)"
+    },
+    {
+      "id": 6,
+      "kind": "build",
+      "name": "test-changed",
+      "scope": "repo",
+      "status": "done",
+      "why": "8 tickets ran git diff then bun test",
+      "tokens_in": 33000,
+      "tokens_out": 5000,
+      "usd": 0.48,
+      "runs": 1,
+      "started_at": "2026-11-26T09:00:00Z",
+      "done_at": "2026-11-26T09:08:00Z",
+      "result": "wrote test-changed (repo script, read-only, 11 lines)"
+    },
+    {
+      "id": 5,
+      "kind": "build",
+      "name": "pr-checks",
+      "scope": "global",
+      "status": "done",
+      "why": "12 tickets read PR checks then the failed log",
+      "tokens_in": 52000,
+      "tokens_out": 8000,
+      "usd": 0.74,
+      "runs": 1,
+      "started_at": "2026-11-12T13:00:00Z",
+      "done_at": "2026-11-12T13:12:00Z",
+      "result": "wrote pr-checks (global script, read-only)"
+    },
+    {
+      "id": 4,
+      "kind": "build",
+      "name": "ticket-context",
+      "scope": "global",
+      "status": "done",
+      "why": "30 tickets read an issue with its comments, PRs and commits",
+      "tokens_in": 41000,
+      "tokens_out": 7000,
+      "usd": 0.62,
+      "runs": 1,
+      "started_at": "2026-11-05T11:00:00Z",
+      "done_at": "2026-11-05T11:09:00Z",
+      "result": "wrote ticket-context (global script, read-only)"
+    }
+  ],
+  "decisions": [
+    {
+      "id": 3,
+      "script": "worktree-state",
+      "verdict": "ask",
+      "why": "Adoption is 40% after 6 of 10 trial tickets.",
+      "at": "2026-12-06T08:30:00Z",
+      "ask": {
+        "id": 7,
+        "to": "overwatch",
+        "text": "Archive worktree-state, or raise budget.scripts?",
+        "state": "open"
+      }
+    },
+    {
+      "id": 2,
+      "script": "ticket-context",
+      "verdict": "keep",
+      "why": "4 calls and 25 KB saved per run.",
+      "at": "2026-12-06T07:00:00Z",
+      "ask": null
+    },
+    {
+      "id": 1,
+      "script": "lint-explain",
+      "verdict": "archive",
+      "why": "Its answer was bigger than the calls it replaced.",
+      "at": "2026-11-22T07:00:00Z",
+      "ask": null
+    }
+  ]
+}

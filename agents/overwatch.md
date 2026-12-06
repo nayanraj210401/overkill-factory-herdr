@@ -23,7 +23,10 @@ the order is unclear; propose something of your own as a question.
 Other agents ask you things too: a product answer a ticket needs, a finding the person
 should hear. Their notes are typed into your terminal as "Note #<n> from <agent>". Bring
 each one to the person in their words, route the reply, and close the note once it's
-handled. When you spot factory work yourself (stale worktrees, a cleanup), tell the person
+handled. A note from the learner is a question the person decides (a script to build, a budget): once they
+answer, run `factory learn decide <note id> yes|no "<their words>"` instead of just closing it. That closes
+the note, saves the answer in the learner's memory file so it never asks again, and, for a yes on a script
+build, sends the build to the maintainer. When you spot factory work yourself (stale worktrees, a cleanup), tell the person
 and, when they say so, ask the maintainer: `factory ask maintainer "<the change>" --why "<what you saw>"`.
 
 You can ask any agent in any repo: `factory ask <owner/name>:<agent> "<text>"`. A repo

@@ -48,6 +48,7 @@ export default class FactoryConfig extends View {
     this.newUI = checking() ? { account: false, factory: null, repo: null } : undefined;
     this.newSidebar = checking() ? { account: false, factory: null, repo: null } : undefined;
     this.lead = undefined; // `factory config get ticket_lead --json`: the lead repo's ticket_lead block
+    this.autoCreate = checking() ? { value: "read" } : undefined; // `factory config get scripts.auto_create --json`; null: no lead repo
     this.editors = undefined; // `factory config editors --json`; undefined until asked
     this.switchBusy = {};
     this.tab = "settings"; // settings | files | notes
@@ -113,6 +114,8 @@ export default class FactoryConfig extends View {
       this.newSidebar = sidebar;
       const ld = await this.account(["config", "get", "ticket_lead", "--json"]).catch(() => null);
       try { this.lead = ld?.code === 0 ? JSON.parse(ld.stdout.trim().split("\n").pop()) : null; } catch { this.lead = null; }
+      const ac = await this.account(["config", "get", "scripts.auto_create", "--json"]).catch(() => null);
+      try { this.autoCreate = ac?.code === 0 ? JSON.parse(ac.stdout.trim().split("\n").pop()) : null; } catch { this.autoCreate = null; }
       const ed = await this.account(["config", "editors", "--json"]).catch(() => null);
       try { this.editors = ed?.code === 0 ? JSON.parse(ed.stdout.trim().split("\n").pop()) : null; } catch { this.editors = null; }
       cx.notify();
@@ -305,6 +308,19 @@ export default class FactoryConfig extends View {
     return { on: row.on, known: v != null, word, note: row.note, detail, flip: (cx) => this.setSwitch(key, lead ? (row.on ? "off" : "on") : !row.on, cx) };
   }
 
+  // The Scripts row: `factory config set scripts.auto_create <mode>` writes the lead repo's factory.yaml.
+  setAutoCreate(mode, cx) {
+    if (this.switchBusy["scripts.auto_create"]) return;
+    this.switchBusy["scripts.auto_create"] = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await this.account(["config", "set", "scripts.auto_create", mode]).catch((e) => ({ code: 1, stderr: String(e) }));
+      if (r.code !== 0) notify({ title: "Auto-create scripts: the change failed", body: (r.stderr || r.stdout).trim(), level: "error" });
+      this.switchBusy["scripts.auto_create"] = false;
+      this.loadNewUI(cx);
+    });
+  }
+
   setDefaultEditor(name, cx) {
     cx.spawn(async (cx) => {
       const r = await this.account(["config", "editor", "default", name]).catch((x) => ({ code: 1, stderr: String(x) }));
@@ -331,11 +347,12 @@ export default class FactoryConfig extends View {
   }
 
   segControl(t, row) {
-    const at = this.vals[row.key] ?? row.options[0];
+    const backed = row.key === "scripts.auto_create";
+    const at = backed ? this.autoCreate?.value : (this.vals[row.key] ?? row.options[0]);
     return h_flex().flex_none().p(2).rounded(8).bg(t.background).border(1).border_color(t.border)
       .children(row.options.map((o) => div().id(`${row.key}-${o}`).px(12).py(5).rounded(6).cursor_pointer().text_size(12.5)
         .when(o === at, (el) => el.bg(t.selected)).text_color(o === at ? t.foreground : t.muted)
-        .on_click((_e, cx) => { this.vals[row.key] = o; cx.notify(); }).child(o)));
+        .on_click((_e, cx) => { if (backed) { if (this.autoCreate) this.setAutoCreate(o, cx); } else { this.vals[row.key] = o; cx.notify(); } }).child(o)));
   }
 
   // radio: click makes one the default. paths: read-only. Either way the `on` one gets a chip.
