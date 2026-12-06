@@ -5,8 +5,7 @@ import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { theme, props, shared, checking } from "herdr";
 import { status, pickedTicket } from "./lib/store.js";
-import { currentTicket } from "./lib/model.js";
-import { ticketViews } from "./lib/ticketchat.js";
+import { currentTicket, v2UI } from "./lib/model.js";
 import { TicketChat } from "./chat/host.js";
 
 export default class FactoryChat extends View {
@@ -19,7 +18,7 @@ export default class FactoryChat extends View {
     const s = status();
     const note = (text) => v_flex().id("factory-chat").size_full().items_center().justify_center().bg(t.background).text_color(t.dim).child(text);
     // `herdr-app check` draws the chat on the sample data; elsewhere the gate decides.
-    if (!checking() && !ticketViews(s)) return note("The ticket chat is part of the V2 UI (V2_UI in Config).");
+    if (!checking() && !v2UI(s)) return note("The ticket chat is part of the V2 UI (V2_UI in Config).");
     const ticket = s && currentTicket(s.tickets, props()?.ticket ?? pickedTicket());
     if (!ticket) return note("No ticket selected.");
     return div().size_full().child(this.chat.render(ticket, s, cx));

@@ -1,37 +1,34 @@
 // The V2 Ticket page (docs/prototypes/ticket-v2), drawn when the V2_UI gate is on (v2UI in
-// lib/model.js). Left: what the ticket is and where it stands. Right: what its agent is doing
-// now, its live terminal or the question it waits on, the files it changed and its journal.
-// main.js keeps the files and the tab; this keeps the live parts (the terminal's tail, the
-// diff, the ready rules), the answer box, and the Memory tab (the digest, its edit, the search).
-// Over both columns, the Overview · Chat · Diff switch (docs/prototypes/chat-v2): Chat is the
-// ticket's agent as a chat (factory-chat's view, copied into ./chat by sync.sh), Diff the
-// ticket's diff as the d window draws it. Beside the chat, the Changes + ticket memory panel
-// (⌘⌥0, or Changes in the chat's head): the files changed, each opening its diff, and the
-// digest, short, with the journal's last events.
+// lib/model.js): one chat page. A slim header (title, blueprint and cost chips, the ask, Diff,
+// Terminal, Dock, the run panel's toggle), the stage strip and whose turn it is, then the chat
+// (factory-chat's view, copied into ./chat by sync.sh) with the run panel beside it: blueprint
+// and plan, activity and checks, the brief and its questions, ticket memory (the digest, its
+// edit and search), changes, ready rules and PRs, and sessions. The diff opens as the d window
+// (lib/store.js showDiff). main.js keeps the files; this keeps the live parts (the diff, the
+// ready rules), the answer box, and the memory search and editor.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, h_resizable, resizable_panel, v_virtual_list, Scrollbar, TextView, InputState, Input, EditorState, Editor } from "gpui-base";
+import { h_flex, v_flex, h_resizable, resizable_panel, TextView, InputState, Input, EditorState, Editor } from "gpui-base";
 import { theme, exec, hc, run as herdrRun, notify, checking, shared, setShared, readTextFile } from "herdr";
 import { parseStatusMd, repoBadge, prLinks, prColor, watchNote, crossRepoCards, sharedLinks, questionCards } from "./lib/model.js";
 import { root, state, peekAgent, act, ask, showFile } from "./lib/store.js";
 import { keyAction } from "./lib/keys.js";
 import { cliCommand, answerResumeAsk, dropAsk, talkable } from "./lib/actions.js";
-import { V2_TABS, ticketKind, waitsOnYou, stageStrip, chips, askShort, askSource, slices, checks, checkCount, readyRules, readyCount,
-  diffFiles, cut, activity, agentLine, tokenBar, tail, terminalQuestion, answerKeys, buttons, pageKey,
+import { ticketKind, waitsOnYou, stageStrip, chips, askShort, askSource, slices, checks, checkCount, readyRules, readyCount,
+  diffFiles, cut, activity, tail, terminalQuestion, answerKeys, buttons, pageKey,
   mdSections, digestView, hitRows, memoryKey, rebuildAsk } from "./lib/ticketv2.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 
-const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
-import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, blankStart, startPaths, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_BLUEPRINT, diffPrs, diffArgs, askedView, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, blankStart, startPaths, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_BLUEPRINT, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { laneRows, laneStates } from "./lib/blueprints.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
+// A memory hit that belongs to a ticket tab (lib/ticketv2.js hitRows names the old numbers): the run panel tab that holds it now.
+const HIT_TABS = { 1: "blueprint", 2: "activity", 3: "brief", 4: "changes", 5: "brief", 6: "memory" };
 const TAIL_MS = 2000; // the live terminal's tail, while it shows
 const SECTION_CHUNK = 20; // markdown sections drawn at first; "Show more" adds this many
-const VIRTUAL_ROWS = 40; // past this many plan or check rows, only the visible ones are built
-const VIRTUAL_VIEW = 520; // the scrolling box's height, px
-const ROW_H = 44; // one plan or check row, px
+const VIRTUAL_ROWS = 40; // the run panel draws this many plan or check rows; the rest are named in one line
 const CLI_MS = 20000; // the diff and the ready rules, at most this often per ticket
 
 export class TicketV2 {
@@ -44,8 +41,6 @@ export class TicketV2 {
     this.diff = null; // { files, add, del, text } | { error }
     this.rules = null;
     this.live = null; // what the tail loop reads: { id, terminal } while a terminal shows
-    this.prDiffs = {}; // "<ticket id>:<pr number>" → that PR's diff, as this.diff
-    this.diffPr = null; // the PR the lead's Diff view shows
     this.loaded = {}; // ticket id → when the diff and rules were last read
     this.memory = null; // { id, key, digest } once `factory digest --json` answers, or { id, key, error }
     this.hits = null; // { id, query, rows } | { id, query, error } | { id, query, busy }
@@ -57,15 +52,17 @@ export class TicketV2 {
     this.dock = { open: false, tab: "files", scope: "changed", dirs: new Set(), file: null, text: null, tree: null, id: null }; // the right dock (lib/dock.js)
     this.bps = null; // blueprints.json's blueprints (the daemon writes it), for the ticket's stages and end step
     this.bpAt = 0; // when it was last read
-    this.diffFile = null; // { id, path }: the Diff view shows this one file (a click in the panel)
+    this.diffFile = null; // { id, path }: the dock's Diff tab shows this one file (a click in its tree)
   }
+
+  // The run panel's open tab: page.runTab (set by a click or ⌘⌥1–6), else the first.
+  tabOf(page) { return runTab(page.runTab).id; }
 
   // What the page's keys skip while you type: the answer box, the search box or the digest editor.
   focus(where, on) { this.typing = on ? where : this.typing === where ? false : this.typing; }
 
   // From the page's init: an InputState needs a live host call, so it can't wait for render.
   init() {
-    this.tabs = new Map(); // "<factory root>#<ticket id>" → the tab you left it on
     this.input = InputState.new({ placeholder: "Or type your own answer…" });
     this.input.on("change", (_e, cx) => { this.text = this.input.value(); cx.notify(); });
     this.input.on("focus", () => this.focus("answer", true));
@@ -134,7 +131,7 @@ export class TicketV2 {
   openHit(h, page, cx) {
     const to = h.target;
     if (!to) return;
-    if (to.open === "tab") { page.tab = to.tab; cx.notify(); return; }
+    if (to.open === "tab") { page.runTab = HIT_TABS[to.tab] ?? "blueprint"; setShared(PANEL_KEY, true); cx.notify(); return; }
     cx.spawn(async () => {
       const r = await exec("open", to.open === "file" ? ["-t", to.path] : [to.url]).catch((e) => ({ code: 1, stderr: String(e) }));
       if (r.code) notify({ title: `Couldn't open ${to.label}`, body: TicketV2.why(r), level: "error" });
@@ -227,8 +224,6 @@ export class TicketV2 {
         const r = await run(["diff", String(ticket.id)]);
         const parse = (r) => (r.code === 0 ? { ...diffFiles(r.stdout), raw: r.stdout } : { error: `No diff: ${cut((r.stderr || r.stdout || "").replace(/^factory: /, "").trim().split("\n")[0], 90)}` });
         this.diff = parse(r);
-        // The lead's Diff view: one diff per PR of an N-PR ticket.
-        for (const p of diffPrs(ticket, state().status) ?? []) this.prDiffs[`${ticket.id}:${p.number}`] = parse(await run(diffArgs(ticket, p.number)));
       }
       if (kind === "ready") {
         const r = await run(["ready", String(ticket.id)]);
@@ -384,14 +379,6 @@ export class TicketV2 {
     this.start(cx);
     this.ticket = ticket;
     const kind = ticketKind(ticket);
-    // A ticket opens on the tab its state is about: the PR when it's ready, the questions when it waits on you.
-    // Back on a ticket you had open (in this factory or another), on the tab you left it on.
-    const key = `${root()}#${ticket.id}`;
-    if (this.opened !== key && this.opened !== ticket.id) { // a bare id: a smoke run's prop, keep its tab
-      if (this.opened) this.tabs.set(this.opened, page.tab);
-      page.tab = this.tabs.get(key) ?? (kind === "ready" ? "4" : waitsOnYou(kind) ? "3" : "1");
-    }
-    this.opened = key;
     const daemon = s.source === "daemon";
     const showTail = daemon && ticket.terminal && (kind === "working" || kind === "asks");
     const live = showTail ? { id: ticket.id, terminal: ticket.terminal } : null;
@@ -421,11 +408,6 @@ export class TicketV2 {
     const sectionEl = (key, sec, i) => (v_flex().id(`${key}-${i}`).gap(2).pt(i ? 6 : 0)
       .when(Boolean(sec.heading), (el) => el.child(div().text_size(12).font_semibold().text_color(t.muted).child(sec.heading)))
       .child(TextView.markdown(`${key}-${ticket.id}-${i}`, sec.body)));
-    // Rows of one fixed height: past VIRTUAL_ROWS of them only the visible ones are built, in a box that scrolls.
-    const rows = (key, items, build) => items.length <= VIRTUAL_ROWS ? items.map((x, i) => build(x, i))
-      : [div().relative().h(VIRTUAL_VIEW).child(v_virtual_list(`${key}-rows-${ticket.id}`, items.length, ROW_H, (i) => String(i),
-          (range) => items.slice(range.start, range.end).map((x, i) => build(x, range.start + i).h(ROW_H).overflow_hidden())).size_full())
-        .child(Scrollbar.vertical(`${key}-rows-${ticket.id}`).viewport_from_layout().absolute().inset_0())];
     const pill = (id, text, onClick, tone) => h_flex().id(id).flex_none().px(9).py(4).rounded(6).border(1).text_size(12).cursor_pointer()
       .border_color(tone === "primary" ? t.accent : tone === "warn" ? t.blocked : t.border).text_color(tone === "primary" ? t.accent : tone === "warn" ? t.blocked : t.foreground)
       .bg(t.background).hover((st) => st.border_color(t.accent)).on_click((_e, cx) => onClick(cx)).child(text);
@@ -464,37 +446,8 @@ export class TicketV2 {
     const ck = checks(files["EVIDENCE.md"]);
     const waiting = questionCards(ticket);
     const prs = prLinks(ticket, s.factory.repo);
-    const counts = {
-      plan: sl.length ? `${sl.filter((x) => x.state === "done").length} of ${sl.length}` : "",
-      checks: checkCount(ck), questions: waiting.length ? String(waiting.length) : kind === "asks" ? "1" : "",
-      pr: prs.length > 1 ? String(prs.length) : prs[0]?.text ?? "", ask: "",
-    };
-    const tab = V2_TABS.find((x) => x.key === page.tab) ?? V2_TABS[0];
-    if (daemon && tab.id === "memory" && !checking()) {
-      this.loadMemory(ticket, cx);
-      // A smoke run's props (main.js): a search to run, or the editor to open once the digest is read.
-      if (this.seed?.search) { this.search.set_value?.(this.seed.search); this.query = this.seed.search; this.seed.search = null; this.recall(cx, true); }
-      if (this.seed?.edit && this.memory?.id === ticket.id && !this.memory.error) { this.seed.edit = false; this.edit(cx, true); }
-    }
-    const mark = (state) => ({ done: ["✓", t.done], now: ["●", kind === "asks" || kind === "parked" ? askC : t.accent], next: ["○", t.dim] })[state];
-    const row = (id, [m, c], title, note, right) => h_flex().id(id).gap(10).px(10).py(7).rounded(7).items_start().hover((st) => st.bg(t.hover))
-      .child(div().w(14).flex_none().text_color(c).child(m))
-      .child(v_flex().flex_1().min_w_0().gap(1).child(div().text_color(t.foreground).child(title))
-        .when(Boolean(note), (el) => el.child(div().text_size(12).text_color(t.muted).child(note))))
-      .when(Boolean(right), (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(right)));
     const RESULT = { pass: ["✓", t.done], fail: ["✗", t.ansi1], broken: ["⚠", t.blocked], pending: ["○", t.dim] };
-    const panes = {
-      plan: () => sl.length
-        ? [...rows("plan", sl, (x) => row(`slice-${x.n}`, mark(x.state), x.title, x.note, x.state === "done" ? "done" : x.state === "now" ? "now" : "—")),
-          div().px(10).text_size(12).text_color(t.dim).child("From SLICES.md, the plan agent's.")]
-        : [empty(files["SLICES.md"] ? "SLICES.md lists no slices." : "No plan yet. The plan stage writes SLICES.md.")],
-      checks: () => ck.length ? rows("checks", ck, (c, i) => row(`check-${i}`, RESULT[c.result], c.name, c.detail, c.when)) : [empty("No checks have run yet.")],
-      questions: () => [
-        ...(kind === "asks" ? [row("q-live", ["?", askC], terminalQuestion(this.lines ?? [])?.question || ticket.needs?.text || "Its agent asks you in its terminal.", "Waiting on you, in the live terminal", null)] : []),
-        ...waiting.map((q) => row(`q-${q.label}`, ["?", askC], q.text, `Waiting on you · ${q.who}`, q.label)),
-        ...(files["GATES.md"] ? [div().pt(6).px(10).child(label("Answered and decided")), v_flex().id("gates").px(10).gap(2).children(sections("gates", files["GATES.md"]))]
-          : !waiting.length && kind !== "asks" ? [empty("No questions yet.")] : []),
-      ],
+    const extra = {
       pr: () => {
         const cards = crossRepoCards(ticket);
         const watch = watchNote(ticket, now);
@@ -515,7 +468,6 @@ export class TicketV2 {
         const src = askSource(ticket, s.factory.repo, files);
         return [
           v_flex().px(4).gap(6)
-            .child(div().text_color(t.foreground).child(ticket.title))
             .child(h_flex().gap(6).items_center().text_size(12).text_color(t.dim).child(`Source: ${src.line}`)
               .when(Boolean(src.url), (el) => el.child(div().id("ask-source").text_color(t.accent).cursor_pointer().on_click(() => exec("open", [src.url])).child("open ↗")))),
           ...(files["GROOMING.md"] ? [div().pt(4).px(4).child(label("What triage made of it")), div().px(4).child(md("GROOMING.md"))] : []),
@@ -565,88 +517,8 @@ export class TicketV2 {
     };
     const links = sharedLinks(ticket);
     const short = askShort(files);
-    const left = v_flex().id("ticket-left").flex_1().min_w_0().h_full().px(22).py(18).gap(14).overflow_y_scroll()
-      // The number on its own line, then the title in at most two whole lines: a fixed line height and a
-      // box exactly two lines tall, so the cut falls between lines. (The number and title shared a
-      // wrapping row: a long title wrapped below the number and the box cut its line in half.)
-      .child(v_flex().id("title").gap(2)
-        .child(div().id("title-id").text_size(12).text_color(t.dim).child(`#${ticket.id}`))
-        .child(div().id("title-text").line_height(`${TITLE_LINE}px`).max_h(2 * TITLE_LINE).overflow_hidden()
-          .text_size(17).font_semibold().text_color(t.foreground).child(ticket.title)))
-      .child(h_flex().id("chips").gap(6).flex_wrap().children([...chips(ticket, s.factory.repo, files, now), ...(repoBadge(s, ticket) ? [{ id: "repos", label: "repos", value: repoBadge(s, ticket) }] : [])].map(chipEl)))
-      .when(Boolean(short), (el) => el.child(div().id("ask-short").text_color(t.muted).child(short)))
-      .when(Boolean(ticket.warning), (el) => el.child(div().id("budget-warning").text_size(12).text_color(t.blocked).child(`Budget: ${ticket.warning}`)))
-      .when(links.length > 0, (el) => el.child(h_flex().id("shared").gap(6).flex_wrap().items_center()
-        .child(div().text_size(12).text_color(t.dim).child("Shared on claude.ai"))
-        .children(links.map((l) => div().id(`shared-${l.file}`).px(8).py(1).rounded(5).border(1).border_color(t.border).text_size(12)
-          .text_color(t.accent).cursor_pointer().hover((st) => st.bg(t.hover)).on_click(() => exec("open", [l.url])).child(l.label)))))
-      .when(strip.length > 0, (el) => el.child(stripEl()))
-      .child(h_flex().id("tabs").gap(2).border_b(1).border_color(t.border)
-        .children(V2_TABS.map((x) => h_flex().id(`tab-${x.key}`).flex_none().gap(4).px(10).py(6).cursor_pointer().border_b(2)
-          .border_color(x.key === tab.key ? t.accent : t.background).text_color(x.key === tab.key ? t.foreground : t.muted)
-          .hover((st) => st.text_color(t.foreground)).on_click((_e, cx) => { page.tab = x.key; cx.notify(); })
-          .child(x.title).when(Boolean(counts[x.id]), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(counts[x.id])))))
-        .child(div().flex_1())
-        .child(div().flex_none().text_size(11.5).text_color(t.dim).child("⌘⌥1–6")))
-      .child(v_flex().id(`pane-${tab.id}`).gap(2).children(panes[tab.id]()));
-
-    // ── right ─────────────────────────────────────────────────────────────
-    const who = agentLine(ticket, kind, ticket.events, now);
-    const bar = tokenBar(ticket);
-    const agentEl = v_flex().id("agent").px(16).py(14).gap(8).border_b(1).border_color(t.border)
-      .child(h_flex().gap(10).items_center()
-        .child(div().size(9).flex_none().rounded_full().bg(tone(who.tone)))
-        .child(div().flex_1().min_w_0().truncate().font_semibold().text_color(t.foreground).child(who.who))
-        .child(div().flex_none().text_size(12).text_color(t.muted).child(who.time)))
-      .child(v_flex().gap(2)
-        .child(h_flex().h(5).rounded(3).bg(t.border).overflow_hidden()
-          .child(div().h_full().w(`${(bar.input * 100).toFixed(1)}%`).bg(bar.warn ? t.blocked : t.accent)))
-        .child(h_flex().h(3).rounded(2).bg(t.border).overflow_hidden()
-          .child(div().h_full().w(`${(bar.output * 100).toFixed(1)}%`).bg(t.done))))
-      .child(h_flex().gap(8).text_size(11.5).text_color(t.muted)
-        .child(div().flex_1().min_w_0().truncate().child(bar.left))
-        .when(Boolean(bar.right), (el) => el.child(div().flex_none().child(bar.right))));
-
     const mono = cx.theme?.()?.typography?.mono ?? "Menlo";
-    const termEl = kind === "working" && ticket.terminal && v_flex().id("live-terminal").mx(16).mt(12).rounded(8).border(1).border_color(t.border).bg(t.background)
-      .child(h_flex().gap(8).px(10).py(6).border_b(1).border_color(t.border).text_size(11.5).text_color(t.dim)
-        .child(div().flex_1().child(`live · ${ticket.terminal} · read-only`))
-        .child(div().id("open-terminal").text_color(t.accent).cursor_pointer().on_click(() => peekAgent(ticket)).child("open  e")))
-      .child(v_flex().id("tail").px(12).py(8).max_h(250).overflow_y_scroll().font_family(mono).text_size(11.5).text_color(t.muted)
-        .children(!daemon ? [div().text_color(t.dim).child("Sample data: no live terminal to show.")]
-          : this.lines == null ? [div().text_color(t.dim).child("Reading the terminal…")]
-          : this.lines.slice(-14).map((l, i) => div().id(`tl-${i}`).whitespace_nowrap().overflow_hidden().text_color(/^\s*⏺/.test(l) ? t.foreground : /^\s*✻/.test(l) ? t.accent : t.muted).child(l || " "))));
-
-    // The inline question card: the question the agent asks (its options from the live screen), or a
-    // parked ticket's questions. Your own words go in the box; Send answers.
-    let qEl = null;
-    if (waitsOnYou(kind)) {
-      const tq = kind === "asks" ? terminalQuestion(this.lines ?? []) : null;
-      const qs = kind === "asks" ? [tq?.question || ticket.needs?.text || "Its agent asks you in its terminal."]
-        : waiting.length ? waiting.map((q) => `${waiting.length > 1 ? `${q.label} · ` : ""}${q.text}`) : [ticket.needs?.text ?? "It stopped."];
-      const opts = tq?.options ?? [];
-      const talk = talkable(ticket);
-      qEl = v_flex().id("question").mx(16).mt(12).p(12).gap(8).rounded(8).border(1).border_color(askC).bg(t.surface)
-        .child(h_flex().gap(8).text_size(11).font_semibold().text_color(askC)
-          .child(div().flex_1().child((kind === "asks" ? `${ticket.agent ?? ticket.stage ?? "its agent"} asks in its terminal` : waiting.length ? "parked question" : "parked").toUpperCase()))
-          .child(div().text_color(t.dim).child(kind === "asks" ? "1 / 1" : `${qs.length} open`)))
-        .children(qs.map((q, i) => div().id(`qt-${i}`).font_semibold().text_color(t.foreground).child(q)))
-        .children(opts.map((o) => h_flex().id(`opt-${o.n}`).gap(8).px(9).py(7).rounded(6).border(1).items_start().cursor_pointer()
-          .border_color(this.pick === o.n ? askC : t.border).when(this.pick === o.n, (el) => el.bg(`${askC}22`))
-          .hover((st) => st.border_color(askC)).on_click((_e, cx) => { this.pick = this.pick === o.n ? null : o.n; cx.notify(); })
-          .child(div().w(18).flex_none().text_size(11).text_color(t.dim).child(`${o.n}.`))
-          .child(v_flex().flex_1().min_w_0().child(div().text_color(t.foreground).child(o.label))
-            .when(Boolean(o.detail), (el) => el.child(div().text_size(12).text_color(t.muted).child(o.detail))))))
-        .child(h_flex().gap(8).items_center()
-          .child(this.input ? div().id("answer-box").flex_1().min_w_0().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).w_full().h(32).px(9).rounded(6).border(1).border_color(t.border).bg(t.background).text_size(12.5).text_color(t.foreground)) : div().flex_1())
-          .child(div().id("send").px(11).py(6).rounded(6).border(1).border_color(askC).text_color(askC).text_size(12.5).cursor_pointer()
-            .hover((st) => st.opacity(0.85)).on_click((_e, cx) => this.send(cx)).child(kind === "asks" ? "Send" : "Answer & resume")))
-        .child(div().text_size(11.5).text_color(t.dim).child(kind === "asks"
-          ? "Typed into the live terminal, the same as answering there; it opens after."
-          : `Restarts ${ticket.state === "grooming" ? "grooming" : ticket.stage ?? "its stage"} with your answer${talk ? "; u talks it through in a fresh session instead" : ""}.`));
-    }
-
-    const rules = kind === "ready" && v_flex().id("ready-rules").px(16).pt(14).gap(4)
+    const rules = kind === "ready" && v_flex().id("ready-rules").gap(4)
       .child(label("Ready rules", this.rules?.length ? `${this.rules.filter((r) => r.result === "pass").length} of ${this.rules.length}` : null))
       .children(this.rules?.length ? this.rules.map((r, i) => h_flex().id(`rule-${i}`).gap(8).items_start()
         .child(div().w(14).flex_none().text_color(RESULT[r.result === "skipped" ? "pending" : r.result][1]).child(RESULT[r.result === "skipped" ? "pending" : r.result][0]))
@@ -654,30 +526,6 @@ export class TicketV2 {
         : [div().text_size(12).text_color(t.muted).child(readyCount(ticket) ? `${readyCount(ticket)} pass.` : "The pr stage checks them.")]);
 
     const d = this.diffFor === ticket.id ? this.diff : null;
-    const STATUS_C = { A: t.done, D: t.ansi1, R: t.accent, M: t.accent };
-    const filesEl = !["grooming", "queued"].includes(ticket.state) && v_flex().id("files").px(16).pt(14).gap(3)
-      .child(label("Files changed", d?.text))
-      .children(!daemon ? [div().text_size(12).text_color(t.dim).child("Sample data: d shows a real ticket's diff.")]
-        : !d ? [div().text_size(12).text_color(t.dim).child("Reading the diff…")]
-        : d.error ? [div().text_size(12).text_color(t.dim).child(d.error)]
-        : !d.files.length ? [div().text_size(12).text_color(t.dim).child("No changes yet.")]
-        : [...d.files.slice(0, 8).map((f, i) => h_flex().id(`file-${i}`).gap(8).font_family(mono).text_size(12).items_center().cursor_pointer().hover((st) => st.bg(t.hover))
-            .on_click((_e, cx) => { showFile(ticket, f.path); cx.notify(); })
-            .child(div().w(10).flex_none().text_color(STATUS_C[f.status]).child(f.status))
-            .child(div().flex_1().min_w_0().truncate().text_color(t.foreground).child(f.path))
-            .child(div().flex_none().text_color(t.done).child(f.add ? `+${f.add}` : ""))
-            .child(div().flex_none().text_color(t.ansi1).child(f.del ? `−${f.del}` : ""))),
-          ...(d.files.length > 8 ? [div().text_size(12).text_color(t.dim).child(`and ${d.files.length - 8} more · d shows them all`)] : [])]);
-
-    const feed = activity(ticket.events, now, 8);
-    const activityEl = v_flex().id("activity").px(16).pt(14).pb(12).gap(1)
-      .child(label("Activity"))
-      .children(feed.length ? feed.map((e, i) => h_flex().id(`ev-${i}`).gap(8).py(2).text_size(12).items_start()
-        .child(div().w(44).flex_none().text_right().text_color(t.dim).child(e.time))
-        .child(div().w(14).flex_none().text_color(tone(e.tone)).child(e.mark))
-        .child(div().flex_1().min_w_0().text_color(t.muted).child(e.text)))
-        : [div().text_size(12).text_color(t.dim).child("Nothing in the journal yet.")]);
-
     const btns = buttons(ticket, kind);
     const button = (b) => h_flex().id(`btn-${b.id}`).gap(6).px(11).py(6).rounded(6).border(1).items_center().cursor_pointer().text_size(12.5)
       .border_color(b.tone === "primary" ? t.accent : b.tone === "ask" ? askC : t.border).bg(t.background)
@@ -687,39 +535,19 @@ export class TicketV2 {
     const refresh = h_flex().id("btn-refresh").px(11).py(6).rounded(6).border(1).border_color(t.border).bg(t.background).cursor_pointer().text_size(12.5)
       .text_color(t.muted).hover((st) => st.border_color(t.accent)).on_click(() => page.refresh(ticket, cx)).child(page.refreshing ? "Refreshing…" : "Refresh");
 
-    const right = v_flex().id("ticket-right").flex_1().min_w_0().h_full().bg(t.surface).border_l(1).border_color(t.border)
-      .child(v_flex().id("right-scroll").flex_1().min_h(0).overflow_y_scroll()
-        .child(agentEl)
-        .when(Boolean(leadStatus(s)), (el) => { const ls = leadStatus(s), l = leadOn(s) ? leadLine(ticket) : null;
-          return el.child(v_flex().id("lead-line").px(16).py(10).gap(3).border_b(1).border_color(t.border).text_size(12)
-            .child(label("Ticket lead", div().text_color(ls.on ? t.done : t.dim).child(ls.text)))
-            .when(Boolean(l), (e) => e.child(div().text_color(t.muted).child(l.last)).children(l.prs.map((x, i) => div().id(`lp-${i}`).text_color(t.dim).child(x))))); })
-        .when(Boolean(termEl), (el) => el.child(termEl))
-        .when(Boolean(qEl), (el) => el.child(qEl))
-        .when(Boolean(rules), (el) => el.child(rules))
-        .when(Boolean(filesEl), (el) => el.child(filesEl))
-        .child(activityEl))
-      .child(h_flex().id("actions").flex_none().gap(8).flex_wrap().px(16).py(12).border_t(1).border_color(t.border)
-        .children(btns.map(button)).child(div().flex_1()).child(refresh));
-
-    // ── Overview · Chat · Diff ───────────────────────────────────────────
-    const views = ticketViews(s) ?? [];
-    // A sidebar click asked for this ticket on Chat (factory-tickets, lib/sidebar.js threadTarget).
-    const ask = shared(OPEN_KEY);
-    if (askedView(ask, ticket.id, now) && ask.at !== this.asked) { this.asked = ask.at; page.view = ask.view; }
-    const view = views.some((v) => v.id === page.view) ? page.view : defaultView(views);
-    if (view !== "diff") this.diffFile = null;
-    // The sidebar reads which view shows, to open its threads on Chat while it does.
-    // Written from a task after the frame: Herdr drops a setShared made while drawing.
-    if (!checking() && shared(VIEW_KEY) !== view && this.publishing !== view) {
-      this.publishing = view;
+    // ── The page: one chat, its run panel beside it ──────────────────────
+    // The sidebar reads which view shows, to open its threads on the chat while it does; there is one
+    // view now, so it is always "chat". Written from a task after the frame: Herdr drops a setShared made while drawing.
+    if (!checking() && shared(VIEW_KEY) !== "chat" && this.publishing !== "chat") {
+      this.publishing = "chat";
       cx.spawn(async (cx) => {
         await new Promise((done) => cx.timer.after(0, done));
         this.publishing = null;
-        if (shared(VIEW_KEY) !== view) setShared(VIEW_KEY, view);
+        if (shared(VIEW_KEY) !== "chat") setShared(VIEW_KEY, "chat");
       });
     }
     const lead = leadOn(s);
+    const leadInfo = leadStatus(s) ? { ls: leadStatus(s), l: lead ? leadLine(ticket) : null } : null;
     const move = yourMove(ticket, { question: kind === "asks" ? terminalQuestion(this.lines ?? []) : null, waiting, blueprint: bp });
     const moveEl = move && v_flex().id("your-move").flex_none().mx(16).my(10).p(12).gap(8).rounded(8).border(1).border_color(askC).bg(t.surface)
       .child(h_flex().gap(8).text_size(11).font_semibold().text_color(askC).child(div().flex_1().child("YOUR MOVE")))
@@ -789,27 +617,39 @@ export class TicketV2 {
         .children(chipsFor.map((o) => div().id(`pick-${o.id}`).px(7).py(1).rounded(5).border(1).border_color(t.border).text_color(t.muted).cursor_pointer()
           .hover((st) => st.border_color(t.accent)).on_click((_e, cx) => runCli(o, cx)).child(o.label)))));
     const banner = turnBanner(ticket);
-    const dprs = diffPrs(ticket, s);
-    const pr = dprs?.find((p) => p.number === this.diffPr) ?? dprs?.[0];
     const open = panelOpen(shared(PANEL_KEY));
-    const panel = view === "chat" && panelShown(open, this.chatW);
-    if (panel && daemon && !checking()) this.loadMemory(ticket, cx);
-    const switchEl = h_flex().id("views").flex_none().gap(10).px(16).py(7).items_center().border_b(1).border_color(t.border)
-      .child(div().flex_1().min_w_0().truncate().text_size(12.5).text_color(t.muted)
-        .child(view === "overview" ? " " : `#${ticket.id} ${ticket.title}`))
-      .child(h_flex().id("view-switch").flex_none().rounded(6).border(1).border_color(t.border).overflow_hidden()
-        .children(views.map((v, i) => div().id(`view-${v.id}`).px(10).py(2).text_size(12).cursor_pointer().when(i > 0, (el) => el.border_l(1).border_color(t.border))
-          .bg(v.id === view ? t.raised : t.background).text_color(v.id === view ? t.foreground : t.muted)
-          .hover((st) => st.text_color(t.foreground)).on_click((_e, cx) => { page.view = v.id; cx.notify(); })
-          .child(v.title))))
-      .when(view === "overview", (el) => el.child(div().id("dock-toggle").flex_none().px(10).py(2).rounded(6).border(1).border_color(t.border).text_size(12).cursor_pointer()
-        .bg(this.dock.open ? t.raised : t.background).text_color(this.dock.open ? t.foreground : t.muted).hover((st) => st.text_color(t.foreground))
-        .on_click((_e, cx) => { this.dock.open = !this.dock.open; cx.notify(); }).child("Dock")))
-      .child(div().flex_none().text_size(11.5).text_color(t.dim).child("⌘⌥7–9"));
-    const chatEl = lead ? (view === "chat" && this.leadChat(page, ticket, t, now)) : (view === "chat" || this.chat.entity) && this.chat.render(ticket, s, cx, view === "chat", { open, folded: open && !panel });
+    const panel = panelShown(open, this.chatW);
+    if (daemon && !checking() && (panel || this.tabOf(page) === "memory")) this.loadMemory(ticket, cx);
+    // A smoke run's props (main.js): a search to run, or the digest editor to open once it is read.
+    if (daemon && !checking() && panel && this.tabOf(page) === "memory") {
+      if (this.seed?.search) { this.search.set_value?.(this.seed.search); this.query = this.seed.search; this.seed.search = null; this.recall(cx, true); }
+      if (this.seed?.edit && this.memory?.id === ticket.id && !this.memory.error) { this.seed.edit = false; this.edit(cx, true); }
+    }
+    // The slim header (docs/prototypes, ticket redesign 12): the title and what acts on the whole ticket on one line,
+    // then the blueprint, cost and budget chips, the ask and the shared links. No Overview · Chat · Diff switch.
+    const hbtn = (id, text, key, on, active) => h_flex().id(id).flex_none().gap(5).px(9).py(2).rounded(6).border(1).items_center().text_size(12).cursor_pointer()
+      .border_color(active ? t.accent : t.border).bg(active ? t.raised : t.background).text_color(active ? t.foreground : t.muted)
+      .hover((st) => st.text_color(t.foreground)).on_click(on).child(text).when(Boolean(key), (el) => el.child(div().text_size(11).text_color(t.dim).child(key)));
+    const started = !["grooming", "queued"].includes(ticket.state);
+    const headerEl = v_flex().id("ticket-header").flex_none().gap(5).px(16).py(8).border_b(1).border_color(t.border)
+      .child(h_flex().id("views").gap(8).items_center()
+        .child(div().id("title-text").flex_1().min_w_0().truncate().text_size(14).font_semibold().text_color(t.foreground).child(`#${ticket.id} ${ticket.title}`))
+        .when(started, (el) => el.child(hbtn("btn-diff", "Diff", "d", () => act({ kind: "diff" }, ticket))))
+        .when(Boolean(ticket.terminal), (el) => el.child(hbtn("btn-terminal", "Terminal", "e", () => peekAgent(ticket))))
+        .child(hbtn("dock-toggle", "Dock", null, (_e, cx) => { this.dock.open = !this.dock.open; cx.notify(); }, this.dock.open))
+        .child(hbtn("btn-refresh", page.refreshing ? "Refreshing…" : "Refresh", null, () => page.refresh(ticket, cx)))
+        .child(hbtn("panel-toggle", "Run panel", PANEL_HINT, (_e, cx) => { setShared(PANEL_KEY, !open); cx.notify(); }, open)))
+      .child(h_flex().id("chips").gap(6).flex_wrap().items_center()
+        .children([...chips(ticket, s.factory.repo, files, now), ...(repoBadge(s, ticket) ? [{ id: "repos", label: "repos", value: repoBadge(s, ticket) }] : [])].map(chipEl))
+        .when(links.length > 0, (el) => el.child(div().text_size(12).text_color(t.dim).child("Shared on claude.ai")).children(links.map((l) => div().id(`shared-${l.file}`)
+          .px(8).py(1).rounded(5).border(1).border_color(t.border).text_size(12).text_color(t.accent).cursor_pointer().hover((st) => st.bg(t.hover))
+          .on_click(() => exec("open", [l.url])).child(l.label)))))
+      .when(Boolean(short), (el) => el.child(div().id("ask-short").truncate().text_size(12).text_color(t.muted).child(short)))
+      .when(Boolean(ticket.warning), (el) => el.child(div().id("budget-warning").text_size(12).text_color(t.blocked).child(`Budget: ${ticket.warning}`)));
+    const chatEl = lead ? this.leadChat(page, ticket, t, now) : this.chat.render(ticket, s, cx, true, { open, folded: open && !panel });
     // The page focuses itself on mouse down; inside the chat (and its panel) that would pull focus
     // out of its message box right after a click puts it there, so the chat keeps its own clicks.
-    const body = view === "chat" ? v_flex().id("chat-shell").flex_1().min_h(0)
+    const shell = v_flex().id("chat-shell").flex_1().min_h(0)
         .when(strip.length > 0, (el) => el.child(div().id("chat-strip").flex_none().px(16).py(8).border_b(1).border_color(t.border).child(stripEl())))
         .child(h_flex().id("turn-banner").flex_none().gap(8).px(16).py(5).items_center().border_b(1).border_color(t.border).text_size(12)
           .child(div().size(7).flex_none().rounded_full().bg(banner.tone === "ask" ? askC : banner.tone === "work" ? t.accent : t.dim))
@@ -827,27 +667,22 @@ export class TicketV2 {
           .when(Boolean(startEl), (el) => el.child(startEl))
           .when(Boolean(briefEl), (el) => el.child(briefEl))
           .when(Boolean(moveEl), (el) => el.child(moveEl)))
-        .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC, lanes, grouped, picked }))))
-      : view === "diff" && pr ? v_flex().id("diff-prs").flex_1().min_h(0)
-        .child(h_flex().flex_none().gap(6).px(16).py(6).border_b(1).border_color(t.border).children(dprs.map((p) => div().id(`pr-${p.number}`).px(10).py(2).rounded(6).border(1)
-          .border_color(p.number === pr.number ? t.accent : t.border).text_size(12).cursor_pointer().text_color(p.number === pr.number ? t.foreground : t.muted)
-          .on_click((_e, cx) => { this.diffPr = p.number; this.diffFile = null; cx.notify(); }).child(p.label))))
-        .child(this.diffView(ticket, daemon, this.prDiffs[`${ticket.id}:${pr.number}`] ?? null, t, mono))
-      : view === "diff" ? this.diffView(ticket, daemon, d, t, mono)
-      : this.dock.open ? h_resizable("ticket-dock").flex_1().min_h(0)
-        .child(resizable_panel().child(h_flex().size_full().child(left).child(right)))
-        .child(resizable_panel().size(DOCK_W).size_range(260, 900).child(this.dockView(ticket, daemon, d, t, mono, cx)))
-      : h_flex().id("overview").flex_1().min_h(0).child(left).child(right);
+        .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC, lanes, grouped, picked, prs, extra, rules, started, sections, files, lead: leadInfo }))));
+    // The dock (lib/dock.js) opens beside the page from the header: every file of the ticket, its diff.
+    const body = this.dock.open ? h_resizable("ticket-dock").flex_1().min_h(0)
+      .child(resizable_panel().child(shell))
+      .child(resizable_panel().size(DOCK_W).size_range(260, 900).child(this.dockView(ticket, daemon, d, t, mono, cx)))
+      : shell;
 
     return v_flex().size_full().text_size(13).rounded(10).bg(t.background).border(1).border_color(t.border).overflow_hidden()
       .track_focus(page.handle).on_mouse_down("left", () => page.handle.focus())
       .on_key_down((e, cx) => {
-        if (this.typing || view === "chat") return; // keys typed in a box, the editor or the chat stay there
-        if (/^[1-6]$/.test(e.key) && !e.modifiers.platform && !e.modifiers.control && !e.modifiers.alt) { page.tab = e.key; page.view = "overview"; cx.stop_propagation(); cx.notify(); return; }
+        // Bare keys only while the page itself has focus: typed in the chat's box, the answer box or the editor they stay there.
+        if (this.typing || !page.handle.is_focused?.()) return;
         const a = pageKey(keyAction(e), ticket, kind);
         if (a && a.kind !== "move" && a.kind !== "open") { this.act(a, ticket, s); cx.stop_propagation(); }
       })
-      .child(switchEl)
+      .child(headerEl)
       .child(body);
   }
 
@@ -921,12 +756,15 @@ export class TicketV2 {
           ...(run.grouped ? run.lanes.flatMap((r, i) => r.branches ? [bracket(i, r)] : [line(`run-st-${i}`, MARK[r.state] ?? MARK.next, r.label ? `${r.name} · ${r.label}` : r.name, [r.irreversible ? "can't be undone" : null, r.gate === "human" ? "waits for you" : null].filter(Boolean).join(" · "), null)])
           : run.strip.length ? run.strip.map((st, i) => line(`run-st-${i}`, MARK[st.state] ?? MARK.next, st.name, st.sub, null)) : [note("stages-empty", "No stages yet.")])),
         section("run-plan", label("Plan", run.sl.length ? `${run.sl.filter((x) => x.state === "done").length} of ${run.sl.length}` : ""),
-          ...(run.sl.length ? run.sl.map((x) => line(`run-slice-${x.n}`, MARK[x.state] ?? MARK.next, x.title, x.note, x.state === "done" ? "done" : x.state === "now" ? "now" : null))
+          ...(run.sl.length ? [...run.sl.slice(0, VIRTUAL_ROWS).map((x) => line(`run-slice-${x.n}`, MARK[x.state] ?? MARK.next, x.title, x.note, x.state === "done" ? "done" : x.state === "now" ? "now" : null)),
+            ...(run.sl.length > VIRTUAL_ROWS ? [note("plan-more", `and ${run.sl.length - VIRTUAL_ROWS} more in SLICES.md`)] : [])]
             : [note("plan-empty", "No plan yet. The plan stage writes SLICES.md.")])),
       ],
       activity: () => [
+        ...(run.lead ? [section("run-lead", label("Ticket lead", run.lead.ls.text), ...(run.lead.l ? [note("lead-last", run.lead.l.last), ...run.lead.l.prs.map((x, i) => note(`lead-pr-${i}`, x))] : []))] : []),
         section("run-checks", label("Checks", checkCount(run.ck)),
-          ...(run.ck.length ? run.ck.map((c, i) => line(`run-check-${i}`, RESULT[c.result] ?? RESULT.pending, c.name, c.detail, c.when)) : [note("checks-empty", "No checks have run yet.")])),
+          ...(run.ck.length ? [...run.ck.slice(0, VIRTUAL_ROWS).map((c, i) => line(`run-check-${i}`, RESULT[c.result] ?? RESULT.pending, c.name, c.detail, c.when)),
+            ...(run.ck.length > VIRTUAL_ROWS ? [note("checks-more", `and ${run.ck.length - VIRTUAL_ROWS} more in EVIDENCE.md`)] : [])] : [note("checks-empty", "No checks have run yet.")])),
         section("panel-journal", label("Journal"),
           ...(p.events.length ? p.events.map((e, i) => h_flex().id(`pev-${i}`).gap(8).py(1).text_size(12).items_start()
             .child(div().w(40).flex_none().text_right().text_color(t.dim).child(e.time))
@@ -942,29 +780,32 @@ export class TicketV2 {
           ...(run.waiting.length ? run.waiting.map((q) => line(`run-q-${q.label}`, ["?", run.askC], q.text, `Waiting on you · ${q.who}`, q.label))
             : run.kind === "asks" ? [line("run-q-live", ["?", run.askC], ticket.needs?.text || "Its agent asks you in its terminal.", "Waiting on you, in the live terminal", null)]
             : [note("questions-empty", "No questions yet.")])),
+        ...(run.files["GATES.md"] ? [section("run-gates", label("Answered and decided"), ...run.sections("gates", run.files["GATES.md"]))] : []),
+        section("run-source", label("Where it came from"), ...run.extra.ask()),
       ],
-      memory: () => [section("panel-memory", label("Ticket memory", g.age),
+      // A real factory: the full memory (digest, its search, Edit and Rebuild). Sample data: the short digest.
+      memory: () => s.source === "daemon" ? run.extra.memory() : [section("panel-memory", label("Ticket memory", g.age),
         ...(g.note ? [note("digest-note", g.note)] : []),
         ...g.sections.map((sec, i) => v_flex().id(`digest-sec-${i}`).gap(1)
           .when(Boolean(sec.heading), (el) => el.child(div().text_size(11.5).font_semibold().text_color(t.muted).child(sec.heading)))
           .children(sec.lines.map((l, j) => div().id(`digest-line-${i}-${j}`).text_size(12).text_color(t.foreground).child(l)))),
         h_flex().id("memory-files").gap(10).children(["digest.md"].map((n) => div().id(`memory-file-${n}`).text_size(12).font_family(mono).text_color(t.accent).cursor_pointer()
-          .hover((st) => st.text_color(t.foreground)).tooltip(`${n}: open it`).on_click((_e, cx) => { showFile(ticket, n); cx.notify(); }).child(n))),
-        h_flex().child(div().id("edit-on-memory").flex_none().px(9).py(4).rounded(6).border(1).border_color(t.border).text_size(12).cursor_pointer()
-          .text_color(t.foreground).hover((st) => st.border_color(t.accent))
-          .on_click((_e, cx) => { page.view = "overview"; page.tab = "6"; cx.notify(); }).child("Edit on Memory")))],
+          .hover((st) => st.text_color(t.foreground)).tooltip(`${n}: open it`).on_click((_e, cx) => { showFile(ticket, n); cx.notify(); }).child(n))))],
       changes: () => [section("panel-changes", label("Changes", p.changes.total),
-        ...(p.changes.note ? [note("changes-note", p.changes.note)] : []), ...p.changes.files.map(file))],
+        ...(p.changes.files.length ? [div().id("changes-diff").flex_none().px(9).py(4).rounded(6).border(1).border_color(t.border).text_size(12).cursor_pointer()
+          .text_color(t.foreground).hover((st) => st.border_color(t.accent)).tooltip("The whole diff in a window").on_click(() => act({ kind: "diff" }, ticket)).child("Open the diff  d")] : []),
+        ...(p.changes.note ? [note("changes-note", p.changes.note)] : []), ...p.changes.files.map(file)),
+        ...(run.rules ? [run.rules] : []),
+        section("run-prs", label("Pull requests", run.prs.length > 1 ? String(run.prs.length) : ""), ...run.extra.pr())],
     };
     // The page's mouse-down focuses the page, which would take focus from the chat's message box.
     return v_flex().id("chat-panel").w(PANEL_W).flex_none().h_full().border_l(1).border_color(t.border).bg(t.surface)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(h_flex().flex_none().px(12).pt(8).gap(2).items_center().flex_wrap().border_b(1).border_color(t.border).text_size(12)
-        .children(RUN_TABS.map((x) => div().id(`run-tab-${x.id}`).px(7).py(5).cursor_pointer().border_b(2)
+      .child(h_flex().id("run-tabs").flex_none().px(8).pt(8).gap(0).items_center().border_b(1).border_color(t.border).text_size(12)
+        .children(RUN_TABS.map((x) => div().id(`run-tab-${x.id}`).flex_none().whitespace_nowrap().px(6).py(5).cursor_pointer().border_b(2)
           .border_color(x.id === tab.id ? t.accent : t.surface).text_color(x.id === tab.id ? t.foreground : t.muted)
           .hover((st) => st.text_color(t.foreground)).on_click((_e, cx) => { page.runTab = x.id; cx.notify(); }).child(x.title)))
         .child(div().flex_1())
-        .child(div().text_color(t.dim).child(PANEL_HINT))
         .child(div().id("panel-close").px(6).py(2).rounded(5).cursor_pointer().text_color(t.muted)
           .hover((st) => st.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { setShared(PANEL_KEY, false); cx.notify(); }).child("×")))
       .child(v_flex().id(`panel-scroll-${tab.id}`).flex_1().min_h(0).overflow_y_scroll().px(12).py(12).gap(14).children(panes[tab.id]()));

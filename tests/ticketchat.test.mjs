@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
-import { leadSleep, LEAD_ASLEEP, TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, daemonActions, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, defaultView, turnBanner, yourMove, RUN_TABS, runTab, blankStart, startPaths, briefReady, briefParts, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_PIPELINE, NO_BLUEPRINT, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
+import { leadSleep, LEAD_ASLEEP, leadOn, leadStatus, leadSend, leadEvents, daemonActions, tabOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, turnBanner, yourMove, RUN_TABS, runTab, blankStart, startPaths, briefReady, briefParts, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_PIPELINE, NO_BLUEPRINT, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
 
 // The V2 Chat view (mods/factory-chat): which session it shows, the transcript it reads and the
 // terminal it types into, then its real render() against tests/fake-gpui.mjs, and the gate.
@@ -72,16 +72,14 @@ test("read-only: no agent running, an earlier session, or sample data", () => {
   assert.match(chatEmpty({ cloud: true }, [{}], { terminal: null }), /cloud/);
 });
 
-test("the gate: Overview · Chat · Diff only with V2_UI on; ⌘⌥7–9 pick them", () => {
-  assert.equal(ticketViews({ ui: { v2: false } }), null);
-  assert.equal(ticketViews(null), null);
-  assert.deepEqual(ticketViews({ ui: { v2: true } }).map((v) => v.title), ["Overview", "Chat", "Diff"]);
-  assert.equal(viewOf("view-chat"), "chat");
-  assert.equal(viewOf("tab-1"), null);
+test("⌘⌥1–6 pick the run panel's tabs in order; there is no view switch left (⌘⌥7–9 are gone)", () => {
+  assert.equal(tabOf("tab-1"), "blueprint");
+  assert.equal(tabOf("factory-ticket.tab-6"), RUN_TABS[5].id);
+  assert.equal(tabOf("tab-7"), null);
+  assert.equal(tabOf("view-chat"), null);
   const keys = JSON.parse(readFileSync("keys.json", "utf8"))["layout:factory"];
-  for (const v of TICKET_VIEWS) assert.equal(keys[`cmd-alt-${v.key}`], `factory-ticket.view-${v.id}`);
-  // ⌘⌥1–6 stay the Overview's tabs, so the new chords take keys nothing else has.
-  assert.deepEqual(TICKET_VIEWS.map((v) => v.key), ["7", "8", "9"]);
+  for (const n of ["1", "2", "3", "4", "5", "6"]) assert.equal(keys[`cmd-alt-${n}`], `factory-ticket.tab-${n}`);
+  for (const n of ["7", "8", "9"]) assert.equal(keys[`cmd-alt-${n}`], undefined);
 });
 
 // ── the chat's render ──────────────────────────────────────────────────────
@@ -199,37 +197,27 @@ function page(v2, view) {
   fake.status = { ...structuredClone(status), source: "fixture", ui: { v2 } };
   const p = new FactoryTicket();
   p.init({}, cx);
-  if (view) p.view = view;
   p.files = {};
   p.id = p.at = undefined;
   const all = find(p.render(cx), () => true);
   return new Set(all.map(({ n }) => n.calls.id?.[0]).filter(Boolean));
 }
 
-test("gate on: the Ticket page has Overview · Chat · Diff; Chat embeds the chat, Diff the diff", () => {
-  const ids = page(true, "overview");
-  for (const id of ["views", "view-overview", "view-chat", "view-diff", "overview", "ticket-left", "ticket-right"]) assert.ok(ids.has(id), id);
-  const chatIds = page(true, "chat");
-  assert.ok(chatIds.has("chat-view"));
-  assert.ok(!chatIds.has("ticket-left"));
-  assert.ok(page(true, "diff").has("diff-view"));
+test("gate on: the Ticket page is one chat page: header, chat and run panel, no switch, no Overview or Diff view", () => {
+  const ids = page(true);
+  for (const id of ["ticket-header", "btn-diff", "dock-toggle", "panel-toggle", "chat-shell", "chat-view"]) assert.ok(ids.has(id), id);
+  for (const id of ["views-switch", "view-switch", "view-overview", "view-chat", "view-diff", "overview", "ticket-left", "ticket-right", "diff-view"]) assert.ok(!ids.has(id), id);
 });
 
 test("gate off: the page is today's, with no switch and no chat", () => {
-  const ids = page(false, "chat");
-  for (const id of ["views", "view-chat", "chat-view", "diff-view", "factory-chat"]) assert.ok(!ids.has(id), id);
+  const ids = page(false);
+  for (const id of ["ticket-header", "view-chat", "chat-view", "diff-view", "factory-chat"]) assert.ok(!ids.has(id), id);
   assert.ok(ids.has("ticket"));
 });
 
 // ── phase 2: the sidebar as the thread list, and the Changes + ticket memory panel ─────────
 
-test("a sidebar click's ask opens this ticket on its view while fresh; ⌘⌥0 toggles the panel", () => {
-  const at = NOW - 2000;
-  assert.equal(askedView({ id: 412, view: "chat", at }, 412, NOW), "chat");
-  assert.equal(askedView({ id: 412, view: "chat", at }, 418, NOW), null); // another ticket's
-  assert.equal(askedView({ id: 412, view: "chat", at: NOW - 60_000 }, 412, NOW), null); // stale, from before a restart
-  assert.equal(askedView({ id: 412, view: "nope", at }, 412, NOW), null);
-  assert.equal(askedView(null, 412, NOW), null);
+test("⌘⌥0 toggles the run panel", () => {
   const keys = JSON.parse(readFileSync("keys.json", "utf8"))["layout:factory"];
   assert.equal(keys["cmd-alt-0"], "factory-ticket.chat-panel");
   assert.equal(Object.keys(keys).filter((k) => keys[k] === "factory-ticket.chat-panel").length, 1);
@@ -296,7 +284,7 @@ function chatPage({ width = 1400, panel = null, prep = () => {}, tweak = {} } = 
   return { v2, pg, draw, click: (all, id) => all.find(({ n }) => n.calls.id?.[0] === id).n.calls.on_click[0]({}, cx) };
 }
 
-test("Chat with the panel: Changes (a click opens that file's diff), the digest with Edit on Memory, the journal", async () => {
+test("Chat with the panel: Changes (a click opens that file's diff), the digest, the journal", async () => {
   const { pg, draw, click, v2 } = chatPage();
   let { all, ids, words } = draw();
   // Chat first: the banner and the stage strip above the chat, the run panel's tabs beside it; Blueprint shows first.
@@ -314,7 +302,7 @@ test("Chat with the panel: Changes (a click opens that file's diff), the digest 
   assert.match(words, /\+2/);
   click(all, "run-tab-memory");
   ({ all, ids, words } = draw());
-  for (const id of ["panel-memory", "digest-sec-0", "edit-on-memory"]) assert.ok(ids.has(id), id);
+  for (const id of ["memory-search", "digest-head", "digest-edit", "digest-rebuild"]) assert.ok(ids.has(id), id);
   assert.match(words, /Current state/);
   assert.match(words, /S2 middleware half done/);
   click(all, "run-tab-activity");
@@ -334,31 +322,18 @@ test("Chat with the panel: Changes (a click opens that file's diff), the digest 
   // A file name opens the file popup (a window over the page), not the page's Diff view.
   fake.overlays = [];
   click(all, "chg-1");
-  assert.equal(pg.view, "chat");
   assert.equal(fake.overlays.length, 1);
   assert.deepEqual([fake.overlays[0].mod, fake.overlays[0].kind, fake.overlays[0].props.id, fake.overlays[0].props.path], ["factory-file", "window", 412, "src/app.ts"]);
-  // The Diff view still shows one file alone, with All files to go back.
-  v2.diffFile = { id: 412, path: "src/app.ts" }; pg.view = "diff";
-  ({ all, ids, words } = draw());
-  assert.ok(ids.has("diff-all"));
-  assert.match(words, /src\/app\.ts · \+1 −1/);
-  assert.doesNotMatch(words, /export const a/); // src/limit.ts's lines aren't shown
-  click(all, "diff-all");
-  ({ words } = draw());
-  assert.match(words, /export const a/);
-  // Leaving Diff drops the one-file focus.
-  click(all, "diff-all");
-  pg.view = "chat";
-  draw();
-  assert.equal(v2.diffFile, null);
-  // Edit on Memory: Overview › Memory.
+  // The Changes tab's button opens the whole diff in the d window, not a page view.
+  fake.overlays = [];
+  click(all, "changes-diff");
+  assert.deepEqual([fake.overlays[0]?.mod, fake.overlays[0]?.kind, fake.overlays[0]?.props.id], ["factory-diff", "window", 412]);
+  // The Memory tab holds the digest with its search, Edit and Rebuild.
   pg.runTab = "memory";
   ({ all } = draw());
   fake.overlays = [];
-  click(all, "memory-file-digest.md");
+  click(all, "digest-open");
   assert.deepEqual([fake.overlays[0]?.mod, fake.overlays[0]?.props.path], ["factory-file", "digest.md"]);
-  click(all, "edit-on-memory");
-  assert.deepEqual([pg.view, pg.tab], ["overview", "6"]);
 });
 
 test("the panel folds away on a narrow window, stays shut once closed, and × closes it", () => {
@@ -370,17 +345,6 @@ test("the panel folds away on a narrow window, stays shut once closed, and × cl
   click(all, "panel-close");
   assert.equal(fake.shared[PANEL_KEY], false);
   assert.ok(!draw().ids.has("chat-panel"));
-});
-
-test("a sidebar click's ask switches the page to Chat once", () => {
-  const { pg, draw } = chatPage({ prep: () => {} });
-  pg.view = "overview";
-  fake.shared[OPEN_KEY] = { id: 412, view: "chat", at: Date.now() };
-  draw();
-  assert.equal(pg.view, "chat");
-  pg.view = "overview"; // you switch back: the same ask doesn't pull you to Chat again
-  draw();
-  assert.equal(pg.view, "overview");
 });
 
 test("the chat's head has Changes, which toggles the page's panel; factory-chat's own page has none", () => {
@@ -510,7 +474,7 @@ test("the picked ticket is per factory: switching away and back keeps each one's
   fake.root = null;
 });
 
-test("lead helpers: the gate, the message to the lead, the per-PR diff", () => {
+test("lead helpers: the gate, the message to the lead", () => {
   const on = { ui: { v2: true }, ticket_lead: { enabled: true }, factory: { repo: "acme/api" } };
   assert.ok(leadOn(on)); assert.ok(!leadOn({ ...on, ticket_lead: { enabled: false } })); assert.ok(!leadOn({ ...on, ui: { v2: false } })); assert.ok(!leadOn({ ui: { v2: true } }));
   assert.equal(leadStatus({ ui: { v2: true } }), null);
@@ -519,19 +483,7 @@ test("lead helpers: the gate, the message to the lead, the per-PR diff", () => {
   assert.match(leadStatus({ ...on, ui: { v2: false } }).text, /ui\.v2/);
   assert.deepEqual(leadSend({ id: 5 }, on, " skip S3 "), ["ask", "acme/api:lead", "skip S3", "--ticket", "5", "--from", "you"]);
   assert.equal(leadSend({ id: 5 }, on, "  "), null);
-  const t = { id: 5, prs: [{ repo: "acme/api", number: 7 }, { repo: "acme/web", number: 9 }] };
-  assert.deepEqual(diffPrs(t, on).map((p) => p.number), [7, 9]);
-  assert.equal(diffPrs(t, { ...on, ticket_lead: { enabled: false } }), null);
-  assert.equal(diffPrs({ id: 5, prs: [t.prs[0]] }, on), null);
-  assert.deepEqual(diffArgs(t, 9), ["diff", "5", "--pr", "9"]);
-  assert.deepEqual(diffArgs(t), ["diff", "5"]);
   assert.deepEqual(leadEvents({ events: [{ kind: "lead-idle", text: "x" }, { kind: "ask", text: "babysitter asked" }, { kind: "ask", text: "you asked a" }] }).map((e) => e.text), ["x", "you asked a"]);
-});
-
-test("the V2 page opens on Chat; without the gate there are no views and Overview stays", () => {
-  assert.equal(defaultView(ticketViews({ ui: { v2: true } })), "chat");
-  assert.equal(defaultView(ticketViews({ ui: { v2: false } })), "overview");
-  assert.equal(defaultView(null), "overview");
 });
 
 test("the banner says whose turn it is, from ticketKind and the ticket's data", () => {

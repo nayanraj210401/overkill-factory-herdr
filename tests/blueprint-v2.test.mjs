@@ -123,7 +123,8 @@ const { fake, cx } = await import(FAKE);
 const { default: FactoryBlueprint } = await import("../mods/factory-blueprint/main.js");
 const words = (el) => (typeof el === "object" ? (el.node ?? el).kids.map(words).join(" ") : String(el));
 const page = (ui) => {
-  fake.status = ui === undefined ? status : { ...status, ui };
+  const { ui: _gate, ...bare } = status; // the sample turns the gate on; "no ui at all" is the sample without it
+  fake.status = ui === undefined ? bare : { ...bare, ui };
   const v = new FactoryBlueprint();
   v.init({}, cx);
   v.doc = doc;

@@ -317,7 +317,7 @@ test("the contract checks health entries: a failure names its command and failur
 });
 
 test("v2UI is on only when status.json says ui.v2: true; ui is optional but checked", () => {
-  assert.equal(v2UI(status), false); // the fixture has no ui
+  assert.equal(v2UI({ ...status, ui: undefined }), false); // no ui: the gate is off (the sample itself turns it on)
   assert.equal(v2UI(null), false);
   assert.equal(v2UI({ ...status, ui: { v2: false } }), false);
   assert.equal(v2UI({ ...status, ui: { v2: "true" } }), false);
