@@ -12,7 +12,7 @@
 // Codex, New chat, Move to chat, the / menu and its cards, model and permission menus,
 // attachments, emoji, @ mentions, hiding the terminal, and Play on code blocks.
 //
-// Props: { ticket: { id, terminal, state }, who, sessions (lib/ticketchat.js chatSessions),
+// Props: { ticket: { id, title, terminal, state }, who, files (true: file names open the file popup), sessions (lib/ticketchat.js chatSessions),
 //          daemon (false on sample data), panel ({ open, folded }: the Ticket page's Changes
 //          panel, toggled from the head; absent on factory-chat's own page) }.
 import { View, div, image, svg } from "gpui-kit";
@@ -30,7 +30,8 @@ import { live } from "./stream.js";
 import { pickSession, chatTarget, chatEmpty, ownChat, composerRoute, OWN_READY, PANEL_KEY, PANEL_HINT } from "../lib/ticketchat.js";
 import { cliCommand } from "../lib/actions.js";
 import CLI from "../lib/cli.js"; // written by scripts/sync.sh
-import { root } from "../lib/store.js";
+import { root, showFile } from "../lib/store.js";
+import { linkFiles, linkTarget, filePath } from "../lib/chatlinks.js";
 
 const ASK_FIRST = "Answer the question above first.";
 const CACHE = "data/factory-chat";
@@ -474,7 +475,20 @@ export class ChatView extends View {
       .child(image(c.rel).w(Math.round(c.w * k)).h(Math.round(c.h * k)));
   }
 
-  markdown(id, text) { return TextView.markdown(id, text).selectable(true); }
+  // With `files` on (the V2 page, a ticket known), file names in the text are links that open the
+  // file popup; other links open as TextView does by default.
+  markdown(id, text) {
+    const files = this.props.files === true && this.props.ticket?.id != null;
+    const md = files ? linkFiles(text, this.t?.cwd ?? null) : text;
+    const el = TextView.markdown(id, md).selectable(true);
+    return files && md !== text ? el.on_link_click((url, cx) => this.openLink(url, cx)) : el;
+  }
+
+  openLink(url, cx) {
+    const path = linkTarget(url);
+    if (path != null) { showFile(this.props.ticket, path); cx.notify(); }
+    else if (/^https?:\/\//.test(url)) openFile(url);
+  }
 
   // A reply: its markdown, each code block on its own with a Copy button.
   reply(e, t) {
@@ -574,7 +588,7 @@ export class ChatView extends View {
         .on_click((_e, cx) => { open ? this.open.delete(id) : this.open.add(id); cx.notify(); })
         .child(div().w(10).flex_none().text_color(t.dim).child(open ? "▾" : "›"))
         .child(div().flex_none().font_medium().text_color(t.foreground).when(Boolean(mono), (d) => d.font_family(mono)).child(i.name))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).when(Boolean(mono), (d) => d.font_family(mono)).child(i.summary || " "))
+        .child(this.summary(id, i.summary, t, mono))
         .child(running && i.result === null ? div().flex_none().text_color(t.working).frames(SPINNER, 90)
           : div().flex_none().text_size(11.5).text_color(i.error ? t.ansi1 : t.dim).child(word)))
       .when(!open && i.images.length > 0, (el) => el.child(h_flex().px(10).pb(6).gap(6).children(i.images.map((im) => this.img(im.ref, t, 160, 110)))))
@@ -582,6 +596,15 @@ export class ChatView extends View {
         .when(i.images.length > 0, (el) => el.child(h_flex().px(10).py(6).flex_wrap().gap(6).children(i.images.map((im) => this.img(im.ref, t, 280, 200)))))
         .when(i.result !== null && i.result.trim() !== "", (el) => el.child(div().border_t(1).border_color(t.border).bg(t.surface).text_size(11.5)
           .child(this.markdown(`${id}-r`, "~~~~text\n" + clipped.join("\n") + "\n~~~~")))));
+  }
+
+  // A tool row's one-line summary; a file's name (Read, Edit, Write) opens the file popup.
+  summary(id, text, t, mono) {
+    const path = this.props.files === true && this.props.ticket?.id != null ? filePath(text, this.t?.cwd ?? null) : null;
+    const el = div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).when(Boolean(mono), (d) => d.font_family(mono));
+    if (!path) return el.child(text || " ");
+    return el.id(`tf-${id}`).hover((s) => s.text_color(t.accent)).tooltip(`${path}: open it`)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { showFile(this.props.ticket, path); cx.notify(); }).child(text);
   }
 
   // The command or tool running now, with its output so far, as the terminal shows it.

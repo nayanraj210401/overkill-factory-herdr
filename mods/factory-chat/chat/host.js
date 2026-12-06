@@ -8,6 +8,7 @@ import { root } from "../lib/store.js";
 import { cliCommand } from "../lib/actions.js";
 import CLI from "../lib/cli.js"; // written by scripts/sync.sh
 import { chatSessions } from "../lib/ticketchat.js";
+import { v2UI } from "../lib/model.js";
 import { ChatView } from "./chat.js";
 
 export class TicketChat {
@@ -43,10 +44,11 @@ export class TicketChat {
     const daemon = s.source === "daemon";
     this.load(ticket, daemon, cx);
     const props = {
-      ticket: { id: ticket.id, terminal: ticket.terminal ?? null, state: ticket.state },
+      ticket: { id: ticket.id, title: ticket.title ?? "", terminal: ticket.terminal ?? null, state: ticket.state },
       who: ticket.agent ?? ticket.stage ?? "agent",
       sessions: chatSessions(this.rows ?? [], ticket),
       daemon, active, first: this.first,
+      ...(v2UI(s) && ticket.id != null ? { files: true } : {}), // file names open the file popup
       ...(panel ? { panel } : {}),
     };
     const text = JSON.stringify(props);
