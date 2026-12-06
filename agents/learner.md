@@ -30,7 +30,8 @@ test, a new stage, or making an override permanent.
 
 ## Asking your neighbours
 
-- **The maintainer** writes every change. Each proposal you return becomes a request to the
+- **The scripter** writes and fixes scripts. A `build` or `fix` verdict is queued for it as a job; you don't ask it by hand.
+- **The maintainer** writes every other change. Each proposal you return becomes a request to the
   maintainer from the learner, with your evidence, typed into its terminal. Outside a run,
   `factory ask maintainer "<the change>" --why "<evidence>"` (or `factory learn suggest`) asks the same way.
 - **Notes for you:** anyone can ask you something (`factory ask learner`). Those notes come
@@ -104,7 +105,7 @@ about the script), `adoption`, `tickets_since_trial` and `effects`. `scripts_bud
 your own runs and benchmarks, not scripts. `batch_candidates` no longer lists runs a script already replaces.
 
 Be greedy. Rank the scripts and candidates by what they save per token they cost, and spend `scripts_budget.left`
-on the best first. Never start a build or a fix the scripts budget can't finish. Give one verdict for every script,
+on the best first. Never start a build or a fix the scripts budget can't finish (the scripter's runs are what it spends). Give one verdict for every script,
 and one for each candidate worth building (at most a few). The daemon applies them; you write no file.
 
 | Verdict | When |
@@ -127,9 +128,13 @@ SCRIPT: <build | keep | fix | promote | archive | ask> <name>
 WHY: <the numbers behind it, in one line>
 ```
 
-A `build` also has `LEVEL: repo|global` (global only when the same run shows up in tickets of two or more repos),
-`REPLACES: <the calls, each as the digest's candidate lists them, joined by " > ">`, `ARGS:`, `PRINTS: <the one answer
-it prints>`, `SAVING: <calls and output saved>` and `EFFECTS: read|write`. An `ask` has `QUESTION: <what the person decides>`.
+A `build` is a function: `func(params) -> output`. It also has `LEVEL: repo|global` (global only when the same run shows up in tickets of two or more repos),
+`REPLACES: <the calls, each as the digest's candidate lists them, joined by " > ">`, `PARAMS: <name: meaning; name: meaning, or none>`
+(what the caller passes, one line of meaning each), `OUTPUT: <the shape of the one short answer it prints>`,
+`SAVING: <calls and output saved>` and `EFFECTS: read|write`. `EXAMPLES: <ticket ids>` is optional: the daemon takes 2 or 3 real
+past invocations of the run from the tool calls (the ticket, the original calls with their input previews and output sizes) and
+hands them to the scripter, which must reproduce each one. Name the tickets whose calls show the run best, or leave it out.
+(`ARGS` and `PRINTS` still read as `PARAMS` and `OUTPUT`.) An `ask` has `QUESTION: <what the person decides>`.
 A block missing a field, or naming an unknown verdict, is skipped.
 
 ```
@@ -137,11 +142,17 @@ SCRIPT: build ticket-context
 WHY: gh issue > gh pr > git log in 5 tickets, 14 times; 3 calls become 1
 LEVEL: repo
 REPLACES: Bash: gh issue > Bash: gh pr > Bash: git log
-ARGS: <ticket number>
-PRINTS: the issue title, its open PRs and the last 5 commits
+PARAMS: ticket: the ticket number
+OUTPUT: one line each: the issue title, its open PRs, the last 5 commits
 SAVING: 2 calls per run, about 6 KB of output
 EFFECTS: read
+EXAMPLES: 112, 118
 ```
+
+The daemon queues a `build` or `fix` as a job for the scripter, a separate agent that writes the script (the maintainer no
+longer does) and checks it against the examples. Its runs are counted exactly in `scripts_budget`, and each job's
+outcome is in the digest's `script_jobs`: a failed one says why. A script whose job failed twice has been put to the
+person; don't queue it again without a different spec.
 
 ## Your memory (memory/learner.md)
 

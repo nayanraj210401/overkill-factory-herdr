@@ -39,6 +39,8 @@ import { postReview } from "./review-post.ts";
 import { settleReviews } from "./review-outcomes.ts";
 import { backup, closeRetiredRequests, liveMaintainer, maintainer as startMaintainer, restore } from "./maintainer.ts";
 import { cleanupDir, cleanupPlan, performCleanup, planMarkdown, proposeCleanup } from "./cleanup.ts";
+import { cancelJob, listJobs } from "./scriptjobs.ts";
+import { runScripter } from "./scripter.ts";
 import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, learningBudget, scriptsBudget, promoteOverrides, runLearner, decide as learnDecide } from "./learner.ts";
 import { entries as memoryEntries, learnerMemoryFile, readLearnerMemory } from "./learnermemory.ts";
 import { noteAttention, waiting } from "./attention.ts";
@@ -168,6 +170,9 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   tools [ticket] [--json]            tool calls recorded from the agents' transcripts: by tool, big outputs, repeats, runs a script could batch
   learn run                          run the learner agent now (budget.learning, warmup and learn.pause_above still apply)
   learn decide <ask id> yes|no ["<why>"]  record your answer to a question the learner put to Overwatch: closes it, remembers it in the learner's memory file
+  scripter jobs [--json]             the scripter's queue: each build or fix job, its status, runs and exact tokens
+  scripter run [<job id>]            run the scripter on the next queued job (or this one) now; budget.scripts still holds it
+  scripter cancel <job id>           drop a queued or held job
   learn memory [--json]              the learner's memory file (<factory dir>/memory/learner.md): your decisions and its notes
   learn restore <id>                 undo the daily lesson upkeep (or lesson retire): a merged lesson takes its hits back, a retired one goes back into briefs
   lesson add <area> <text…> [--source s]  a lesson for code matching the area glob (src/auth/**); loaded when a ticket touches it
@@ -225,7 +230,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   script runs <name> [--json]        the script's recent runs
   script stats [--json] [--days n]   per script over the last n days (30): runs, errors, calls and output saved, misses, adoption
   script trial <name> [--request <ask id>] [--approved]
-                                     the maintainer's: put a written script on trial (it must validate; a write script needs --approved
+                                     the daemon's, after the scripter wrote it: put a script on trial (it must validate; a write script needs --approved
                                      once the person approved it through Overwatch, when scripts.auto_create says it waits: off, or read for a write script)
   script live <name>                 the person's "Make live" from the Scripts page: the script goes live, recorded as a promote "by the person"
                                      (an archived or missing script is refused)
@@ -1395,7 +1400,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         change(db, () => { r = learnDecide(db, { id: Number(rest[0]), answer: rest[1] ?? "", words: rest.slice(2).join(" ") || why, dir: p.dir, slug: lead.slug, run: sh, now: now() }); });
         writeStatus(db, p.status);
         log(`note #${rest[0]} closed; remembered in ${learnerMemoryFile(p.dir)}`);
-        if (r.request) log(`note #${r.request.id} for the maintainer: ${r.request.title}`);
+        if (r.job) log(`scripter job #${r.job.id}: ${r.job.kind} ${r.job.name}`);
       } else if (sub === "memory") {
         if (json) return log(JSON.stringify({ file: learnerMemoryFile(p.dir), ...memoryEntries(p.dir) }));
         log(`# ${learnerMemoryFile(p.dir)}`);
@@ -1406,6 +1411,26 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         change(db, () => { l = restoreLesson(db, Number(rest[0]), now()); });
         log(l.dup_of != null ? `lesson ${l.id} restored: no longer merged into ${l.dup_of}; ${l.moved_hits} hit${l.moved_hits === 1 ? "" : "s"} back` : `lesson ${l.id} restored: back in briefs`);
       } else throw new Error("usage: factory learn set|undo|list|export|suggest|digest|budget|run|decide|memory|restore");
+    } else if (cmd === "scripter") {
+      const lead = needLead(db);
+      const label = (j: ReturnType<typeof listJobs>[number]) => `#${j.id}  ${j.kind} ${j.name} [${j.scope}]  ${j.status}${j.status === "held" ? ` (${j.result})` : ""}  ${j.runs} run${j.runs === 1 ? "" : "s"}, ${compact(j.tokens_in)} in, ${compact(j.tokens_out)} out${j.usd != null ? `, $${j.usd.toFixed(2)}` : ""}${j.result && j.status !== "held" ? `  ${j.result}` : ""}`;
+      if (sub === "jobs") {
+        const jobs = listJobs(db);
+        if (json) return log(JSON.stringify(jobs));
+        if (!jobs.length) return log("no scripter jobs (the learner's build and fix verdicts queue them)");
+        for (const j of jobs) log(label(j));
+      } else if (sub === "run") {
+        if (rest[0] != null && !Number.isInteger(Number(rest[0]))) throw new Error("usage: factory scripter run [<job id>]");
+        const r = runScripter(db, { dir: p.dir, repo: lead.path, slug: lead.slug, run: sh, now: now(), only: rest[0] != null ? Number(rest[0]) : undefined, commit: (fn) => change(db, fn) });
+        writeStatus(db, p.status);
+        if (!r.ran.length) throw new Error(`the scripter didn't run: ${r.why}`);
+        for (const j of r.ran) log(label(j));
+      } else if (sub === "cancel") {
+        if (!Number.isInteger(Number(rest[0])) || !rest[0]) throw new Error("usage: factory scripter cancel <job id>");
+        let j!: ReturnType<typeof cancelJob>;
+        change(db, () => { j = cancelJob(db, Number(rest[0]), now()); });
+        log(`job #${j.id} (${j.kind} ${j.name}) cancelled`);
+      } else throw new Error("usage: factory scripter jobs [--json] | run [<job id>] | cancel <job id>");
     } else if (cmd === "memory") {
       // An agent's memory (memory.ts): it is the agent this session runs as, in the ticket's repo.
       const m = [...rest];
@@ -1783,6 +1808,11 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
     if (r.ran) log(`factory: learner run ${r.status}${r.status === "done" ? `: ${r.filed.length} request${r.filed.length === 1 ? "" : "s"} for the maintainer` : ` (${r.why})`}`);
     for (const f of r.filed) log(`factory: note #${f.id}: the learner asks the maintainer to ${f.title}`);
   } catch (e) { log(`factory: the learner agent: ${(e as Error).message}`); }
+  // The scripter: at most scripts.scripter.max_per_tick queued jobs (held while budget.scripts is spent).
+  try {
+    const r = runScripter(db, { dir: p.dir, repo: repoDir, slug: lead.slug, run, now: nowIso, commit: (fn) => change(db, fn) });
+    for (const j of r.ran) log(`factory: scripter job #${j.id} (${j.kind} ${j.name}): ${j.status}${j.result ? `: ${j.result}` : ""}`);
+  } catch (e) { log(`factory: the scripter: ${(e as Error).message}`); }
   // Lesson upkeep, daily: near-duplicates merge, lessons unused for learn.retire_after days retire.
   const lastUpkeep = getMeta(db, "lessons_upkeep_at");
   if (!lastUpkeep || Date.now() - Date.parse(lastUpkeep) >= UPKEEP_EVERY) {

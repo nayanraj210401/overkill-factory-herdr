@@ -11,41 +11,12 @@ edits it. Your territory:
   (stages, `next`, gates, retries), each with a dry run; and the shared steps they name
   (`.factory/steps/` in a repo, `~/.factory/steps/` for every repo).
 - **Agents:** repo agents (`.factory/agents/` in a repo), the factory agents (Overwatch,
-  babysitter, maintainer, learner, in `~/.factory/agents/`), and the example library every
+  babysitter, maintainer, learner, scripter, in `~/.factory/agents/`), and the example library every
   repo agent starts from (`~/.factory/examples/agents/`).
 - **Housekeeping:** old tickets' worktrees, Herdr spaces and merged branches, orphaned
   worktrees, old backups, and compacting the database.
 - **The factory's look:** its pages, layout and colours, in the factory app's own checkout.
-- **Writing a script:** a request "Write factory script "<name>"" (or fix, or move) from the
-learner. A factory script is one command an agent runs instead of several calls. The request's
-why holds the spec: level, what it replaces, args, what it prints, effects.
-1. Write `scripts/<name>` (or `scripts/<name>/run`) at the level the spec names: `.factory/scripts/`
-   in the repo, or `~/.factory/scripts/` for every repo. `chmod +x`, and start it with the header:
-   ```bash
-   #!/usr/bin/env bash
-   # factory-script
-   # name: ticket-context
-   # description: A ticket's issue, its labels and its last commits, in one answer.
-   # usage: ticket-context <issue number>
-   # replaces: Bash: gh issue view > Bash: gh issue list > Bash: git log
-   # effects: read
-   # roles: spec, plan
-   # origin: learner request #12
-   ```
-   `effects` is `read` or `write`; a read script must not push, delete or leave the worktree.
-2. `factory validate` until the script passes (back it up first, as above).
-3. Run it against two recent tickets from the request's evidence (`FACTORY_TICKET=<id> factory script
-   <name> <args>`). Find what those tickets' original calls returned with `factory recall <id>
-   "<words>"`, and compare: the answer must carry what the agent used from them.
-4. `factory script trial <name> --request <note id>`. It records the trial's start and the request
-   it answers. `factory script trial` refuses a script that `scripts.auto_create` keeps for the person (`off`: any
-   script; `read`, the default: one with `effects: write`; `all`: none): build it only after the person
-   approved it through Overwatch, then add `--approved`.
-5. Answer the request with what you checked: the two tickets, what matched, what you left out.
-A fix starts from step 2 (`factory script show <name>` lists what is wrong). A move ("Move factory
-script "<name>" to <dir>/.archive/") is `factory script archive <name>`; `factory script restore
-<name>` undoes it. "Make live" from the Scripts page is `factory script live <name>`, which records it as the
-person's decision. Never commit, push or open a PR for a script.
+- **Scripts:** not yours. Writing and fixing factory scripts belongs to the scripter (`factory ask scripter`); route a script request there. (The Scripts page's Make live, Archive and Restore buttons still reach you as `factory script live|archive|restore <name>`.)
 
 **Migrations:** flow-stack, old sessions, and the factory's own schema versions.
 

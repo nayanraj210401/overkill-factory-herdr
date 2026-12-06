@@ -4,6 +4,7 @@
 //   # factory-script
 //   # name: ticket-context
 //   # description: ...
+// and, for a function-shaped script (the scripter writes these), `# params: <name>: <meaning>; …` and `# output: <the one short answer>`.
 // A repo's .factory/scripts/ wins over <FACTORY_HOME>/scripts/ by name; archived ones sit in
 // scripts/.archive/ and are found only when asked for. Same two-level lookup as skills.ts.
 import type { Database } from "bun:sqlite";
@@ -16,7 +17,7 @@ import { badSkillName } from "./skills.ts";
 const factoryHome = () => process.env.FACTORY_HOME ?? join(homedir(), ".factory");
 export const scriptsDir = (home = factoryHome()) => join(home, "scripts");
 
-export type Header = { name?: string; description?: string; usage?: string; replaces: string[]; effects?: string; roles: string[]; origin?: string };
+export type Header = { name?: string; description?: string; usage?: string; replaces: string[]; effects?: string; roles: string[]; origin?: string; params?: string; output?: string };
 export type Script = Header & { name: string; scope: "repo" | "global"; path: string; archived: boolean; errors: string[] };
 
 const REQUIRED = ["name", "description", "usage", "replaces", "effects"] as const;
@@ -37,7 +38,7 @@ export function parseHeader(text: string): { header: Header; errors: string[] } 
     seen.add(key);
     if (key === "replaces") header.replaces = value.split(" > ").map((s) => s.trim()).filter(Boolean);
     else if (key === "roles") header.roles = value.split(",").map((s) => s.trim()).filter(Boolean);
-    else if (["name", "description", "usage", "effects", "origin"].includes(key)) (header as any)[key] = value;
+    else if (["name", "description", "usage", "effects", "origin", "params", "output"].includes(key)) (header as any)[key] = value;
   }
   for (const k of REQUIRED) if (!seen.has(k) || (k === "replaces" ? !header.replaces.length : !(header as any)[k])) errors.push(`header: missing \`${k}\``);
   return { header, errors };
@@ -115,11 +116,12 @@ export type AutoCreate = (typeof AUTO_CREATE)[number];
 // Does a build or trial of a script with these effects wait for the person? One answer for the learner and trialScript.
 export const needsApproval = (mode: AutoCreate, effects: string | undefined): boolean => mode === "off" || (mode === "read" && effects === "write");
 
-export type ScriptsConfig = { enabled?: boolean; nudge?: boolean; max_output_kb?: number; brief_max?: number; min_tickets?: number; trial_tickets?: number; min_adoption?: number; max_error_rate?: number; archive_unused_after?: number; auto_create?: AutoCreate; write_needs_approval?: boolean };
-export type ScriptsSettings = { enabled: boolean; nudge: boolean; max_output_kb: number; brief_max: number; min_tickets: number; trial_tickets: number; min_adoption: number; max_error_rate: number; archive_unused_after: number; auto_create: AutoCreate };
+export type ScriptsConfig = { enabled?: boolean; nudge?: boolean; max_output_kb?: number; brief_max?: number; min_tickets?: number; trial_tickets?: number; min_adoption?: number; max_error_rate?: number; archive_unused_after?: number; auto_create?: AutoCreate; write_needs_approval?: boolean; scripter?: { max_per_tick?: number; model?: string } };
+export type ScriptsSettings = { enabled: boolean; nudge: boolean; max_output_kb: number; brief_max: number; min_tickets: number; trial_tickets: number; min_adoption: number; max_error_rate: number; archive_unused_after: number; auto_create: AutoCreate; scripter: { max_per_tick: number; model: string } };
 const autoCreate = (v: unknown, legacy: unknown): AutoCreate => (AUTO_CREATE as readonly unknown[]).includes(v) ? (v as AutoCreate) : legacy === false ? "all" : "read";
 export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefined)[]): ScriptsSettings {
   const pick = <K extends keyof ScriptsConfig>(k: K) => layers.map((l) => l?.scripts?.[k]).find((v) => v !== undefined);
+  const sc = <K extends "max_per_tick" | "model">(k: K) => layers.map((l) => l?.scripts?.scripter?.[k]).find((v) => v !== undefined);
   const kb = pick("max_output_kb");
   const max = pick("brief_max");
   const whole = (k: "min_tickets" | "trial_tickets" | "archive_unused_after", d: number) => { const v = pick(k); return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : d; };
@@ -128,6 +130,7 @@ export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefine
     enabled: pick("enabled") ?? true, nudge: pick("nudge") ?? true, max_output_kb: typeof kb === "number" && kb > 0 ? kb : 16, brief_max: typeof max === "number" && Number.isInteger(max) && max >= 0 ? max : 5,
     min_tickets: whole("min_tickets", 2), trial_tickets: whole("trial_tickets", 10), min_adoption: frac("min_adoption", 0.5), max_error_rate: frac("max_error_rate", 0.05),
     archive_unused_after: whole("archive_unused_after", 20), auto_create: autoCreate(pick("auto_create"), pick("write_needs_approval")),
+    scripter: { max_per_tick: ((v) => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : 1))(sc("max_per_tick")), model: ((v) => (typeof v === "string" && v.trim() ? v.trim() : "sonnet"))(sc("model")) },
   };
 }
 

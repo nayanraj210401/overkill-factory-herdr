@@ -9,7 +9,7 @@ import { compact, parseTokens } from "../lib/model.js";
 import { loadBlueprint, readFactory } from "./runner.ts";
 import { planKnown, planMeters } from "./metrics.ts";
 import { readAccount } from "./account.ts";
-import { scriptWork, scriptWorkToday } from "./scriptwork.ts";
+import { jobSpend } from "./scriptjobs.ts";
 
 type Tokens = { input: number; output: number };
 const HOUR = 3_600_000;
@@ -67,20 +67,16 @@ export function learningSplit(db: Database, now: Date) {
   };
 }
 
-// What script work spent today (UTC day): the maintainer's tokens on script requests (scriptwork.ts),
-// the one total budget.scripts caps. It isn't in usage (the maintainer's session is no ticket's),
-// so the day's total counts it once, in tokensToday.
+// What script work spent today (UTC day): the scripter's runs (scriptjobs.ts), each run's own tokens, the one total
+// budget.scripts caps. A scripter run is no ticket's, so it isn't in usage: the day's total counts it once, in tokensToday.
 export function scriptsUsage(db: Database, now: Date): Tokens {
-  return scriptWorkToday(db, now);
+  const s = jobSpend(db, now.toISOString().slice(0, 10));
+  return { input: s.input, output: s.output };
 }
 
 // The same spend by script, biggest first, for the scripts meter and `factory script budget`.
 export function scriptsSplit(db: Database, now: Date): { name: string; input: number; output: number }[] {
-  const day = now.toISOString().slice(0, 10);
-  const next = new Date(Date.parse(day) + 86400_000).toISOString();
-  return [...scriptWork(db, { now, from: day, to: next }).entries()]
-    .map(([name, t]) => ({ name, input: t.input, output: t.output }))
-    .sort((x, y) => y.input + y.output - (x.input + x.output) || x.name.localeCompare(y.name));
+  return jobSpend(db, now.toISOString().slice(0, 10)).by_script;
 }
 
 // Today's tokens: this factory's, or with every set, all the factories beside it under FACTORY_HOME.

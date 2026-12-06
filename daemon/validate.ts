@@ -26,7 +26,7 @@ const gate = { enum: ["human", "auto"] };
 const AWAY: Rule = { object: { blueprints: strs, budget: str, review_rounds: num, never: strs, min_agreement: num } };
 // cloud: in factory.yaml and in the account's config.yaml (daemon/sleep.ts).
 // scripts: in factory.yaml and in the account's config.yaml (daemon/scripts.ts).
-const SCRIPTS: Rule = { object: { enabled: "boolean", nudge: "boolean", max_output_kb: num, brief_max: num, min_tickets: num, trial_tickets: num, min_adoption: num, max_error_rate: num, archive_unused_after: num, auto_create: { enum: ["off", "read", "all"] }, write_needs_approval: "boolean" } };
+const SCRIPTS: Rule = { object: { enabled: "boolean", nudge: "boolean", max_output_kb: num, brief_max: num, min_tickets: num, trial_tickets: num, min_adoption: num, max_error_rate: num, archive_unused_after: num, auto_create: { enum: ["off", "read", "all"] }, write_needs_approval: "boolean", scripter: { object: { max_per_tick: num, model: str } } } };
 const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
 export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];
@@ -69,7 +69,7 @@ export const KINDS: Record<string, Rule> = {
   agent: {
     object: {
       // overwatch, babysit, maintain and learn are the factory agents' roles (agents.ts).
-      role: { enum: ["orchestrator", "triage", "spec", "plan", "build", "review", "verify", "scorer", "peer-review", "maintain", "overwatch", "babysit", "learn"] },
+      role: { enum: ["orchestrator", "triage", "spec", "plan", "build", "review", "verify", "scorer", "peer-review", "maintain", "overwatch", "babysit", "learn", "script"] },
       territory: str, // one line: what only this agent acts on, for every brief's neighbour map
       harness: str, model: str, effort: str, from: str, tools: strs, mcp: strs, skills: strs, context: strs,
     },
@@ -126,6 +126,8 @@ function scriptsRange(doc: unknown, errors: string[]) {
   const sc = (doc as any)?.scripts ?? {};
   for (const [k, d] of [["min_tickets", 2], ["trial_tickets", 10], ["archive_unused_after", 20]] as const)
     if (sc[k] !== undefined && !(Number.isInteger(sc[k]) && sc[k] >= 0)) errors.push(`scripts.${k}: tickets, a whole number from 0 (default ${d})`);
+  const mpt = sc.scripter?.max_per_tick;
+  if (mpt !== undefined && !(Number.isInteger(mpt) && mpt >= 1)) errors.push("scripts.scripter.max_per_tick: scripter jobs run in one tick, a whole number from 1 (default 1)");
   for (const [k, d] of [["min_adoption", 0.5], ["max_error_rate", 0.05]] as const)
     if (typeof sc[k] === "number" && !(sc[k] >= 0 && sc[k] <= 1)) errors.push(`scripts.${k}: a share from 0 to 1 (default ${d})`);
 }
