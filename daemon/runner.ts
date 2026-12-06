@@ -21,7 +21,7 @@ import { withHandoffHook } from "./handoff-hook.ts";
 import { budgetUse, roundUse, startHold } from "./budget.ts";
 import { isReview, reviewEnds, reviewStageDone, storyPolicy, withReviewAgent } from "./review-run.ts";
 import { profileText, readAccount } from "./account.ts";
-import { briefScripts, scriptsConfig } from "./scripts.ts";
+import { briefScripts, listedScripts, scriptsConfig } from "./scripts.ts";
 import { DEFAULT_MODEL, pinModel } from "./models.ts";
 import { lessonsFor, settingOf, snapshotSettings, ticketPaths } from "./learn.ts";
 import { memoryBlock, remember } from "./memory.ts";
@@ -107,6 +107,12 @@ export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").r
 // `neighbours`: the map of the factory's agents (agents.ts), first in the brief.
 // `digest`: the ticket's memory (digest.ts digestBlock), with the pointer to `factory recall`.
 // The scripts section of a worker's brief: the ticket's worktrees' scripts and the account's, per scripts.* config.
+// The scripts that brief lists, for the reminder hook: none when scripts.nudge is off.
+export function nudgeScriptsFor(db: Database, o: { repo: string; repos: string[]; role?: string }) {
+  const cfg = scriptsConfig(readFactory(o.repo), readAccount());
+  return cfg.nudge ? listedScripts(db, { repos: o.repos, role: o.role, max: cfg.brief_max, enabled: cfg.enabled }).map((s) => ({ name: s.name, usage: s.usage ?? s.name, replaces: s.replaces })) : [];
+}
+
 export function scriptsFor(db: Database, o: { repo: string; repos: string[]; role?: string }) {
   const cfg = scriptsConfig(readFactory(o.repo), readAccount());
   return briefScripts(db, { repos: o.repos, role: o.role, max: cfg.brief_max, enabled: cfg.enabled });
@@ -268,7 +274,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   const text = [brief(t as any, o.stage, withSkillsLine(agent?.prompt, agent), folder, review ? undefined : agent?.role, repos, lessons, loadPrompt(o.repo, s.prompt ?? "stage"), slice?.text, share, factoryMap(db, workRepo), memory, digestBlock(db, o.id), scriptsFor(db, { repo: o.repo, repos: repos.flatMap((r) => r.worktree ?? []), role: agent?.role })), briefNotes(notes, basename(o.dir)), o.opening].filter(Boolean).join("\n\n");
   // Only the skills and tools its frontmatter lists (skills.ts); the plugin sits in the ticket folder, never the repo.
   // A known Claude session id, so the session's row names its transcript (journal.ts).
-  const cs = claudeSession(withHandoffHook(giveAccess(argvFor(use, defaults, text), agent, join(folder, ".skills", s.agent), from), o.dir, o.id, guard, readFactory(o.repo).quality_floor ?? [], [folder, ...repos.flatMap((r) => r.worktree ?? [])], share.allow), t.worktree);
+  const cs = claudeSession(withHandoffHook(giveAccess(argvFor(use, defaults, text), agent, join(folder, ".skills", s.agent), from), o.dir, o.id, guard, readFactory(o.repo).quality_floor ?? [], [folder, ...repos.flatMap((r) => r.worktree ?? [])], share.allow, nudgeScriptsFor(db, { repo: o.repo, repos: repos.flatMap((r) => r.worktree ?? []), role: agent?.role })), t.worktree);
   const argv = cs.argv;
   const cmd = withFactory(argv, o.dir, { agent: s.agent, ticket: o.id, repo: workRepo, at: o.stage, ...(o.branch ? { stage: o.stage } : {}) }); // sessions keep the agent's own argv
   const name = `f${o.id}-${o.stage}`.slice(0, 32);
@@ -296,7 +302,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   return terminal;
 }
 
-export type Factory = { attention?: { review_minutes_per_day?: number }; tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string }; levels?: Partial<Record<"low" | "medium" | "high", { output?: "pending" | "submit" }>>; format?: string }; merge_method?: "squash" | "merge" | "rebase"; pr?: { draft?: boolean }; quality_floor?: string[]; ready?: string[]; max_running?: number; max_spawned?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; scripts?: { enabled?: boolean; max_output_kb?: number; brief_max?: number }; V2_UI?: boolean; recovery?: { enabled?: unknown; idle_minutes?: number; max_attempts?: number; actions?: string[]; budget?: { done_percent?: number; factor?: number; ceiling?: string } }; ticket_lead?: { enabled?: unknown; idle_minutes?: number; escalate?: string[]; lead_cap?: unknown } };
+export type Factory = { attention?: { review_minutes_per_day?: number }; tickets?: string | { source?: string; split?: "human" | "auto" }; learn?: { target?: string; quality_floor?: { ci_pass_rate?: number; first_try?: number; max_revert_rate?: number }; tunable?: string[]; arms?: Record<string, unknown[]>; warmup_tickets?: number; pause_above?: number | string; promote_after?: number; review_every?: number; retire_after?: number }; hard_stops?: string[]; repos?: string[]; cross_check?: string; review?: { pushbacks?: number; gate?: "human" | "auto"; queue?: string[]; never_low_risk?: string[]; blueprint?: string; agent?: string; auto_start?: boolean; concurrency?: number; story?: "artifact" | "off"; budget?: { per_pr?: string }; levels?: Partial<Record<"low" | "medium" | "high", { output?: "pending" | "submit" }>>; format?: string }; merge_method?: "squash" | "merge" | "rebase"; pr?: { draft?: boolean }; quality_floor?: string[]; ready?: string[]; max_running?: number; max_spawned?: number; budget?: Record<string, unknown>; plan?: Record<string, unknown>; queue?: { github_project?: string; column?: string; assignee?: string }; grooming?: { agent?: string; blueprints?: string[]; questions?: string[]; product_owner?: string }; verify?: { features?: string }; cloud?: { on_sleep?: "move" | "off" }; memory?: { chunk_days?: number }; scripts?: { enabled?: boolean; nudge?: boolean; max_output_kb?: number; brief_max?: number }; V2_UI?: boolean; recovery?: { enabled?: unknown; idle_minutes?: number; max_attempts?: number; actions?: string[]; budget?: { done_percent?: number; factor?: number; ceiling?: string } }; ticket_lead?: { enabled?: unknown; idle_minutes?: number; escalate?: string[]; lead_cap?: unknown } };
 const DEFAULT_READY = ["evidence", "holdout", "quality_floor", "review", "template", "budget"];
 export const readFactory = (repo: string): Factory => {
   const text = readYaml(repo, "factory.yaml");

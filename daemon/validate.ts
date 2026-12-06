@@ -26,7 +26,7 @@ const gate = { enum: ["human", "auto"] };
 const AWAY: Rule = { object: { blueprints: strs, budget: str, review_rounds: num, never: strs, min_agreement: num } };
 // cloud: in factory.yaml and in the account's config.yaml (daemon/sleep.ts).
 // scripts: in factory.yaml and in the account's config.yaml (daemon/scripts.ts).
-const SCRIPTS: Rule = { object: { enabled: "boolean", max_output_kb: num, brief_max: num } };
+const SCRIPTS: Rule = { object: { enabled: "boolean", nudge: "boolean", max_output_kb: num, brief_max: num } };
 const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
 export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { transcriptDir, parseTranscript, type Use } from "./usage.ts";
 import { flagFile, snapshotFile, withHandoffHook } from "./handoff-hook.ts";
 import { openAgent, withFactory } from "./herdr.ts";
-import { agentSettings, argvFor, brief, loadBlueprint, readFactory, scriptsFor, shareFor, type Run } from "./runner.ts";
+import { agentSettings, argvFor, brief, loadBlueprint, nudgeScriptsFor, readFactory, scriptsFor, shareFor, type Run } from "./runner.ts";
 import { agentRepos, factoryMap, loadAgent } from "./agents.ts";
 import { publishStep } from "./artifacts.ts";
 import { loadPrompt, render } from "./prompts.ts";
@@ -274,7 +274,7 @@ function launch(db: Database, o: { dir: string; repo: string; run: Run; now: str
   const agent = s.agent ? degraded(loadAgent(from, s.agent), from, ["Bash", "Write"]) : null; // as the first session got it (runner.ts startStage)
   const defaults = { harness: "claude", model: DEFAULT_MODEL };
   const access = (argv: string[]) => giveAccess(argv, agent, join(o.folder, ".skills", s.agent ?? "agent"), from); // the same skills and tools as the stage's first session
-  const cs = claudeSession(withHandoffHook(access(argvFor(agentSettings(s, s.agent ?? "", agent, defaults), defaults, o.text)), o.dir, s.ticket, null, readFactory(o.repo).quality_floor ?? [], [o.folder, ...ticketRepos(db, s.ticket).flatMap((r) => r.worktree ?? [])], shareFor(db, { repo: o.repo, id: s.ticket, folder: o.folder }).allow), s.worktree);
+  const cs = claudeSession(withHandoffHook(access(argvFor(agentSettings(s, s.agent ?? "", agent, defaults), defaults, o.text)), o.dir, s.ticket, null, readFactory(o.repo).quality_floor ?? [], [o.folder, ...ticketRepos(db, s.ticket).flatMap((r) => r.worktree ?? [])], shareFor(db, { repo: o.repo, id: s.ticket, folder: o.folder }).allow, nudgeScriptsFor(db, { repo: o.repo, repos: from.flatMap((r) => r.worktree ?? []), role: agent?.role })), s.worktree);
   const argv = cs.argv;
   const cmd = withFactory(argv, o.dir, { agent: s.agent, ticket: s.ticket, repo: ticketRepos(db, s.ticket)[0].repo });
   o.stop?.();
