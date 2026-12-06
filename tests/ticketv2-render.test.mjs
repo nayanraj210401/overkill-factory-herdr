@@ -41,7 +41,7 @@ function draw(ticket, tab, source = "fixture", prep = () => {}, extra = {}, sx =
   v2.init();
   prep(v2);
   if (tab) v2.opened = ticket.id;
-  const page = { files: { ...files(ticket.id), ...extra }, tab: tab ?? "1", view: extra.view, handle: cx.focus_handle(), refresh() {} };
+  const page = { files: { ...files(ticket.id), ...extra }, tab: tab ?? "1", view: extra.view ?? "overview", handle: cx.focus_handle(), refresh() {} };
   const tree = v2.render(page, ticket, s, cx);
   const all = find(tree, () => true);
   return { tab: page.tab, v2, ids: new Set(all.map(({ n }) => n.calls.id?.[0]).filter(Boolean)), words: all.map(({ n }) => text(n)).join("\n") };
