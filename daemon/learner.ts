@@ -22,9 +22,10 @@ import { reviewDigest } from "./review-outcomes.ts";
 import { parseTokens } from "../lib/model.js";
 import { batchCandidates, toolStats } from "./toolcalls.ts";
 import { readAccount } from "./account.ts";
-import { listScripts, needsApproval, scriptsConfig, type ScriptsSettings } from "./scripts.ts";
+import { archiveScript, listScripts, needsApproval, scriptsConfig, type ScriptsSettings } from "./scripts.ts";
 import { badSkillName } from "./skills.ts";
 import { scriptStats } from "./scriptstats.ts";
+import { buildExamples, enqueue, fixExamples, listJobs, parseParams, type Job, type Spec } from "./scriptjobs.ts";
 
 export const PROMOTE_AFTER = 30;
 const TARGET = "cost_per_pr";
@@ -256,8 +257,10 @@ export type Digest = {
     // spent, by spender: learner runs, and benchmarks and experiments; and when the day resets (UTC midnight).
     split: { learner: Tokens; benchmarks: Tokens }; resets_at: string;
   };
-  // budget.scripts today, apart from learning: what the maintainer's script work spent, by script. Read it for script decisions.
+  // budget.scripts today, apart from learning: what the scripter's runs spent, by script. Read it for script decisions.
   scripts_budget: ScriptsBudget;
+  // The scripter's newest jobs (scriptjobs.ts): what became of each build or fix, and what it cost. A failed job says why.
+  script_jobs: { id: number; kind: string; name: string; status: string; runs: number; failures: number; tokens_in: number; tokens_out: number; result: string | null }[];
 };
 export type ScriptsBudget = {
   limit: { input: number | null; output: number | null } | null; spent: Tokens; left: { input: number | null; output: number | null } | null;
@@ -366,6 +369,7 @@ export function learnerDigest(db: Database, repo: string, now = new Date()): Dig
       return { ...s, per_ticket: n ? +(s.calls / n).toFixed(1) : null, batch_candidates: batchCandidates(db).filter((c) => !replaced.has(c.run.join(" > "))) };
     })(),
     scripts, budget: learningBudget(db, repo, now), scripts_budget: scriptsBudget(db, repo, now),
+    script_jobs: listJobs(db).slice(-10).map((j) => ({ id: j.id, kind: j.kind, name: j.name, status: j.status, runs: j.runs, failures: j.failures, tokens_in: j.tokens_in, tokens_out: j.tokens_out, result: j.result })),
   };
 }
 
@@ -383,7 +387,7 @@ const FORMAT = [
   "Scripts: for each script, and for each batch candidate worth building, one block (any number, besides the proposals):",
   `SCRIPT: <${VERDICTS.join(" | ")}> <name>`,
   "WHY: <the numbers behind it, in one line>",
-  "For build, also: LEVEL: repo|global, REPLACES: <the run, calls joined by \" > \">, ARGS: <arguments>, PRINTS: <the one answer it prints>, SAVING: <calls and output saved>, EFFECTS: read|write.",
+  "For build, also: LEVEL: repo|global, REPLACES: <the run, calls joined by \" > \">, PARAMS: <name: meaning; name: meaning, or none>, OUTPUT: <the shape of the one short answer it prints>, SAVING: <calls and output saved>, EFFECTS: read|write, and optionally EXAMPLES: <ticket ids whose calls show the run best>.",
   "For ask, also: QUESTION: <what the person decides>.",
   `Memory: at most ${MAX_REMEMBER} lines of REMEMBER: <something your next run needs and the digest won't show>. They are added to Notes in your memory file.`,
 ];
@@ -420,8 +424,9 @@ export function parseProposals(out: string): LearnerProposal[] | null {
   return none ? [] : null;
 }
 
-export type ScriptVerdict = { verdict: Verdict; name: string; why: string; question: string; spec: Partial<Record<"level" | "replaces" | "args" | "prints" | "saving" | "effects", string>> };
-const FIELDS = ["why", "question", "level", "replaces", "args", "prints", "saving", "effects"] as const;
+export type ScriptVerdict = { verdict: Verdict; name: string; why: string; question: string; spec: Partial<Record<"level" | "replaces" | "params" | "output" | "saving" | "effects" | "examples", string>> };
+const FIELDS = ["why", "question", "level", "replaces", "params", "output", "saving", "effects", "examples"] as const;
+const FIELD_RE = /^(why|question|level|replaces|params|args|output|prints|saving|effects|examples)\s*:\s*(.*)$/i;
 
 // SCRIPT: <verdict> <name> blocks, each with a WHY line (and the spec fields a build needs, the QUESTION an ask needs).
 // A block that is missing something, names no known verdict or a bad name, is malformed: skipped and counted.
@@ -437,17 +442,17 @@ export function parseVerdicts(out: string): { verdicts: ScriptVerdict[]; malform
     const f = cur.f;
     const bad = !m || !VERDICTS.includes(verdict!) || badSkillName(m[2]) || !f.why
       || (verdict === "ask" && !f.question)
-      || (verdict === "build" && (!["repo", "global"].includes((f.level ?? "").toLowerCase()) || !f.replaces || !f.prints || (f.effects && !["read", "write"].includes(f.effects.toLowerCase()))));
+      || (verdict === "build" && (!["repo", "global"].includes((f.level ?? "").toLowerCase()) || !f.replaces || !f.params || !f.output || (f.effects && !["read", "write"].includes(f.effects.toLowerCase()))));
     if (bad) malformed++;
-    else verdicts.push({ verdict: verdict!, name: m![2], why: f.why!.slice(0, 1000), question: (f.question ?? "").slice(0, 500), spec: { level: f.level?.toLowerCase(), replaces: f.replaces, args: f.args, prints: f.prints, saving: f.saving, effects: f.effects?.toLowerCase() } });
+    else verdicts.push({ verdict: verdict!, name: m![2], why: f.why!.slice(0, 1000), question: (f.question ?? "").slice(0, 500), spec: { level: f.level?.toLowerCase(), replaces: f.replaces, params: f.params, output: f.output, saving: f.saving, effects: f.effects?.toLowerCase(), examples: f.examples } });
     cur = null;
   };
   for (const line of lines) {
     const h = line.match(/^script\s*:\s*(.*)$/i);
     if (h) { close(); cur = { head: h[1].trim(), f: {} }; continue; }
     if (/^(proposal\s*:|none\.?$)/i.test(line)) { close(); continue; }
-    const k = cur && line.match(/^(why|question|level|replaces|args|prints|saving|effects)\s*:\s*(.*)$/i);
-    if (k && cur) cur.f[k[1].toLowerCase() as (typeof FIELDS)[number]] ??= k[2].trim();
+    const k = cur && line.match(FIELD_RE);
+    if (k && cur) { const key = k[1].toLowerCase(); cur.f[(key === "args" ? "params" : key === "prints" ? "output" : key) as (typeof FIELDS)[number]] ??= k[2].trim(); }
   }
   close();
   return { verdicts: verdicts.slice(0, MAX_VERDICTS), malformed: malformed + Math.max(0, verdicts.length - MAX_VERDICTS) };
@@ -455,7 +460,7 @@ export function parseVerdicts(out: string): { verdicts: ScriptVerdict[]; malform
 
 // claude -p --output-format json gives the answer and its usage; anything else is read as
 // plain text, with tokens estimated from its length so the budget still counts it.
-function readAnswer(out: string, prompt: string) {
+export function readAnswer(out: string, prompt: string) {
   try {
     const j = JSON.parse(out);
     if (j && typeof j === "object" && typeof j.result === "string") {
@@ -472,7 +477,7 @@ function alreadyAsked(db: Database, text: string) {
   return openAsks(db, "maintainer").some((a) => normal(a.text) === n);
 }
 
-export type ScriptOutcome = { script: string; verdict: string; applied: string; ask: number | null };
+export type ScriptOutcome = { script: string; verdict: string; applied: string; ask: number | null; job: number | null };
 export type LearnerResult = { ran: boolean; why: string; status?: "done" | "failed" | "unreadable"; filed: { id: number; title: string }[]; skipped: string[]; scripts: ScriptOutcome[]; malformed: number };
 
 const openAskOf = (db: Database, key: string) => (filed(db, key) ? Number(getMeta(db, `learner:${key}`)!.slice(5)) : null);
@@ -483,11 +488,17 @@ const decisionOf = (db: Database, subject: string): Decision | null => {
   try { return JSON.parse(getMeta(db, `learner:decision:${subject}`) ?? "null"); } catch { return null; }
 };
 const daysSince = (at: string, now: string) => (Date.parse(now) - Date.parse(at)) / 86_400_000;
-const buildText = (name: string, spec: ScriptVerdict["spec"]) => `Write factory script "${name}" (${spec.level} level, in ${spec.level === "global" ? "~/.factory/scripts/" : ".factory/scripts/"})`;
+// The function contract a build job carries: the learner's params and output, and real past invocations from tool_calls
+// (the learner's EXAMPLES: ticket ids first, then the newest tickets that made the run).
+export function buildSpec(db: Database, spec: ScriptVerdict["spec"], scope: string): Spec {
+  const tickets = (spec.examples ?? "").split(/[\s,#]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  return { level: scope === "global" ? "global" : "repo", replaces: spec.replaces ?? "", params: parseParams(spec.params), output: spec.output ?? "", saving: spec.saving ?? "", effects: spec.effects === "write" ? "write" : "read", examples: buildExamples(db, spec.replaces ?? "", tickets) };
+}
+const jobNote = (job: Job, created: boolean) => `${created ? "queued for" : "already queued for"} the scripter (job #${job.id})`;
 
 // `factory learn decide <ask> yes|no ["<why>"]`: the person's answer to a question the learner put to Overwatch.
 // It closes the ask, writes a Decisions entry in the learner's memory file, keeps the answer as data, and
-// for a yes on a build approval files the maintainer request the learner would have filed.
+// for a yes on a build approval queues the scripter job the learner would have queued.
 export function decide(db: Database, o: { id: number; answer: string; words?: string | null; dir: string; slug: string; run: Run; now: string }) {
   const answer = o.answer.toLowerCase();
   if (answer !== "yes" && answer !== "no") throw new Error('usage: factory learn decide <ask id> yes|no ["<why>"]');
@@ -503,54 +514,43 @@ export function decide(db: Database, o: { id: number; answer: string; words?: st
     : kind === "budget" ? (answer === "yes" ? "agreed: archive a script or raise budget.scripts" : "declined: neither archive nor raise budget.scripts")
     : `answered ${answer} to "${oneLineText(a.text, 120)}"`;
   const words = o.words?.trim() || null;
-  let request: { id: number; title: string } | null = null;
+  let job: Job | null = null;
   db.transaction(() => {
     doneAsk(db, o.id, o.now);
     setMeta(db, `learner:decision:${kind === "approve" && name ? `script:${name}` : key ?? `ask:${o.id}`}`, JSON.stringify({ answer, at: o.now, ask: o.id, why: words } satisfies Decision));
     if (kind === "approve" && answer === "yes" && name) {
       const saved = (() => { try { return JSON.parse(getMeta(db, `learner:spec:${name}`) ?? "null"); } catch { return null; } })();
       const spec: ScriptVerdict["spec"] = saved?.spec ?? {};
-      const text = buildText(name, spec);
-      if (!openAskOf(db, `script-build:${name}`) && !alreadyAsked(db, text)) {
-        const specText = `Level ${spec.level ?? "?"}; replaces: ${spec.replaces ?? "?"}; args: ${spec.args ?? "none"}; prints: ${spec.prints ?? "?"}; saving: ${spec.saving ?? "?"}; effects: ${spec.effects ?? "read"}.`;
-        const evidence = [`- ${saved?.why ?? "Approved build."}`, `- Spec: ${specText}`, `- Approved by the person (ask #${o.id})${words ? `: "${oneLineText(words, 300)}"` : ""}. Run factory script trial ${name} --approved.`, saved ? `- From learner run #${saved.run} on ${String(saved.at).slice(0, 10)} (${saved.model}); script verdict: build.` : ""].filter(Boolean).join("\n");
-        request = file(db, { keys: [`script-build:${name}`], text, evidence, slug: o.slug, run: o.run, now: o.now });
-      }
+      const r = enqueue(db, {
+        kind: "build", name, spec: buildSpec(db, spec, spec.level ?? "repo"), approval: `ask #${o.id}`, now: o.now,
+        why: [`- ${saved?.why ?? "Approved build."}`, `- Approved by the person (ask #${o.id})${words ? `: "${oneLineText(words, 300)}"` : ""}.`, saved ? `- From learner run #${saved.run} on ${String(saved.at).slice(0, 10)} (${saved.model}); script verdict: build.` : ""].filter(Boolean).join("\n"),
+      });
+      job = r.job;
     }
   })();
   const entry = appendDecision(o.dir, { at: o.now, subject, what, words, ask: o.id });
-  return { entry, kind, request };
+  return { entry, kind, job };
 }
 const oneLineText = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
 
 // A script verdict, applied (inside the run's transaction): its script_decisions row, and what it changes.
-function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: ScriptsSettings; repo: string; run: number; model: string; slug: string; runner: Run; now: string; hold: string | null; declinedDays: number }): { outcome: ScriptOutcome; requests: { id: number; title: string }[] } | null {
+function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: ScriptsSettings; repo: string; run: number; model: string; slug: string; runner: Run; now: string; hold: string | null; declinedDays: number }): ScriptOutcome | null {
   const row = o.digest.scripts.find((x) => x.name === v.name);
   if (v.verdict === "build" ? row && row.state !== "archived" : !row) return null; // builds what exists, or judges what doesn't
   const base = { slug: o.slug, run: o.runner, now: o.now };
   const evidence = (extra: string[] = []) => [`- ${v.why}`, ...extra, `- From learner run #${o.run} on ${o.now.slice(0, 10)} (${o.model}); script verdict: ${v.verdict}.`].join("\n");
   const numbers = row ? `- Numbers: ${row.runs} runs, error rate ${row.error_rate ?? "n/a"}, adoption ${row.adoption ?? "n/a"}, ${row.tickets_since_trial} tickets since the trial began, ${row.calls_saved} calls saved.` : "";
-  const requests: { id: number; title: string }[] = [];
-  let askId: number | null = null, applied = "recorded";
+  let askId: number | null = null, applied = "recorded", jobId: number | null = null;
   // A question for the person, through Overwatch; the same question isn't asked while it is open.
   const toOverwatch = (key: string, text: string, why: string) => {
     const open = openAskOf(db, key);
     if (open) return open;
     return file(db, { keys: [key], text, evidence: why, to: "overwatch", ...base }).id;
   };
-  // A request to the maintainer; not again while an open one asks the same.
-  const toMaintainer = (key: string, text: string, why: string) => {
-    const open = openAskOf(db, key);
-    if (open) return open;
-    if (alreadyAsked(db, text)) return null;
-    const r = file(db, { keys: [key], text, evidence: why, ...base });
-    requests.push(r);
-    return r.id;
-  };
   const scope = row?.scope ?? v.spec.level ?? "repo";
   const where = scope === "global" ? "~/.factory/scripts/" : ".factory/scripts/";
   const spec = v.spec;
-  const specText = `Level ${spec.level ?? scope}; replaces: ${spec.replaces ?? "?"}; args: ${spec.args ?? "none"}; prints: ${spec.prints ?? "?"}; saving: ${spec.saving ?? "?"}; effects: ${spec.effects ?? "read"}.`;
+  const specText = `Level ${spec.level ?? scope}; replaces: ${spec.replaces ?? "?"}; params: ${spec.params ?? "none"}; output: ${spec.output ?? "?"}; saving: ${spec.saving ?? "?"}; effects: ${spec.effects ?? "read"}.`;
   let why = v.why;
   const declined = v.verdict === "build" ? decisionOf(db, `script:${v.name}`) : null;
   const approved = declined?.answer === "yes" ? declined : null;
@@ -566,11 +566,15 @@ function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: 
     setMeta(db, `learner:spec:${v.name}`, JSON.stringify({ spec, why: v.why, run: o.run, model: o.model, at: o.now }));
     applied = "asked Overwatch (script needs approval)";
   } else if (v.verdict === "build") {
-    askId = toMaintainer(`script-build:${v.name}`, buildText(v.name, spec), evidence([`- Spec: ${specText}`, ...(approved ? [`- Approved by the person (ask #${approved.ask}).`] : [])]));
-    applied = "requested from the maintainer";
+    const r = enqueue(db, { kind: "build", name: v.name, spec: buildSpec(db, spec, scope), approval: approved ? `ask #${approved.ask}` : "auto_create", why: evidence([`- Spec: ${specText}`, ...(approved ? [`- Approved by the person (ask #${approved.ask}).`] : [])]), now: o.now });
+    jobId = r.job.id;
+    applied = jobNote(r.job, r.created);
   } else if (v.verdict === "fix") {
-    askId = toMaintainer(`script-fix:${scope}/${v.name}`, `Fix factory script "${v.name}" (${where})`, evidence([numbers].filter(Boolean)));
-    applied = "requested from the maintainer";
+    const s0 = listScripts({ repo: o.repo, all: true }).find((x) => x.name === v.name);
+    const fixSpec: Spec = { level: scope === "global" ? "global" : "repo", replaces: s0?.replaces.join(" > ") ?? "", params: parseParams(s0?.params), output: s0?.output ?? s0?.description ?? "", saving: "", effects: s0?.effects === "write" ? "write" : "read", examples: fixExamples(db, v.name, scope), fix: numbers };
+    const r = enqueue(db, { kind: "fix", name: v.name, spec: fixSpec, approval: "auto_create", why: evidence([numbers].filter(Boolean)), now: o.now });
+    jobId = r.job.id;
+    applied = jobNote(r.job, r.created);
   } else if (v.verdict === "ask") {
     askId = toOverwatch(`script-ask:${v.name}`, v.question, evidence([numbers].filter(Boolean)));
     applied = "asked Overwatch";
@@ -583,12 +587,12 @@ function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: 
       applied = "live";
     }
   } else if (v.verdict === "archive") {
-    db.query("INSERT INTO script_state (script, scope, state, trial_at, updated_at) VALUES (?, ?, 'archived', NULL, ?) ON CONFLICT(script, scope) DO UPDATE SET state = 'archived', updated_at = excluded.updated_at").run(v.name, scope, o.now);
-    askId = toMaintainer(`script-archive:${scope}/${v.name}`, `Move factory script "${v.name}" to ${where}.archive/`, evidence([numbers].filter(Boolean)));
-    applied = "archived";
+    // The daemon moves the file itself (scripts belong to the scripter and the daemon, not the maintainer).
+    try { archiveScript(db, { name: v.name, repo: o.repo, now: o.now }); applied = `archived, moved to ${where}.archive/`; }
+    catch { db.query("INSERT INTO script_state (script, scope, state, trial_at, updated_at) VALUES (?, ?, 'archived', NULL, ?) ON CONFLICT(script, scope) DO UPDATE SET state = 'archived', updated_at = excluded.updated_at").run(v.name, scope, o.now); applied = "archived"; }
   }
   db.query("INSERT INTO script_decisions (script, verdict, why, run, at, ask) VALUES (?, ?, ?, ?, ?, ?)").run(v.name, v.verdict, why, o.run, o.now, askId == null ? null : String(askId));
-  return { outcome: { script: v.name, verdict: v.verdict, applied, ask: askId }, requests };
+  return { script: v.name, verdict: v.verdict, applied, ask: askId, job: jobId };
 }
 
 // One learner run, when it's due and nothing holds it (`force` skips the schedule, never the
@@ -638,8 +642,7 @@ export function runLearner(db: Database, o: { dir: string; repo: string; slug: s
     for (const v of status === "done" ? found.verdicts : []) {
       const r = applyVerdict(db, v, { digest, cfg, repo: o.repo, run: id, model, slug: o.slug, runner: o.run, now: o.now, hold, declinedDays: learnOf(o.repo).memory_declined_days ?? MEMORY_DECLINED_DAYS });
       if (!r) { out.malformed++; continue; }
-      out.scripts.push(r.outcome);
-      out.filed.push(...r.requests);
+      out.scripts.push(r);
     }
     if (status === "done") takeNotes(db, "learner", o.now);
     db.query("UPDATE learner_runs SET filed = ? WHERE id = ?").run(out.filed.length ? out.filed.map((f) => f.id).join(",") : null, id);

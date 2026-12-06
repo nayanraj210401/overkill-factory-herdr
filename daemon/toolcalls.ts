@@ -138,3 +138,13 @@ export function batchCandidates(db: Database, limit = 8): BatchCandidate[] {
     .sort((a, b) => b[1].tickets.size - a[1].tickets.size || b[1].times - a[1].times).slice(0, limit)
     .map(([k, f]) => ({ run: k.split(" > "), times: f.times, tickets: f.tickets.size, example: f.example }));
 }
+
+// The windows of `run` whose call shapes equal `labels`, not overlapping, first to last.
+export function windows(run: CallRow[], labels: string[]): CallRow[][] {
+  const out: CallRow[][] = [];
+  for (let i = 0; i + labels.length <= run.length; ) {
+    if (labels.every((l, j) => shape(run[i + j].tool, run[i + j].input) === l)) { out.push(run.slice(i, i + labels.length)); i += labels.length; }
+    else i++;
+  }
+  return out;
+}

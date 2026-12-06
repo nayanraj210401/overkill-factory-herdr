@@ -1,7 +1,7 @@
 // The learner agent (learner.ts, learner.md): its digest, its schedule and holds, its
 // budget, and its proposals becoming maintainer requests. claude, gh and hc are stubbed.
 import { afterEach, test, expect } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setRepo } from "./db.ts";
@@ -10,6 +10,7 @@ import { addLesson, setOverride } from "./learn.ts";
 import { tokensToday } from "./budget.ts";
 import { decide, learnerDigest, learnerDue, learnerHold, learningCap, learningSpent, parseProposals, parseVerdicts, runLearner } from "./learner.ts";
 import { validateFile } from "./validate.ts";
+import { listJobs } from "./scriptjobs.ts";
 import { ask, openAsks } from "./ask.ts";
 import { transcriptDir } from "./usage.ts";
 import { appendDecision, appendNotes, forRun, learnerMemoryFile, readLearnerMemory } from "./learnermemory.ts";
@@ -65,7 +66,7 @@ test("the digest: outcomes by setting value, the target's trend, reverts, lesson
     s.db.query("INSERT INTO comments (ticket, n, pr, gh_id, thread, author, body, at) VALUES (?, ?, 1, ?, 'th', 'sam', ?, ?)").run(t, n, `g${t}${n}`, n === 2 ? "Something else." : "Please add a test for this!", NOW);
 
   const d = learnerDigest(s.db, s.repo);
-  expect(Object.keys(d)).toEqual(["target", "floor", "tickets", "trend", "settings", "overrides", "lessons", "repeated_comments", "open_requests", "memory", "reviews", "tools", "scripts", "budget", "scripts_budget"]);
+  expect(Object.keys(d)).toEqual(["target", "floor", "tickets", "trend", "settings", "overrides", "lessons", "repeated_comments", "open_requests", "memory", "reviews", "tools", "scripts", "budget", "scripts_budget", "script_jobs"]);
   expect(d.target).toBe("cost_per_pr");
   expect(d.tickets).toEqual({ finished: 5, merged: 4, reverted: 1, revert_rate: 0.25 });
   expect(d.trend).toEqual([{ tickets: "#101–#102", value: 5, n: 2 }, { tickets: `#${a}–#${b}`, value: 2, n: 2 }]);
@@ -245,7 +246,8 @@ function scriptsSetup(yaml = "") {
   const stateOf = (script: string) => (s.db.query("SELECT state FROM script_state WHERE script = ?").get(script) as { state: string } | null)?.state;
   return { ...s, argvs: s.calls, put, state, runs, calls, verdict, decisions, stateOf };
 }
-const BUILD = ["SCRIPT: build ticket-context", "WHY: 3 calls in 2 tickets", "LEVEL: repo", `REPLACES: ${RUN3.join(" > ")}`, "ARGS: <n>", "PRINTS: title, PRs, commits", "SAVING: 2 calls per run", "EFFECTS: read"];
+const BUILD = ["SCRIPT: build ticket-context", "WHY: 3 calls in 2 tickets", "LEVEL: repo", `REPLACES: ${RUN3.join(" > ")}`, "PARAMS: n: the ticket number", "OUTPUT: title, PRs, commits", "SAVING: 2 calls per run", "EFFECTS: read"];
+const jobsOf = (db: ReturnType<typeof open>) => listJobs(db);
 
 test("the digest has scripts with their numbers and the learning budget, and drops candidates a script already replaces", () => {
   const s = scriptsSetup("budget: { learning: 2M/100k }\n");
@@ -269,7 +271,7 @@ test("the digest has scripts with their numbers and the learning budget, and dro
   expect(learnerDigest(s.db, s.repo).tools.batch_candidates.length).toBe(0); // old's file is still in scripts/, not archived on disk
 });
 
-test("verdicts: keep records only; fix and archive reach the maintainer; archive marks the script; ask goes to Overwatch with its id in the decision", () => {
+test("verdicts: keep records only; fix is queued for the scripter; archive moves the file itself and marks the script; ask goes to Overwatch with its id in the decision", () => {
   const s = scriptsSetup();
   s.many(2);
   s.put("ctx", RUN3.join(" > ")); s.put("slow", "Bash: ls > Bash: pwd"); s.put("stale", "Bash: a > Bash: b"); s.put("odd", "Bash: c > Bash: d");
@@ -285,30 +287,44 @@ test("verdicts: keep records only; fix and archive reach the maintainer; archive
   const d = s.decisions();
   expect(d.map((x) => [x.script, x.verdict, x.run])).toEqual([["ctx", "keep", 1], ["slow", "fix", 1], ["stale", "archive", 1], ["odd", "ask", 1]]);
   expect(d[0].ask).toBeNull();
-  const maint = openAsks(s.db, "maintainer").map((a) => a.text);
-  expect(maint).toEqual(['Fix factory script "slow" (.factory/scripts/)', 'Move factory script "stale" to .factory/scripts/.archive/']);
+  expect(openAsks(s.db, "maintainer")).toEqual([]); // scripts never reach the maintainer
+  expect(jobsOf(s.db).map((j) => [j.kind, j.name, j.status])).toEqual([["fix", "slow", "queued"]]);
+  expect(existsSync(join(s.repo, ".factory/scripts/.archive/stale"))).toBe(true);
+  expect(existsSync(join(s.repo, ".factory/scripts/stale"))).toBe(false);
   const ow = openAsks(s.db, "overwatch");
   expect(ow.map((a) => [a.from, a.text])).toEqual([["learner", "keep odd or archive it?"]]);
   expect(d[3].ask).toBe(String(ow[0].id));
   expect(s.stateOf("stale")).toBe("archived");
   expect(s.stateOf("ctx")).toBeUndefined();
-  // The same verdicts again file nothing new while those requests are open.
+  // The same verdicts again queue nothing new while the job is open (one open job per script name).
   s.go(NOW, true);
-  expect(openAsks(s.db, "maintainer").length).toBe(2);
+  expect(jobsOf(s.db)).toHaveLength(1);
   expect(openAsks(s.db, "overwatch").length).toBe(1);
 });
 
-test("build: a read script is a request to the maintainer carrying the spec", () => {
+test("build: a read script is a scripter job carrying the function contract and real examples, not a maintainer request", () => {
   const s = scriptsSetup();
   const [a, b] = s.many(2); s.calls(a, b);
-  const r = s.verdict(BUILD.join("\n"));
-  expect(r.scripts).toEqual([{ script: "ticket-context", verdict: "build", applied: "requested from the maintainer", ask: r.filed[0].id }]);
-  const q = openAsks(s.db, "maintainer")[0];
-  expect(q.text).toBe('Write factory script "ticket-context" (repo level, in .factory/scripts/)');
-  expect(q.why).toContain(`replaces: ${RUN3.join(" > ")}`);
-  expect(q.why).toContain("prints: title, PRs, commits");
-  expect(q.why).toContain("args: <n>");
-  expect(s.decisions()[0]).toMatchObject({ script: "ticket-context", verdict: "build", ask: String(q.id) });
+  const r = s.verdict([...BUILD, `EXAMPLES: ${b}`].join("\n"));
+  const job = jobsOf(s.db)[0];
+  expect(r.scripts).toEqual([{ script: "ticket-context", verdict: "build", applied: `queued for the scripter (job #${job.id})`, ask: null, job: job.id }]);
+  expect(openAsks(s.db, "maintainer")).toEqual([]);
+  expect(job).toMatchObject({ kind: "build", name: "ticket-context", scope: "repo", status: "queued", approval: "auto_create", tokens_in: 0, runs: 0 });
+  expect(job.spec).toMatchObject({ level: "repo", replaces: RUN3.join(" > "), params: [{ name: "n", meaning: "the ticket number" }], output: "title, PRs, commits", effects: "read" });
+  // the named ticket first, then the other; each with the original calls, their input previews and output sizes
+  expect(job.spec.examples.map((e) => (e as { ticket: number }).ticket)).toEqual([b, a]);
+  expect((job.spec.examples[0] as { calls: unknown[] }).calls).toEqual([
+    { tool: "Bash", input: "gh issue view 1", output_bytes: 2048 }, { tool: "Bash", input: "gh pr list", output_bytes: 2048 }, { tool: "Bash", input: "git log -3", output_bytes: 2048 }]);
+  expect(job.why).toContain("params");
+  expect(s.decisions()[0]).toMatchObject({ script: "ticket-context", verdict: "build", ask: null });
+});
+
+test("a build block needs PARAMS and OUTPUT; ARGS and PRINTS still read as them", () => {
+  const without = BUILD.filter((l) => !l.startsWith("PARAMS") && !l.startsWith("OUTPUT"));
+  expect(parseVerdicts(without.join("\n"))).toMatchObject({ verdicts: [], malformed: 1 });
+  expect(parseVerdicts(without.concat(["ARGS: none", "PRINTS: one line"]).join("\n")).verdicts[0].spec).toMatchObject({ params: "none", output: "one line" });
+  const v = parseVerdicts([...BUILD, "EXAMPLES: 12, #15"].join("\n")).verdicts[0].spec;
+  expect(v).toMatchObject({ params: "n: the ticket number", output: "title, PRs, commits", examples: "12, #15" });
 });
 
 test("build verdicts follow scripts.auto_create: read (default) asks for write scripts, off for every one, all for none", () => {
@@ -317,7 +333,7 @@ test("build verdicts follow scripts.auto_create: read (default) asks for write s
     const s = scriptsSetup(yaml);
     s.many(2);
     const r = s.verdict(write ? WRITE(BUILD.join("\n")) : BUILD.join("\n"));
-    return { r, maint: openAsks(s.db, "maintainer").length, over: openAsks(s.db, "overwatch") };
+    return { r, maint: jobsOf(s.db).length, over: openAsks(s.db, "overwatch") };
   };
   const dflt = run("", true);
   expect(dflt.r.scripts[0].applied).toContain("needs approval");
@@ -337,12 +353,12 @@ test("the deprecated write_needs_approval: false still lets a write script throu
   const t = scriptsSetup("scripts: { write_needs_approval: false }\n");
   t.many(2);
   t.verdict(BUILD.join("\n").replace("EFFECTS: read", "EFFECTS: write"));
-  expect(openAsks(t.db, "maintainer").length).toBe(1);
+  expect(jobsOf(t.db).length).toBe(1);
   expect(openAsks(t.db, "overwatch")).toEqual([]);
   const u = scriptsSetup("scripts: { write_needs_approval: false, auto_create: off }\n");
   u.many(2);
   u.verdict(BUILD.join("\n"));
-  expect(openAsks(u.db, "maintainer")).toEqual([]);
+  expect(jobsOf(u.db)).toEqual([]);
   expect(openAsks(u.db, "overwatch").length).toBe(1);
 });
 
@@ -350,29 +366,23 @@ test("build and fix with nothing left in budget.scripts become a question to Ove
   const s = scriptsSetup("budget: { scripts: 1k/100k }\n"); // the learner's own budget (10%, no day cap) is no cap
   s.many(2);
   s.put("slow", "Bash: ls > Bash: pwd");
-  // The maintainer spent 5k in on a script request earlier today.
-  const home = process.env.FACTORY_HOME!;
-  const cfg = (process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "claude-")));
-  const dir = transcriptDir(home);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "m.jsonl"), [JSON.stringify({ type: "user", message: { role: "user", content: "You are one maintainer for every factory on this machine." } }),
-    JSON.stringify({ type: "assistant", timestamp: "2026-11-22T10:10:00.000Z", message: { id: "m1", model: "claude-sonnet-5-5", usage: { input_tokens: 5000, output_tokens: 10 } } })].join("\n") + "\n");
-  s.db.query("INSERT INTO asks (from_agent, to_agent, text, at, done_at) VALUES ('learner', 'maintainer', 'Write factory script \"old\" (x)', ?, ?)").run("2026-11-22T10:00:00.000Z", "2026-11-22T11:00:00.000Z");
-  expect(cfg).toBeTruthy();
+  // The scripter spent 5k in on an earlier job today.
+  s.db.query("INSERT INTO script_jobs (kind, name, scope, spec, status, tokens_in, tokens_out, runs, created_at) VALUES ('build', 'old', 'repo', '{}', 'done', 5000, 10, 1, ?)").run("2026-11-22T10:00:00.000Z");
+  s.db.query("INSERT INTO script_job_runs (job, at, model, tokens_in, tokens_out, outcome) VALUES (1, ?, 'm', 5000, 10, 'done')").run("2026-11-22T10:10:00.000Z");
   const r = s.verdict([...BUILD, "SCRIPT: fix slow", "WHY: errors"].join("\n"));
   expect(r.scripts.map((x) => x.applied)).toEqual(["asked Overwatch (budget.scripts has nothing left)", "asked Overwatch (budget.scripts has nothing left)"]);
-  expect(openAsks(s.db, "maintainer").filter((a) => a.from === "learner" && a.done_at == null)).toEqual([]);
+  expect(jobsOf(s.db).filter((j) => j.name !== "old")).toEqual([]);
   const ow = openAsks(s.db, "overwatch");
   expect(ow.length).toBe(2);
   expect(ow[0].text).toContain("Archive a script or raise budget.scripts?");
   expect(s.decisions().map((x) => [x.verdict, x.ask != null])).toEqual([["build", true], ["fix", true]]);
 });
 
-test("build is requested from the maintainer while budget.scripts has room, even with budget.learning spent", () => {
+test("build is queued for the scripter while budget.scripts has room, even with budget.learning spent", () => {
   const s = scriptsSetup("budget: { learning: 100k/50, scripts: 1M }\n"); // the run itself spends the whole learning output cap
   s.many(2);
   const r = s.verdict(BUILD.join("\n"));
-  expect(r.scripts.map((x) => x.applied)).toEqual(["requested from the maintainer"]);
+  expect(r.scripts.map((x) => x.applied)).toEqual(["queued for the scripter (job #1)"]);
   expect(openAsks(s.db, "overwatch")).toEqual([]);
 });
 
@@ -455,27 +465,28 @@ test("forRun keeps both headings and the newest entries that fit, dropping the o
   expect(Buffer.byteLength(small.split("\n\n(")[0])).toBeLessThanOrEqual(330);
 });
 
-test("decide yes on a build approval closes the ask, remembers it, and files the maintainer request with the approval", () => {
+test("decide yes on a build approval closes the ask, remembers it, and queues the scripter job with the approval", () => {
   const t = scriptsSetup("scripts: { auto_create: off }\n");
   asking(t);
   const a = approveAsk(t);
   const r = DEC(t, a.id, "yes", "read-only is fine");
   expect(openAsks(t.db, "overwatch")).toEqual([]);
-  expect(r.request).not.toBeNull();
-  const m = openAsks(t.db, "maintainer");
+  expect(openAsks(t.db, "maintainer")).toEqual([]);
+  expect(r.job).not.toBeNull();
+  const m = jobsOf(t.db);
   expect(m).toHaveLength(1);
-  expect(m[0].text).toBe('Write factory script "ticket-context" (repo level, in .factory/scripts/)');
+  expect(m[0]).toMatchObject({ kind: "build", name: "ticket-context", status: "queued", approval: `ask #${a.id}` });
   expect(m[0].why).toContain("Approved by the person (ask #" + a.id + ")");
   expect(m[0].why).toContain("read-only is fine");
-  expect(m[0].why).toContain("factory script trial ticket-context --approved");
-  expect(m[0].why).toContain("replaces: " + RUN3.join(" > "));
+  expect(m[0].spec.replaces).toBe(RUN3.join(" > "));
+  expect(m[0].spec.params).toEqual([{ name: "n", meaning: "the ticket number" }]);
   const mem = readLearnerMemory(t.dir);
   expect(mem).toContain(`script ticket-context · approved build · "read-only is fine" (ask #${a.id})`);
   // the next run's build verdict doesn't ask again; the open request is the answer
   const again = t.verdict(BUILD.join("\n"));
   expect(openAsks(t.db, "overwatch")).toEqual([]);
-  expect(openAsks(t.db, "maintainer")).toHaveLength(1);
-  expect(again.scripts[0].applied).toBe("requested from the maintainer");
+  expect(jobsOf(t.db)).toHaveLength(1);
+  expect(again.scripts[0].applied).toBe(`already queued for the scripter (job #${m[0].id})`);
 });
 
 test("decide no records the decline and the learner doesn't re-ask for learn.memory_declined_days (30 by default)", () => {
@@ -483,7 +494,7 @@ test("decide no records the decline and the learner doesn't re-ask for learn.mem
   asking(t);
   const a = approveAsk(t);
   DEC(t, a.id, "no", "not worth it");
-  expect(openAsks(t.db, "maintainer")).toEqual([]);
+  expect(jobsOf(t.db)).toEqual([]);
   expect(readLearnerMemory(t.dir)).toContain("declined build");
   const soon = t.go(at(5 * 24 * HOUR), true);
   expect(soon.scripts[0].applied).toContain("declined");

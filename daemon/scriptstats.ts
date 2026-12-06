@@ -1,10 +1,11 @@
 // What factory scripts save (docs/scripts-plan.md, "Measuring"): per script over a window, its runs and errors,
 // the calls and output it saved against the run it replaces made by hand, the times a session that was told about
-// it made that run by hand anyway (misses), and adoption. Cost is the maintainer's work on its requests.
+// it made that run by hand anyway (misses), and adoption. Cost is the scripter's runs on its jobs (scriptjobs.ts).
 import type { Database } from "bun:sqlite";
 import { listScripts, type Script } from "./scripts.ts";
-import { scriptWork } from "./scriptwork.ts";
-import { callRuns, shape, type CallRow } from "./toolcalls.ts";
+import { jobCosts } from "./scriptjobs.ts";
+import { callRuns, windows, type CallRow } from "./toolcalls.ts";
+export { windows };
 
 // The scripts a session's brief listed, written once its row exists. Independent of scripts.nudge.
 export function recordListings(db: Database, session: number, listed: { name: string; scope: string }[], at: string) {
@@ -18,7 +19,7 @@ export type ScriptStat = {
   calls_saved: number;
   replaced_kb: number | null; output_saved_kb: number | null;
   misses: number; adoption: number | null;
-  cost: { input: number; output: number }; // the maintainer's tokens on its requests (scriptwork.ts), all time
+  cost: { input: number; output: number }; // the scripter's tokens on its jobs (scriptjobs.ts), all time
   daily: { day: string; runs: number; misses: number }[];
 };
 export type ScriptStats = {
@@ -28,16 +29,6 @@ export type ScriptStats = {
 };
 
 const kb = (n: number) => +(n / 1024).toFixed(2);
-
-// The windows of `run` whose call shapes equal `labels`, not overlapping, first to last.
-export function windows(run: CallRow[], labels: string[]): CallRow[][] {
-  const out: CallRow[][] = [];
-  for (let i = 0; i + labels.length <= run.length; ) {
-    if (labels.every((l, j) => shape(run[i + j].tool, run[i + j].input) === l)) { out.push(run.slice(i, i + labels.length)); i += labels.length; }
-    else i++;
-  }
-  return out;
-}
 
 export function scriptStats(db: Database, o: { now?: string; days?: number; repo?: string | null; home?: string } = {}): ScriptStats {
   const now = Date.parse(o.now ?? new Date().toISOString());
@@ -51,7 +42,7 @@ export function scriptStats(db: Database, o: { now?: string; days?: number; repo
     const k = `${r.scope}/${r.script}`;
     (listed.get(k) ?? listed.set(k, new Set()).get(k)!).add(r.session);
   }
-  const work = scriptWork(db, { now: new Date(now) });
+  const work = jobCosts(db);
   const stateOf = db.query("SELECT state FROM script_state WHERE script = ? AND scope = ?");
   const runRows = db.query("SELECT exit, output_bytes, at FROM script_runs WHERE script = ? AND scope = ? AND at >= ?");
 

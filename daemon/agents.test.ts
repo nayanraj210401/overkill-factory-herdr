@@ -117,8 +117,8 @@ test("factory init writes the factory agents; factory validate checks them and w
   const h = home(), r = repo();
   const out: string[] = [];
   main(["init", "--repo", "acme/api", "--path", r, "--name", "acme-api"], (s) => out.push(s));
-  expect(out.join("\n")).toContain("the factory agents (overwatch, babysitter, maintainer, learner) are in");
-  expect(readdirSync(join(h, "agents")).sort()).toEqual(["babysitter.md", "learner.md", "maintainer.md", "overwatch.md"]);
+  expect(out.join("\n")).toContain("the factory agents (overwatch, babysitter, maintainer, learner, scripter) are in");
+  expect(readdirSync(join(h, "agents")).sort()).toEqual(["babysitter.md", "learner.md", "maintainer.md", "overwatch.md", "scripter.md"]);
   expect(out.join("\n")).toContain("the example agents (");
   expect(readdirSync(join(h, "examples", "agents")).sort()).toEqual(readdirSync(SHIPPED_EXAMPLES).sort());
   // The shipped factory blueprint names the maintainer, which has no file in the repo: not dangling.

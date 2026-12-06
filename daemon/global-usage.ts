@@ -1,7 +1,7 @@
 // What the factory's own global agents spend. They run from the factory home, so their Claude
 // transcripts share one folder that belongs to no ticket or factory (usage.ts reads per-ticket
 // folders only). Read here, never stored: the folder is the record. Overwatch and the maintainer
-// are told apart by their brief's first line; the learner's spend is learner_runs.usd. Every
+// are told apart by their brief's first line; the learner's spend is learner_runs.usd, the scripter's script_job_runs.usd. Every
 // factory reads the same folder, so each metrics.json carries the same numbers; the All
 // factories view takes them once (lib/combine.js).
 import type { Database } from "bun:sqlite";
@@ -34,7 +34,11 @@ export function globalSpend(db: Database, home: string, from: Date, dates: strin
     for (const r of db.query("SELECT substr(started_at, 1, 10) AS day, SUM(usd) AS n FROM learner_runs WHERE started_at >= ? GROUP BY day").all(since) as { day: string; n: number | null }[])
       add("learner", r.day, r.n ?? 0);
   } catch { /* an older database */ }
+  try {
+    for (const r of db.query("SELECT substr(at, 1, 10) AS day, SUM(usd) AS n FROM script_job_runs WHERE at >= ? GROUP BY day").all(since) as { day: string; n: number | null }[])
+      add("scripter", r.day, r.n ?? 0);
+  } catch { /* an older database */ }
   const round = (n: number) => +n.toFixed(2);
-  return ["overwatch", "maintainer", "babysitter", "learner"].filter((a) => sum.has(a))
+  return ["overwatch", "maintainer", "babysitter", "learner", "scripter"].filter((a) => sum.has(a))
     .map((name) => ({ name, values: dates.map((d) => round(sum.get(name)!.get(d) ?? 0)) }));
 }
