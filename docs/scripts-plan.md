@@ -241,7 +241,7 @@ One feature per sub-agent. Each slice ends with its tests and `scripts/check.sh`
    - Maintainer usage on script requests counted in `budget.learning`; the spend split in `learningUsage`.
    - Done when: a script request's tokens show under "script work" and the learner's hold sees them.
 8. **The maintainer.** **Built** (`trialScript`, `archiveScript`, `restoreScript` in `daemon/scripts.ts`; `factory script trial|archive|restore`; "Writing a script" in `agents/maintainer.md`). "Writing a script" in `agents/maintainer.md`, and `factory script trial`. Done when: a dry run of a fixture spec ends with the script on trial.
-9. **The page.**
+9. **The page.** **Built** (`mods/factory-scripts`, view logic in `lib/scripts.js`, the Scripts entry in `lib/pages.js`, key ⌘8).
    - `mods/factory-scripts`, `lib/scripts.js` with tests, `pages.js` entry, sidebar item.
    - Done when: `herdr-app check factory-scripts` passes and the page matches the prototype on fixture data.
    - 9a **Built**: `scriptsPage` (`daemon/scriptspage.ts`) gives the page one data source, `factory script page --json` and `scripts.json` beside `metrics.json` (checked by `lib/scripts.js`), plus `factory script live <name>` for "Make live".
