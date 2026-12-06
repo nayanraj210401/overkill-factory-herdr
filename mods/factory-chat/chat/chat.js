@@ -37,7 +37,7 @@ const ASK_FIRST = "Answer the question above first.";
 const CACHE = "data/factory-chat";
 const ICONS = "mods/factory-chat/icons";
 const PAGE = 60;
-const WIDTH = 760; // the conversation's column, as the prototype draws it
+const WIDTH = 780; // the conversation's column, as the prototype draws it
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const MODES = { default: "ask before edits", acceptEdits: "accept edits", plan: "plan mode", auto: "auto mode", bypassPermissions: "bypass permissions" };
 
@@ -755,6 +755,7 @@ export class ChatView extends View {
     this.settle();
     const { start, ents } = this.shown();
     const shown = ents.slice(start);
+    const flow = this.props.slot?.flow?.() ?? [];
     const side = Math.max(18, Math.round((this.width - WIDTH) / 2));
     const content = v_flex().id("content").absolute().left(0).right(0).bottom(-this.off).px(side).py(18).gap(12)
       .on_size_change((size, cx) => {
@@ -775,7 +776,8 @@ export class ChatView extends View {
       .children(shown.map((e, n) => this.entry(e, t, n === shown.length - 1)))
       .when(Boolean(this.streamShown()), (el) => el.child(this.entry({ kind: "assistant", text: this.streamShown(), key: "streaming" }, t, true)))
       .when(Boolean(this.running), (el) => el.child(this.runningView(t)))
-      .children(this.pending.map((p, i) => this.queued(p, i, t)));
+      .children(this.pending.map((p, i) => this.queued(p, i, t)))
+      .children(flow); // the page's cards sit in the conversation, under what was said
 
     const scroll = div().id("scroll").relative().flex_1().min_h(0).overflow_hidden()
       .on_size_change((size, cx) => { this.viewH = size.height; this.width = size.width; this.clamp(); cx.notify(); })
@@ -792,52 +794,56 @@ export class ChatView extends View {
         .bg(t.popover).border_1().border_color(t.border).text_size(12).text_color(t.foreground)
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.off = 0; cx.notify(); }).child("↓ Latest"));
     }
-    if (!this.t?.entries.length) {
+    if (!this.t?.entries.length && flow.length === 0) {
       const msg = this.error ?? (session?.own && target.terminal ? OWN_READY : this.t ? "Nothing in this session yet." : chatEmpty(session, sessions, target));
       scroll.child(v_flex().id("chat-empty").absolute().inset_0().items_center().justify_center().p(24).child(div().text_color(t.dim).child(msg)));
     }
     return scroll;
   }
 
-  // The composer: one card with the box on top and the session's facts under it. Read-only (no
-  // agent running, or an earlier session), it says why and how to reach the agent instead.
-  footer(t, target) {
+  // The composer (the prototype's .comp): one rounded box with the text area on top and a bar under it: who it goes to, a note,
+  // "Enter to send" and Send. Read-only (no agent running, or an earlier session), it says why and how to reach the agent instead.
+  footer(t, target, sessions, session) {
     const status = this.status();
     const working = status === "working";
     const typed = Boolean(this.input.value().trim());
     const stop = working && !typed;
     const ctx = this.t?.context?.window ? Math.round((100 * this.t.context.used) / this.t.context.window) : null;
-    const pill = (text) => div().flex_none().px(8).py(1).rounded_full().border_1().border_color(t.border).text_size(11.5).text_color(t.muted).child(text);
     const center = (el) => h_flex().w_full().justify_center().child(div().w_full().max_w(WIDTH).child(el));
-    const foot = v_flex().id("composer-area").flex_none().px(16).pt(10).pb(12).gap(8).border_t(1).border_color(t.border);
+    const foot = v_flex().id("composer-area").flex_none().pt(10).pb(14).gap(8);
+    const bar = this.props.slot?.bar?.();
+    const live = sessions.filter((x) => x.live);
+    const who = session?.label ?? this.props?.who ?? "agent";
     if (!target.terminal) {
-      return foot.child(center(v_flex().id("composer").w_full().px(12).py(10).gap(4).rounded(10).border_1().border_color(t.border).bg(t.surface)
+      return v_flex().flex_none().child(bar ?? div()).child(foot.px(20).child(center(v_flex().id("composer").w_full().px(12).py(10).gap(4).rounded(12).border_1().border_color(t.border).bg(t.background)
         .child(div().id("composer-disabled").text_size(12.5).text_color(t.muted).child(target.note ?? "Read-only."))
-        .child(div().text_size(11.5).text_color(t.dim).child("The transcript is shown as the agent logged it; the box is off."))));
+        .child(div().text_size(11.5).text_color(t.dim).child("The transcript is shown as the agent logged it; the box is off.")))));
     }
-    const card = v_flex().id("composer").w_full().rounded(10).border_1().border_color(this.inputFocused ? t.accent : t.border).bg(t.background)
-      .child(Textarea.new(this.input).w_full().px(12).pt(10).pb(4).border_0().bg(t.background).text_size(13.5).text_color(t.foreground))
-      .child(h_flex().px(10).pb(8).gap(6).items_center()
-        .when(Boolean(MODES[this.t?.mode]), (el) => el.child(pill(MODES[this.t.mode])))
-        .when(Boolean(this.t?.model), (el) => el.child(pill(this.t.model.replace(/^claude-/, ""))))
-        .child(div().flex_1())
-        .when(ctx != null, (el) => el.child(h_flex().id("ctx").gap(6).items_center().text_size(11.5).text_color(t.muted).tooltip("Context used")
-          .child("ctx").child(div().w(60).h(4).rounded(2).bg(t.border).overflow_hidden().child(div().h_full().bg(ctx >= 80 ? t.blocked : t.accent).w(`${Math.min(100, ctx)}%`)))
-          .child(`${ctx}%`)))
-        .child(div().id("send").flex_none().px(12).py(5).rounded(6).cursor_pointer().text_size(12.5).font_medium()
+    const card = v_flex().id("composer").w_full().px(12).py(9).gap(6).rounded(12).border_1().border_color(this.inputFocused ? t.accent : t.border).bg(t.background)
+      .child(Textarea.new(this.input).w_full().min_h(42).border_0().bg(t.background).text_size(13.5).text_color(t.foreground))
+      .child(h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
+        .child(div().id("to-pill").flex_none().px(9).py(1).rounded_full().border_1().border_color(t.border)
+          .when(live.length > 1, (el) => el.cursor_pointer().hover((s) => s.border_color(t.accent)).on_click((_e, cx) => {
+            const i = live.findIndex((x) => x.id === session?.id);
+            this.pick(live[(i + 1) % live.length].id, cx);
+          }))
+          .tooltip(live.length > 1 ? "Click to talk to the next live session" : "The session it types into")
+          .child(`To: ${who}${live.length > 1 ? " ▾" : ""}`))
+        .child(div().flex_1().min_w_0().truncate()
+          .child([MODES[this.t?.mode], this.t?.model ? this.t.model.replace(/^claude-/, "") : null, ctx != null ? `ctx ${ctx}%` : null].filter(Boolean).join(" · ")))
+        .child(div().flex_none().text_color(t.dim).child("Enter to send"))
+        .child(div().id("send").flex_none().px(12).py(5).rounded(6).cursor_pointer().text_size(12.5).font_semibold()
           .bg(stop ? t.background : t.accent).text_color(stop ? t.foreground : t.background).border_1().border_color(stop ? t.border : t.accent)
-          .hover((s) => s.opacity(0.85)).tooltip(stop ? "Interrupt the agent" : "Send")
+          .hover((s) => s.opacity(0.9)).tooltip(stop ? "Interrupt the agent" : "Send")
           .on_click((_e, cx) => (stop ? hc(["interrupt", this.term]) : this.send(cx)))
-          .child(stop ? "■ Stop" : "Send ↵")));
-    return foot
+          .child(stop ? "■ Stop" : "Send")));
+    return v_flex().flex_none().child(bar ?? div()).child(foot.px(20)
       .when(working, (el) => el.child(center(h_flex().px(4).gap(8).items_center().text_size(12).text_color(t.muted)
         .child(div().flex_none().text_color(t.working).frames(SPINNER, 90))
         .child(div().flex_1().min_w(0).truncate().child(this.terminal()?.report?.msg || "Working…")))))
       .when(status === "blocked" || Boolean(this.idleAsk), (el) => el.child(center(this.promptBox(t))))
       .when(Boolean(this.error), (el) => el.child(center(div().px(4).text_size(11.5).text_color(t.blocked).child(this.error))))
-      .child(center(card))
-      .child(center(div().text_size(11.5).text_color(t.dim)
-        .child(`Enter sends · Shift+Enter new line · ${shortcut("F")} search · ${shortcut(";")} side chat · typed into ${target.terminal}: the same as typing there`)));
+      .child(center(card)));
   }
 
   sidePane(t) {
@@ -887,7 +893,7 @@ export class ChatView extends View {
       .on_action("chat_side_toggle", (_e, cx) => { this.side.open = !this.side.open; (this.side.open ? this.sideInput : this.input).focus(); cx.notify(); })
       .child(this.header(t, sessions, session, target))
       .child(h_flex().flex_1().min_h(0)
-        .child(v_flex().flex_1().min_w(0).h_full().child(this.body(t, sessions, session, target)).child(this.footer(t, target)))
+        .child(v_flex().flex_1().min_w(0).h_full().child(this.body(t, sessions, session, target)).child(this.footer(t, target, sessions, session)))
         .when(this.side.open, (el) => el.child(this.sidePane(t))));
   }
 }

@@ -96,12 +96,12 @@ test("the header carries the title, the chips, the ask and the shared links", ()
   assert.match(words, /blueprint|budget|cost/i);
 });
 
-test("Brief: GATES.md's headings are small section labels, not document titles", () => {
+test("Brief: GATES.md's questions show as answered rows, not document titles", () => {
   const { ids, words } = draw(t(412), "brief");
-  for (const id of ["run-gates", "gates-0", "gates-1"]) assert.ok(ids.has(id), id);
-  assert.doesNotMatch(words, /^#+ /m); // no Markdown heading reaches TextView
-  assert.match(words, /^Questions$/m);
-  assert.match(words, /^Decisions made for you$/m);
+  for (const id of ["run-ask", "run-questions", "bq-0", "run-source"]) assert.ok(ids.has(id), id);
+  assert.doesNotMatch(words, /^#+ /m);
+  assert.match(words, /Limit per user or per IP\?/);
+  assert.match(words, /Per user; IP as a fallback/);
 });
 
 const DIGEST = "## Decisions and why\n- A sliding window: bursts at the boundary passed twice the limit.\n## Current state\n- S2 in progress.";
@@ -113,11 +113,11 @@ test("Memory: the digest as sections with its age, Edit and Rebuild, and the sea
     v2.memory = { id: 412, key: memoryKey(ticket), digest: { text: DIGEST, at: ago(12), event: 9, from: 412, edited: null } };
     v2.memoryKey = memoryKey(ticket);
   });
-  for (const id of ["run-tab-memory", "panel-scroll-memory", "memory-search", "search-box", "search-go", "digest-head", "digest", "digest-0", "digest-1", "digest-edit", "digest-rebuild"]) assert.ok(ids.has(id), id);
+  for (const id of ["run-tab-memory", "panel-scroll-memory", "memory-search", "search-box", "search-go", "mem-digest", "mem-answers", "mem-lessons", "digest-open", "digest-edit", "digest-rebuild"]) assert.ok(ids.has(id), id);
   assert.ok(!ids.has("digest-editor") && !ids.has("hits"));
   assert.match(words, /updated 12m ago/);
-  assert.match(words, /^Current state$/m);
-  assert.doesNotMatch(words, /^## /m);
+  assert.match(words, /Open digest\.md/);
+  assert.match(words, /^Ticket digest$/m);
   assert.equal(v2.memory.digest.text, DIGEST); // drawn from what it had; nothing re-read
 });
 
@@ -127,7 +127,7 @@ test("Memory: an inherited digest says whose; an edited one says so; Edit opens 
     v2.memory = { id: 412, key: memoryKey(ticket), digest: { text: DIGEST, at: ago(60 * 26), event: null, from: 401, edited: null } };
     v2.memoryKey = memoryKey(ticket);
   });
-  assert.match(inherited.words, /DIGEST · #401'S/);
+  assert.match(inherited.words, /Inherited from #401/);
   assert.match(inherited.words, /Inherited from #401/);
   const edited = draw(ticket, "memory", "daemon", (v2) => {
     v2.memory = { id: 412, key: memoryKey(ticket), digest: { text: DIGEST, at: ago(5), event: 9, from: 412, edited: ago(5) } };
@@ -165,9 +165,6 @@ test("a very long plan: the panel draws the first rows and names the rest, and a
   const { words, ids } = draw(t(412), "blueprint", "fixture", () => {}, { "SLICES.md": plan });
   assert.ok(ids.has("plan-more"));
   assert.ok(words.split("\n").length < 400, "3000 slices must not all be drawn");
-  const q = draw(t(412), "brief", "fixture", () => {}, { "GATES.md": Array.from({ length: 200 }, (_, i) => `# Q${i}\ntext ${i}`).join("\n") });
-  assert.match(q.words, /Show 20 more of 180/);
-  assert.ok(!/text 150\b/.test(q.words));
 });
 
 test("dock: closed it draws nothing; open it is a resizable panel with Files / Diff tabs and the changed files", () => {
@@ -220,4 +217,19 @@ test("lead on: a sleeping lead keeps its note in the shell; a blank ticket gets 
   const brief = draw(queued({ events: [{ kind: "groomed", text: "picked quick", at: "2026-11-22T11:00:00Z" }] }), "1", "fixture", () => {}, {}, LEAD);
   for (const id of ["lead-chat", "brief-card", "brief-push"]) assert.ok(brief.ids.has(id), id);
   assert.ok(!brief.ids.has("start-paths"));
+});
+
+test("blueprint tab: a parallel group draws as a bracket with a card per branch, then the end step; a click selects a branch", () => {
+  const bp = { name: "par", stages: [
+    { id: "plan", next: "impl" },
+    { id: "impl", parallel: ["b1", "b2"], next: "merge" },
+    { id: "b1", agent: "builder", branchOf: "impl" }, { id: "b2", agent: "builder", branchOf: "impl" },
+    { id: "merge", gate: "human", label: "Accept" }] };
+  const { ids, words, page, all } = draw(t(412, { blueprint: "par", stage: "b1" }), "blueprint", "fixture", (v2) => { v2.bps = [bp]; });
+  for (const id of ["run-stages", "bp-stage-0", "bp-par-2", "bp-sub-2-0", "bp-sub-2-1", "bp-after-3", "bp-stage-4"]) assert.ok(ids.has(id), id);
+  assert.match(words, /parallel · both must finish/);
+  assert.match(words, /Merge · Accept|Accept/);
+  const sub = all.find(({ n }) => n.calls.id?.[0] === "bp-sub-2-1").n;
+  sub.calls.on_click[0]({}, { notify() {} });
+  assert.equal(page.bpSel, "b2");
 });

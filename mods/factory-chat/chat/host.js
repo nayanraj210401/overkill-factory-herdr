@@ -14,6 +14,7 @@ import { ChatView } from "./chat.js";
 export class TicketChat {
   constructor() {
     this.entity = null;
+    this.slot = { flow: null, bar: null }; // the page's cards (your move, the daemon's rows) and the bar above the composer, built per draw
     this.rows = null; // the ticket's sessions rows, or null before the CLI answers
     this.key = null;
     this.sent = null;
@@ -40,7 +41,7 @@ export class TicketChat {
 
   // `active`: the chat shows now (it follows its terminal only then). `panel`: the page's Changes
   // panel ({ open, folded }), for the toggle in the chat's head; none on factory-chat's own page.
-  render(ticket, s, cx, active = true, panel = null) {
+  render(ticket, s, cx, active = true, panel = null, slot = null) {
     const daemon = s.source === "daemon";
     this.load(ticket, daemon, cx);
     const props = {
@@ -50,8 +51,12 @@ export class TicketChat {
       daemon, active, first: this.first,
       ...(v2UI(s) && ticket.id != null ? { files: true } : {}), // file names open the file popup
       ...(panel ? { panel } : {}),
+      ...(slot ? { slotKey: slot.key } : {}), // what the page lays into the conversation changed: redraw
     };
-    const text = JSON.stringify(props);
+    this.slot.flow = slot?.flow ?? null;
+    this.slot.bar = slot?.bar ?? null;
+    props.slot = this.slot;
+    const text = JSON.stringify({ ...props, slot: undefined });
     // A retained view is made and given props outside render: in a task, after a tick (a task's
     // body runs at once up to its first await, which is still inside render).
     const later = (cx) => new Promise((done) => cx.timer.after(0, done));
