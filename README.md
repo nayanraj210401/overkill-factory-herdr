@@ -57,6 +57,8 @@ Start small: one ticket at a time, a low daily budget, and a human merge gate. A
 | `x` / `u` | send a PR back with a note / answer a waiting ticket (an agent asking now: its terminal; a parked question: talk it through in a fresh session) |
 | `p` / `b` / `d` | pause or resume / change the budget / diff |
 
+The learner spots runs of tool calls that tickets repeat and has the maintainer write each as a factory script, one command (`factory script <name>`) that replaces the run. The Scripts page (⌘8) shows what they save; see [docs/scripts-plan.md](docs/scripts-plan.md).
+
 You change the factory by asking Overwatch ("add a blueprint for migrations", "turn on the maintenance agent"). The maintainer agent makes the change in place, in your local `.factory/` and `~/.factory/`, backs up each file first, and tells you what it changed: there is nothing to merge.
 
 ## Status

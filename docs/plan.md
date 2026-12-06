@@ -77,6 +77,7 @@ Each page is drawn below the table. All share one sidebar.
 | Overwatch | The overwatch agent (PRD 7.1) in a live Herdr terminal: ask what's blocked, start, pause or reorder tickets, and ask for changes to the factory, which it hands to the maintainer |
 | Blueprint | Each blueprint as a graph, with run counts and gates per stage; `y` shows its YAML |
 | Metrics | Throughput, Cost, Quality, Learning and Benchmarks tabs over a date range |
+| Scripts (⌘8) | What the factory's scripts save, the learning budget, and each script's source and runs; its buttons send a request to an agent and never edit a script |
 | Settings, repo scope | One repo of the shown factory at a time (the sidebar's repo filter, else the lead), behind a Global / repo switch on the one Settings page: an Overview of its factory.yaml, then its own `.factory/` files grouped, a readable view of the one selected, its schema check, what each file differs in or overrides, and ⌘O to open it in your editor |
 | Settings, global scope | The factory's global settings: the daemon's controls on top, then the files in `~/.factory` every repo shares (factory agents, skills, shared steps, `config.yaml`, `maintainer.json`, `overwatch.json`, `plan.json`), read-only, with ⌘O |
 | Reviews | Teammates' PRs, grouped by what each needs from you: Ready for you, Reviewing now, Waiting to start (risk and cost first, "⚠ may not fit"), Submitted. A review is a ticket, so opening one is its Ticket page with review tabs: Findings, Story, Checks, Questions, Rounds |
@@ -633,6 +634,8 @@ PRD 6.4 and 6.11. The factory tunes itself, but only inside limits you set.
 
 The Learning tab on Metrics shows the target over time, each shift with its evidence and an undo, running experiments, and the lesson store.
 
+**Scripts.** The learner also spots runs of tool calls that many tickets repeat, and proposes a factory script for each: one command that replaces the run. The learner proposes and keeps or archives scripts, and the maintainer writes them. [docs/scripts-plan.md](scripts-plan.md) has the design and what was built; the Scripts page shows the numbers.
+
 ## Budgets
 
 Budgets are counted in tokens, input and output separately, not dollars. On a Pro, Max or Enterprise subscription, an API-price estimate doesn't tell you how much of your 5-hour or weekly limit a ticket used, so dollars stay a display only: the API-equivalent cost shown beside the tokens. Every ticket has its own budget, and learning has a separate one, so the factory can't spend its way through your limits while it's still finding good settings.
@@ -642,7 +645,7 @@ Budgets are counted in tokens, input and output separately, not dollars. On a Pr
 - **A budget per ticket.** With fewer than 5 merged tickets on the blueprint, grooming doesn't guess: the ticket gets `budget.per_ticket`. With 5 or more, it takes the 80th percentile of their input and of their output (counted apart, so one tiny ticket can't drag it down; only tickets that reached a merged PR count) and multiplies by `headroom`. Either way there is a floor: `budget.floor` (default 50%) of `per_ticket`, or 150k input and 8k output for each stage run of the blueprint (a `per: slice` stage counts as 3 runs), whichever is larger. The decision log says how: "default: only 2 past feature tickets, need 5", or "p80 of 14 past feature tickets × 1.5, floor 1.5M in, 80k out"; Home and the ticket page show it. You can change it during grooming, or later with `b` on the ticket page. The sidebar and ticket page show use against it.
 - **What happens at the limit.** At 80% the ticket shows a warning. At 100% it stops at the next step boundary, never mid-edit, and parks in Needs you: raise the budget or drop the ticket.
 - **A daily cap,** also in tokens: when it's reached, nothing new starts.
-- **A separate learning budget.** Experiments and benchmarks spend only from `budget.learning`, never from a ticket's budget. The first `learn.warmup_tickets` tickets run on defaults with no experiments, only logging. Experiments also pause when the 5-hour window or the day's budget passes `learn.pause_above`. The Cost tab shows work and learning use apart.
+- **A separate learning budget.** Experiments and benchmarks spend only from `budget.learning`, never from a ticket's budget. The first `learn.warmup_tickets` tickets run on defaults with no experiments, only logging. Experiments also pause when the 5-hour window or the day's budget passes `learn.pause_above`. The Cost tab shows work and learning use apart. `budget.learning` also pays for the maintainer's work on factory scripts (writing, fixing and moving them), counted from its transcripts; `factory learn budget` shows the day's limit, spend and split. See [docs/scripts-plan.md](scripts-plan.md).
 
 ```yaml
 # .factory/factory.yaml
