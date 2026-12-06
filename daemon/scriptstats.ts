@@ -1,8 +1,9 @@
 // What factory scripts save (docs/scripts-plan.md, "Measuring"): per script over a window, its runs and errors,
 // the calls and output it saved against the run it replaces made by hand, the times a session that was told about
-// it made that run by hand anyway (misses), and adoption. Slice 7 fills in cost.
+// it made that run by hand anyway (misses), and adoption. Cost is the maintainer's work on its requests.
 import type { Database } from "bun:sqlite";
 import { listScripts, type Script } from "./scripts.ts";
+import { scriptWork } from "./scriptwork.ts";
 import { callRuns, shape, type CallRow } from "./toolcalls.ts";
 
 // The scripts a session's brief listed, written once its row exists. Independent of scripts.nudge.
@@ -17,7 +18,7 @@ export type ScriptStat = {
   calls_saved: number;
   replaced_kb: number | null; output_saved_kb: number | null;
   misses: number; adoption: number | null;
-  cost: null; // slice 7 (budget accounting) fills this
+  cost: { input: number; output: number }; // the maintainer's tokens on its requests (scriptwork.ts), all time
   daily: { day: string; runs: number; misses: number }[];
 };
 export type ScriptStats = {
@@ -50,6 +51,7 @@ export function scriptStats(db: Database, o: { now?: string; days?: number; repo
     const k = `${r.scope}/${r.script}`;
     (listed.get(k) ?? listed.set(k, new Set()).get(k)!).add(r.session);
   }
+  const work = scriptWork(db, { now: new Date(now) });
   const stateOf = db.query("SELECT state FROM script_state WHERE script = ? AND scope = ?");
   const runRows = db.query("SELECT exit, output_bytes, at FROM script_runs WHERE script = ? AND scope = ? AND at >= ?");
 
@@ -73,7 +75,7 @@ export function scriptStats(db: Database, o: { now?: string; days?: number; repo
       output_saved_kb: handBytes === null ? null : kb(mine.length * (handBytes - (avgBytes ?? 0))),
       misses: missAt.length,
       adoption: mine.length + missAt.length ? +(mine.length / (mine.length + missAt.length)).toFixed(3) : null,
-      cost: null,
+      cost: { input: Math.round(work.get(s.name)?.input ?? 0), output: Math.round(work.get(s.name)?.output ?? 0) },
       daily: dayList.map((d) => ({ day: d, runs: mine.filter((r) => day(r.at) === d).length, misses: missAt.filter((a) => day(a) === d).length })),
     };
   });

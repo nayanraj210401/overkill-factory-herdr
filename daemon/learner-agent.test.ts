@@ -257,7 +257,8 @@ test("the digest has scripts with their numbers and the learning budget, and dro
   const d = learnerDigest(s.db, s.repo, new Date(NOW));
   expect(d.tools.batch_candidates).toEqual([]);
   expect(d.scripts.find((x) => x.name === "ctx")).toMatchObject({ scope: "repo", state: "trial", runs: 5, error_rate: 0.2, calls_saved: 10, misses: 0, tickets_since_trial: 2, effects: "read" });
-  expect(d.budget).toEqual({ limit: { input: 2_000_000, output: 100_000 }, spent: { input: 0, output: 0 }, left: { input: 2_000_000, output: 100_000 } });
+  expect(d.budget).toEqual({ limit: { input: 2_000_000, output: 100_000 }, spent: { input: 0, output: 0 }, left: { input: 2_000_000, output: 100_000 },
+    split: { learner: { input: 0, output: 0 }, script_work: { input: 0, output: 0 }, benchmarks: { input: 0, output: 0 } }, resets_at: "2026-11-23T00:00:00.000Z" });
   // An archived script no longer hides its candidate.
   s.state("old", "archived");
   s.db.query("DELETE FROM script_state WHERE script = 'ctx'").run();

@@ -15,7 +15,7 @@ import { ask, notesSection, openAsks, takeNotes } from "./ask.ts";
 import { interactionsBefore, planKnown, planMeters } from "./metrics.ts";
 import { readFactory, type Run } from "./runner.ts";
 import { factoryMap, loadAgent } from "./agents.ts";
-import { accountDayCap, dayCap, learningUsage, tokensToday } from "./budget.ts";
+import { accountDayCap, dayCap, learningSplit, learningUsage, tokensToday } from "./budget.ts";
 import { pinModel } from "./models.ts";
 import { reviewDigest } from "./review-outcomes.ts";
 import { parseTokens } from "../lib/model.js";
@@ -237,7 +237,11 @@ export type Digest = {
   // Factory scripts (scriptstats.ts) with the numbers a verdict needs; empty when scripts.enabled is off.
   scripts: DigestScript[];
   // budget.learning today: the cap, what learning spent, what is left (null: no cap). Slice 7 splits the spending.
-  budget: { limit: { input: number | null; output: number | null } | null; spent: Tokens; left: { input: number | null; output: number | null } | null };
+  budget: {
+    limit: { input: number | null; output: number | null } | null; spent: Tokens; left: { input: number | null; output: number | null } | null;
+    // spent, by spender: learner runs, the maintainer's work on script requests, benchmarks and experiments; and when the day resets (UTC midnight).
+    split: { learner: Tokens; script_work: Tokens; benchmarks: Tokens }; resets_at: string;
+  };
 };
 export type DigestScript = { name: string; scope: string; state: string; runs: number; error_rate: number | null; calls_saved: number; output_saved_kb: number | null; misses: number; adoption: number | null; tickets_since_trial: number; effects: string | null };
 
@@ -256,6 +260,8 @@ export function learningBudget(db: Database, repo: string, now: Date): Digest["b
     limit: cap && { input: side(cap.input), output: side(cap.output) },
     spent: { input: Math.round(spent.input), output: Math.round(spent.output) },
     left: cap && { input: side(Math.max(0, cap.input - spent.input)), output: side(Math.max(0, cap.output - spent.output)) },
+    split: Object.fromEntries(Object.entries(learningSplit(db, now)).map(([k, t]) => [k, { input: Math.round(t.input), output: Math.round(t.output) }])) as Digest["budget"]["split"],
+    resets_at: new Date(Date.parse(now.toISOString().slice(0, 10)) + 86400_000).toISOString(),
   };
 }
 

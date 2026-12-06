@@ -9,6 +9,7 @@ import { compact, parseTokens } from "../lib/model.js";
 import { loadBlueprint, readFactory } from "./runner.ts";
 import { planKnown, planMeters } from "./metrics.ts";
 import { readAccount } from "./account.ts";
+import { scriptWorkToday } from "./scriptwork.ts";
 
 type Tokens = { input: number; output: number };
 const HOUR = 3_600_000;
@@ -40,22 +41,38 @@ export function pauseAt(repo: string) {
   return String(v).includes("%") || n > 1 ? n / 100 : n;
 }
 
-// What learning spent today (UTC day): learner runs, benchmark runs and experiments (the
-// tokens of tickets on a value other than the one in force, experiments.ts), the one total
-// budget.learning caps. An old database lacks a table: nothing.
-const LEARNING_TABLES = ["learner_runs", "bench_runs", "experiment_spend"];
-// Experiment tickets' tokens are in usage already; the day's total mustn't count them twice.
+// What learning spent today (UTC day): learner runs, the maintainer's work on script requests
+// (scriptwork.ts), benchmark runs and experiments (the tokens of tickets on a value other than the
+// one in force, experiments.ts), the one total budget.learning caps. An old database lacks a
+// table: nothing.
+const LEARNING_TABLES = ["learner_runs", "script_work", "bench_runs", "experiment_spend"];
+// Experiment tickets' tokens are in usage already; the day's total mustn't count them twice. Script
+// work isn't in usage (the maintainer's session is no ticket's), so the day's total counts it once.
 const IN_USAGE = ["experiment_spend"];
 export function learningUsage(db: Database, now: Date, tables = LEARNING_TABLES): Tokens {
   const day = now.toISOString().slice(0, 10);
   let input = 0, output = 0;
   for (const t of tables) {
+    if (t === "script_work") {
+      const w = scriptWorkToday(db, now);
+      input += w.input; output += w.output;
+      continue;
+    }
     try {
       const r = db.query(`SELECT SUM(tokens_in) AS i, SUM(tokens_out) AS o FROM ${t} WHERE started_at >= ?`).get(day) as { i: number | null; o: number | null };
       input += r.i ?? 0; output += r.o ?? 0;
     } catch { /* not there yet */ }
   }
   return { input, output };
+}
+
+// The same spend by spender, for the learning meter: learner runs, script work, benchmarks and experiments.
+export function learningSplit(db: Database, now: Date) {
+  return {
+    learner: learningUsage(db, now, ["learner_runs"]),
+    script_work: learningUsage(db, now, ["script_work"]),
+    benchmarks: learningUsage(db, now, ["bench_runs", "experiment_spend"]),
+  };
 }
 
 // Today's tokens: this factory's, or with every set, all the factories beside it under FACTORY_HOME.
