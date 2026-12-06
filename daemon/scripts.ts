@@ -108,12 +108,20 @@ export function scriptChecks(dir: string): { path: string; errors: string[] }[] 
 }
 
 // scripts.enabled, scripts.nudge, scripts.max_output_kb and scripts.brief_max: the repo's factory.yaml over the account's config.yaml.
-export type ScriptsConfig = { enabled?: boolean; nudge?: boolean; max_output_kb?: number; brief_max?: number };
-export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefined)[]): { enabled: boolean; nudge: boolean; max_output_kb: number; brief_max: number } {
+// The learner's thresholds (min_tickets, trial_tickets, min_adoption, max_error_rate, archive_unused_after, write_needs_approval) sit beside them.
+export type ScriptsConfig = { enabled?: boolean; nudge?: boolean; max_output_kb?: number; brief_max?: number; min_tickets?: number; trial_tickets?: number; min_adoption?: number; max_error_rate?: number; archive_unused_after?: number; write_needs_approval?: boolean };
+export type ScriptsSettings = { enabled: boolean; nudge: boolean; max_output_kb: number; brief_max: number; min_tickets: number; trial_tickets: number; min_adoption: number; max_error_rate: number; archive_unused_after: number; write_needs_approval: boolean };
+export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefined)[]): ScriptsSettings {
   const pick = <K extends keyof ScriptsConfig>(k: K) => layers.map((l) => l?.scripts?.[k]).find((v) => v !== undefined);
   const kb = pick("max_output_kb");
   const max = pick("brief_max");
-  return { enabled: pick("enabled") ?? true, nudge: pick("nudge") ?? true, max_output_kb: typeof kb === "number" && kb > 0 ? kb : 16, brief_max: typeof max === "number" && Number.isInteger(max) && max >= 0 ? max : 5 };
+  const whole = (k: "min_tickets" | "trial_tickets" | "archive_unused_after", d: number) => { const v = pick(k); return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : d; };
+  const frac = (k: "min_adoption" | "max_error_rate", d: number) => { const v = pick(k); return typeof v === "number" && v >= 0 && v <= 1 ? v : d; };
+  return {
+    enabled: pick("enabled") ?? true, nudge: pick("nudge") ?? true, max_output_kb: typeof kb === "number" && kb > 0 ? kb : 16, brief_max: typeof max === "number" && Number.isInteger(max) && max >= 0 ? max : 5,
+    min_tickets: whole("min_tickets", 2), trial_tickets: whole("trial_tickets", 10), min_adoption: frac("min_adoption", 0.5), max_error_rate: frac("max_error_rate", 0.05),
+    archive_unused_after: whole("archive_unused_after", 20), write_needs_approval: pick("write_needs_approval") ?? true,
+  };
 }
 
 // The brief's scripts section: trial and live scripts (one with no state row was written by hand: trial) for the
