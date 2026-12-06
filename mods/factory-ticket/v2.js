@@ -22,6 +22,7 @@ import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
 import { turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadSleep, leadStatus, leadSend, leadEvents, leadLine, daemonActions, blankStart, startPaths, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_BLUEPRINT, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { laneRows, laneStates } from "./lib/blueprints.js";
+import { memoryTab, sessionsTab } from "./panel-memory.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
 // A memory hit that belongs to a ticket tab (lib/ticketv2.js hitRows names the old numbers): the run panel tab that holds it now.
@@ -499,22 +500,11 @@ export class TicketV2 {
         const hitsEl = !h ? [] : h.busy ? [empty(`Searching for "${h.query}"…`)] : h.error ? [empty(h.error)]
           : !rows.length ? [empty(`Nothing in #${ticket.id}'s journal or transcripts matches "${h.query}".`)]
           : [div().px(4).pt(2).child(label(`${rows.length} match${rows.length > 1 ? "es" : ""} for "${h.query}"`)), v_flex().id("hits").gap(1).children(rows.map(hitEl))];
-        const head = h_flex().id("digest-head").gap(6).px(4).pt(10).items_center()
-          .child(div().flex_1().min_w_0().child(label(v?.state === "inherited" ? `Digest · #${m.digest.from}'s` : "Digest", v?.age)))
-          .when(Boolean(v) && v.state !== "none", (el) => el.child(div().id("digest-open").flex_none().font_family(t.typography?.mono ?? "Menlo").text_size(12).text_color(t.accent).cursor_pointer()
-            .hover((st) => st.text_color(t.foreground)).tooltip("digest.md: open it").on_click((_e, cx) => { showFile(ticket, "digest.md"); cx.notify(); }).child("digest.md")))
-          .children(editing ? [pill("digest-save", this.busy === "save" ? "Saving…" : "Save", (cx) => this.save(cx), "primary"), pill("digest-cancel", "Cancel", (cx) => { this.editing = null; cx.notify(); })]
-            : [pill("digest-edit", "Edit", (cx) => this.edit(cx)), pill("digest-rebuild", this.busy === "rebuild" ? "Rebuilding…" : "Rebuild", (cx) => this.rebuild(cx), v?.edited ? "warn" : null)]);
-        const notes = (v?.notes ?? []).map((n, i) => div().id(`digest-note-${i}`).px(4).text_size(12).text_color(i === 0 && v.state === "inherited" ? t.blocked : t.muted).child(n));
-        const body = editing
-          ? [v_flex().id("digest-editor").mx(4).h(340).rounded(6).border(1).border_color(t.accent).bg(t.background).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .child(Editor.new(this.editor).size_full()),
-            div().px(4).text_size(11.5).text_color(t.dim).child("Fix what's wrong, delete what isn't true. Saved as yours: every rewrite after keeps your corrections and leaves out what you removed.")]
-          : !m ? [empty("Reading the digest…")] : m.error ? [empty(m.error)]
-          : v.state === "none" ? [] : [v_flex().id("digest").px(4).gap(2).children(sections("digest", v.text))];
-        const sl = leadSleep(state().status, ticket);
-        const wakeEl = sl ? [div().id("lead-wakes").px(4).font_family(t.typography?.mono ?? "Menlo").text_size(12).text_color(t.muted).child(`${sl.memory} · ${sl.asleep ? "asleep" : "awake"}`)] : [];
-        return [searchEl, ...hitsEl, ...wakeEl, head, ...notes, ...body];
+        const editorEl = editing ? v_flex().id("digest-editor").h(340).rounded(6).border(1).border_color(t.accent).bg(t.background).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Editor.new(this.editor).size_full()) : null;
+        const noteEls = (v?.notes ?? []).map((n, i) => div().id(`digest-note-${i}`).text_size(12).text_color(i === 0 && v.state === "inherited" ? t.blocked : t.muted).child(n));
+        return memoryTab({ t, mono: t.typography?.mono ?? "Menlo", ticket, status: state().status, rows: this.chat.rows ?? [], m, v, editing, busy: this.busy, hitsEl, searchEl, editorEl, noteEls,
+          onOpen: (cx) => { showFile(ticket, "digest.md"); cx.notify(); }, onEdit: (cx) => this.edit(cx), onSave: (cx) => this.save(cx),
+          onCancel: (cx) => { this.editing = null; cx.notify(); }, onRebuild: (cx) => this.rebuild(cx) });
       },
     };
     const links = sharedLinks(ticket);
@@ -741,22 +731,9 @@ export class TicketV2 {
     const btn = (id, text, tip, on) => div().id(id).flex_none().px(9).py(4).rounded(6).border(1).border_color(t.border).text_size(12)
       .text_color(this.ownBusy ? t.dim : t.foreground).when(!this.ownBusy, (b) => b.cursor_pointer().hover((st) => st.border_color(t.accent)).on_click(on)).tooltip(tip).child(text);
     const panes = {
-      sessions: () => [
-        section("run-sessions", label("Sessions", sess.length ? `${sess.filter((x) => x.live).length} live` : ""),
-          ...(sess.length ? sess.map((x) => h_flex().id(`sess-${x.id}`).gap(8).py(3).items_center().text_size(12)
-            .child(div().size(7).flex_none().rounded_full().bg(x.live ? t.working : t.dim))
-            .child(v_flex().flex_1().min_w_0().child(div().truncate().text_color(t.foreground).child(x.name))
-              .child(div().text_color(t.dim).child([x.state, x.time, x.cost].filter(Boolean).join(" · "))))
-            .when(Boolean(x.badge), (el) => el.child(div().flex_none().px(5).rounded(4).text_size(10.5).font_family(mono).border(1).border_color(t.accent).text_color(t.accent).child(x.badge)))
-            .when(Boolean(x.attach), (el) => el.child(div().id(`sess-attach-${x.id}`).flex_none().px(8).py(2).rounded(5).border(1).border_color(t.border).cursor_pointer()
-              .text_color(t.foreground).hover((st) => st.border_color(t.accent)).tooltip(`Open ${x.attach}`)
-              .on_click(() => herdrRun("terminal.peek", { terminal: x.attach })).child("Attach"))))
-            : [note("sessions-empty", "No sessions yet.")])),
-        h_flex().id("sess-actions").gap(8)
-          .when(Boolean(add), (el) => el.child(btn("sess-new", this.ownBusy === "open" ? "Starting…" : add.label, add.tip, (_e, cx) => ownAct(add, cx))))
-          .when(close?.action === "close", (el) => el.child(btn("sess-close", this.ownBusy === "close" ? "Closing…" : close.label, close.tip, (_e, cx) => ownAct(close, cx)))),
-        note("sessions-yours", "Your own session runs your claude in the ticket's worktree. The factory never restarts or answers it."),
-      ],
+      sessions: () => sessionsTab({ t, mono, rows, ticket, status: state().status, now, kind: run.kind, add, close, ownBusy: this.ownBusy, onOwn: ownAct,
+        onAttach: (x) => herdrRun("terminal.peek", { terminal: x.attach }), onReplay: (x) => exec("open", [x.transcript]),
+        onWake: () => this.cli(leadSend(ticket, state().status, "Wake up and check the ticket.") ?? []).then(() => { this.chat.key = null; }) }),
       blueprint: () => !run.picked ? [section("run-stages", label("Stages"), note("stages-none", NO_BLUEPRINT))] : [
         section("run-stages", label("Stages"),
           ...(run.grouped ? run.lanes.flatMap((r, i) => r.branches ? [bracket(i, r)] : [line(`run-st-${i}`, MARK[r.state] ?? MARK.next, r.label ? `${r.name} · ${r.label}` : r.name, [r.irreversible ? "can't be undone" : null, r.gate === "human" ? "waits for you" : null].filter(Boolean).join(" · "), null)])
@@ -789,14 +766,10 @@ export class TicketV2 {
         ...(run.files["GATES.md"] ? [section("run-gates", label("Answered and decided"), ...run.sections("gates", run.files["GATES.md"]))] : []),
         section("run-source", label("Where it came from"), ...run.extra.ask()),
       ],
-      // A real factory: the full memory (digest, its search, Edit and Rebuild). Sample data: the short digest.
-      memory: () => s.source === "daemon" ? run.extra.memory() : [section("panel-memory", label("Ticket memory", g.age),
-        ...(g.note ? [note("digest-note", g.note)] : []),
-        ...g.sections.map((sec, i) => v_flex().id(`digest-sec-${i}`).gap(1)
-          .when(Boolean(sec.heading), (el) => el.child(div().text_size(11.5).font_semibold().text_color(t.muted).child(sec.heading)))
-          .children(sec.lines.map((l, j) => div().id(`digest-line-${i}-${j}`).text_size(12).text_color(t.foreground).child(l)))),
-        h_flex().id("memory-files").gap(10).children(["digest.md"].map((n) => div().id(`memory-file-${n}`).text_size(12).font_family(mono).text_color(t.accent).cursor_pointer()
-          .hover((st) => st.text_color(t.foreground)).tooltip(`${n}: open it`).on_click((_e, cx) => { showFile(ticket, n); cx.notify(); }).child(n))))],
+      // A real factory: the full memory (digest, its search, Edit and Rebuild). Sample data: the short digest, read-only.
+      memory: () => s.source === "daemon" ? run.extra.memory() : memoryTab({ t, mono, ticket, status: state().status, rows, sample: true,
+        m: { digest: { text: g.sections.flatMap((x) => x.lines).join("\n") } }, v: { sections: g.sections, age: g.age, notes: g.note ? [g.note] : [] },
+        editing: false, hitsEl: [], searchEl: null, noteEls: [], onOpen: (cx) => { showFile(ticket, "digest.md"); cx.notify(); } }),
       changes: () => [section("panel-changes", label("Changes", p.changes.total),
         ...(p.changes.files.length ? [div().id("changes-diff").flex_none().px(9).py(4).rounded(6).border(1).border_color(t.border).text_size(12).cursor_pointer()
           .text_color(t.foreground).hover((st) => st.border_color(t.accent)).tooltip("The whole diff in a window").on_click(() => act({ kind: "diff" }, ticket)).child("Open the diff  d")] : []),

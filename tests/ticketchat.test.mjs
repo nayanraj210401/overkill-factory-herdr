@@ -302,9 +302,9 @@ test("Chat with the panel: Changes (a click opens that file's diff), the digest,
   assert.match(words, /\+2/);
   click(all, "run-tab-memory");
   ({ all, ids, words } = draw());
-  for (const id of ["memory-search", "digest-head", "digest-edit", "digest-rebuild"]) assert.ok(ids.has(id), id);
-  assert.match(words, /Current state/);
-  assert.match(words, /S2 middleware half done/);
+  for (const id of ["memory-search", "mem-digest", "mem-hint", "mem-policy", "digest-edit", "digest-rebuild"]) assert.ok(ids.has(id), id);
+  assert.match(words, /Open digest\.md/);
+  assert.match(words, /Policy, in repo config/);
   click(all, "run-tab-activity");
   ({ all, ids } = draw());
   for (const id of ["panel-journal", "pev-0", "run-checks"]) assert.ok(ids.has(id), id);
@@ -625,8 +625,8 @@ test("the Sessions tab draws the rows, Attach, yours badge and + Session; Close 
   v2.chat.rows = [...ROWS, OWN].map((r, i) => (i === 3 ? { ...r, ended_at: "2026-11-20T12:30:00Z" } : r));
   pg.runTab = "sessions";
   let { ids, words } = draw();
-  assert.ok(ids.has("run-sessions") && ids.has("sess-new") && ids.has("sess-attach-3"));
-  assert.ok(!ids.has("sess-close") && !ids.has("sess-attach-4"));
+  assert.ok(ids.has("sess-actions") && ids.has("sess-new") && ids.has("sess-btn-3"));
+  assert.ok(!ids.has("sess-close") && ids.has("sess-btn-4") && /Replay/.test(words));
   assert.match(words, /builder · implement/);
   v2.chat.rows = [...ROWS, OWN];
   ({ ids, words } = draw());
