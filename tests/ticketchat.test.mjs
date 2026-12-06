@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
-import { TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, daemonActions, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, defaultView, turnBanner, yourMove, RUN_TABS, runTab, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
+import { TICKET_VIEWS, ticketViews, leadOn, leadStatus, leadSend, leadEvents, daemonActions, diffPrs, diffArgs, viewOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, askedView, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, defaultView, turnBanner, yourMove, RUN_TABS, runTab, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
 
 // The V2 Chat view (mods/factory-chat): which session it shows, the transcript it reads and the
 // terminal it types into, then its real render() against tests/fake-gpui.mjs, and the gate.
@@ -549,7 +549,7 @@ test("the banner says whose turn it is, from ticketKind and the ticket's data", 
 });
 
 test("the run panel has the five tabs, falling back to Blueprint", () => {
-  assert.deepEqual(RUN_TABS.map((x) => x.title), ["Blueprint", "Activity", "Brief", "Memory", "Changes"]);
+  assert.deepEqual(RUN_TABS.map((x) => x.title), ["Blueprint", "Activity", "Brief", "Memory", "Changes", "Sessions"]);
   assert.equal(runTab("memory").id, "memory");
   assert.equal(runTab(undefined).id, "blueprint");
 });
@@ -637,4 +637,47 @@ test("daemon actions: only what the factory did on its own, newest first, each a
   assert.equal(a[0].mark, "⏸");
   assert.equal(daemonActions(ev, 0, 2).length, 2);
   assert.deepEqual(daemonActions(undefined), []);
+});
+
+test("Sessions tab: the factory's and your own, live first, yours badged, Attach only on a live one", () => {
+  const rows = [...ROWS.map((r) => ({ ...r, usd: r.id === 2 ? 1.5 : null })), { ...OWN, id: 4 }, { id: 5, stage: "lead", agent: "lead", terminal: "t1", started_at: "2026-11-20T08:00:00Z", ended_at: "2026-11-20T08:10:00Z" }];
+  const list = sessionRows(rows, NOW);
+  assert.deepEqual(list.map((x) => x.id), [4, 3, 2, 1, 5]);
+  assert.deepEqual(list.map((x) => x.state), ["live", "live", "ended", "ended", "ended"]);
+  assert.deepEqual(list.filter((x) => x.badge).map((x) => [x.id, x.badge, x.name]), [[4, "yours", "your session"]]);
+  assert.deepEqual(list.map((x) => x.attach), ["t8", "t7", null, null, null]);
+  assert.equal(list.find((x) => x.id === 2).cost, "$1.50");
+  assert.equal(list.find((x) => x.id === 3).name, "builder · implement");
+  assert.deepEqual(sessionRows(null), []);
+});
+
+test("+ Session uses factory chat; none while yours is open, before a worktree, or on sample data", () => {
+  assert.deepEqual(newSession(ticket(), ROWS), { action: "open", args: ["chat", "412"], label: "+ Session", tip: ownChat(ticket(), []).tip });
+  assert.equal(newSession(ticket(), [...ROWS, OWN]), null);
+  assert.equal(newSession(ticket({ state: "queued" }), []), null);
+  assert.equal(newSession(ticket(), ROWS, false), null);
+});
+
+test("the composer's To: list includes your own live session, and the chat types into it", () => {
+  const paused = ticket({ state: "paused", terminal: "t8" });
+  const ended = ROWS.map((r) => ({ ...r, ended_at: r.ended_at ?? "2026-11-20T11:30:00Z" }));
+  const to = composerTargets([...ended, OWN], paused);
+  assert.deepEqual(to.map((x) => [x.id, x.own, x.terminal]), [[4, true, "t8"]]);
+  const list = chatSessions([...ended, OWN], paused, NOW);
+  assert.equal(chatTarget(paused, pickSession(list), { sessions: list }).terminal, "t8");
+});
+
+test("the Sessions tab draws the rows, Attach, yours badge and + Session; Close once yours is open", () => {
+  const { pg, draw, click, v2 } = chatPage();
+  draw(); // the host reads the sessions on its first frame; no CLI here, so give it its rows after
+  v2.chat.rows = [...ROWS, OWN].map((r, i) => (i === 3 ? { ...r, ended_at: "2026-11-20T12:30:00Z" } : r));
+  pg.runTab = "sessions";
+  let { ids, words } = draw();
+  assert.ok(ids.has("run-sessions") && ids.has("sess-new") && ids.has("sess-attach-3"));
+  assert.ok(!ids.has("sess-close") && !ids.has("sess-attach-4"));
+  assert.match(words, /builder · implement/);
+  v2.chat.rows = [...ROWS, OWN];
+  ({ ids, words } = draw());
+  assert.match(words, /yours/);
+  assert.ok(ids.has("sess-close") && !ids.has("sess-new"));
 });

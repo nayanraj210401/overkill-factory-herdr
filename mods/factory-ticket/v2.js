@@ -10,7 +10,7 @@
 // digest, short, with the journal's last events.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, h_resizable, resizable_panel, v_virtual_list, Scrollbar, TextView, InputState, Input, EditorState, Editor } from "gpui-base";
-import { theme, exec, hc, notify, checking, shared, setShared, readTextFile } from "herdr";
+import { theme, exec, hc, run as herdrRun, notify, checking, shared, setShared, readTextFile } from "herdr";
 import { parseStatusMd, repoBadge, prLinks, prColor, watchNote, crossRepoCards, sharedLinks, questionCards } from "./lib/model.js";
 import { root, state, peekAgent, act, ask, showFile } from "./lib/store.js";
 import { keyAction } from "./lib/keys.js";
@@ -23,7 +23,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
-import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadStatus, leadSend, leadEvents, leadLine, daemonActions, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadStatus, leadSend, leadEvents, leadLine, daemonActions, diffPrs, diffArgs, askedView, chatPanel, sessionRows, newSession, ownChat, chatSessions, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { laneRows, laneStates } from "./lib/blueprints.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
@@ -827,7 +827,40 @@ export class TicketV2 {
       .child(line(`run-st-${i}`, MARK[r.state] ?? MARK.next, r.name, `${r.branches.length} in parallel`, null))
       .child(v_flex().id(`run-grp-${i}-lanes`).ml(5).pl(10).gap(2).border_l(2).border_color(r.state === "now" ? run.askC : t.border)
         .children(r.branches.map((b, k) => line(`run-grp-${i}-b${k}`, MARK[b.state] ?? MARK.next, b.name, b.who, b.state === "now" ? "now" : b.state === "done" ? "done" : null))));
+    const rows = this.chat.rows ?? [], daemon = s.source === "daemon";
+    const sess = sessionRows(rows, now), add = newSession(ticket, rows, daemon);
+    const close = ownChat(ticket, chatSessions(rows, ticket), daemon);
+    // `factory chat <id>` starts or closes your session; the host re-reads the sessions after.
+    const ownAct = (o, cx) => {
+      if (this.ownBusy) return;
+      this.ownBusy = o.action;
+      cx.notify();
+      this.cli(o.args).then((r) => {
+        this.ownBusy = null;
+        if (r.code !== 0) notify({ title: o.action === "open" ? "Your session didn't start" : "Your session didn't close", body: TicketV2.why(r), level: "error" });
+        this.chat.key = null;
+        cx.notify();
+      });
+    };
+    const btn = (id, text, tip, on) => div().id(id).flex_none().px(9).py(4).rounded(6).border(1).border_color(t.border).text_size(12)
+      .text_color(this.ownBusy ? t.dim : t.foreground).when(!this.ownBusy, (b) => b.cursor_pointer().hover((st) => st.border_color(t.accent)).on_click(on)).tooltip(tip).child(text);
     const panes = {
+      sessions: () => [
+        section("run-sessions", label("Sessions", sess.length ? `${sess.filter((x) => x.live).length} live` : ""),
+          ...(sess.length ? sess.map((x) => h_flex().id(`sess-${x.id}`).gap(8).py(3).items_center().text_size(12)
+            .child(div().size(7).flex_none().rounded_full().bg(x.live ? t.working : t.dim))
+            .child(v_flex().flex_1().min_w_0().child(div().truncate().text_color(t.foreground).child(x.name))
+              .child(div().text_color(t.dim).child([x.state, x.time, x.cost].filter(Boolean).join(" · "))))
+            .when(Boolean(x.badge), (el) => el.child(div().flex_none().px(5).rounded(4).text_size(10.5).font_family(mono).border(1).border_color(t.accent).text_color(t.accent).child(x.badge)))
+            .when(Boolean(x.attach), (el) => el.child(div().id(`sess-attach-${x.id}`).flex_none().px(8).py(2).rounded(5).border(1).border_color(t.border).cursor_pointer()
+              .text_color(t.foreground).hover((st) => st.border_color(t.accent)).tooltip(`Open ${x.attach}`)
+              .on_click(() => herdrRun("terminal.peek", { terminal: x.attach })).child("Attach"))))
+            : [note("sessions-empty", "No sessions yet.")])),
+        h_flex().id("sess-actions").gap(8)
+          .when(Boolean(add), (el) => el.child(btn("sess-new", this.ownBusy === "open" ? "Starting…" : add.label, add.tip, (_e, cx) => ownAct(add, cx))))
+          .when(close?.action === "close", (el) => el.child(btn("sess-close", this.ownBusy === "close" ? "Closing…" : close.label, close.tip, (_e, cx) => ownAct(close, cx)))),
+        note("sessions-yours", "Your own session runs your claude in the ticket's worktree. The factory never restarts or answers it."),
+      ],
       blueprint: () => [
         section("run-stages", label("Stages"),
           ...(run.grouped ? run.lanes.flatMap((r, i) => r.branches ? [bracket(i, r)] : [line(`run-st-${i}`, MARK[r.state] ?? MARK.next, r.label ? `${r.name} · ${r.label}` : r.name, [r.irreversible ? "can't be undone" : null, r.gate === "human" ? "waits for you" : null].filter(Boolean).join(" · "), null)])
