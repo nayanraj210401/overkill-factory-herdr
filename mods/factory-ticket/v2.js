@@ -12,7 +12,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, h_resizable, resizable_panel, v_virtual_list, Scrollbar, TextView, InputState, Input, EditorState, Editor } from "gpui-base";
 import { theme, exec, hc, notify, checking, shared, setShared, readTextFile } from "herdr";
 import { parseStatusMd, repoBadge, prLinks, prColor, watchNote, crossRepoCards, sharedLinks, questionCards } from "./lib/model.js";
-import { root, state, peekAgent, act, ask } from "./lib/store.js";
+import { root, state, peekAgent, act, ask, showFile } from "./lib/store.js";
 import { keyAction } from "./lib/keys.js";
 import { cliCommand, answerResumeAsk, dropAsk, talkable } from "./lib/actions.js";
 import { V2_TABS, ticketKind, waitsOnYou, stageStrip, chips, askShort, askSource, slices, checks, checkCount, readyRules, readyCount,
@@ -545,6 +545,8 @@ export class TicketV2 {
           : [div().px(4).pt(2).child(label(`${rows.length} match${rows.length > 1 ? "es" : ""} for "${h.query}"`)), v_flex().id("hits").gap(1).children(rows.map(hitEl))];
         const head = h_flex().id("digest-head").gap(6).px(4).pt(10).items_center()
           .child(div().flex_1().min_w_0().child(label(v?.state === "inherited" ? `Digest · #${m.digest.from}'s` : "Digest", v?.age)))
+          .when(Boolean(v) && v.state !== "none", (el) => el.child(div().id("digest-open").flex_none().font_family(t.typography?.mono ?? "Menlo").text_size(12).text_color(t.accent).cursor_pointer()
+            .hover((st) => st.text_color(t.foreground)).tooltip("digest.md: open it").on_click((_e, cx) => { showFile(ticket, "digest.md"); cx.notify(); }).child("digest.md")))
           .children(editing ? [pill("digest-save", this.busy === "save" ? "Saving…" : "Save", (cx) => this.save(cx), "primary"), pill("digest-cancel", "Cancel", (cx) => { this.editing = null; cx.notify(); })]
             : [pill("digest-edit", "Edit", (cx) => this.edit(cx)), pill("digest-rebuild", this.busy === "rebuild" ? "Rebuilding…" : "Rebuild", (cx) => this.rebuild(cx), v?.edited ? "warn" : null)]);
         const notes = (v?.notes ?? []).map((n, i) => div().id(`digest-note-${i}`).px(4).text_size(12).text_color(i === 0 && v.state === "inherited" ? t.blocked : t.muted).child(n));
@@ -655,7 +657,8 @@ export class TicketV2 {
         : !d ? [div().text_size(12).text_color(t.dim).child("Reading the diff…")]
         : d.error ? [div().text_size(12).text_color(t.dim).child(d.error)]
         : !d.files.length ? [div().text_size(12).text_color(t.dim).child("No changes yet.")]
-        : [...d.files.slice(0, 8).map((f, i) => h_flex().id(`file-${i}`).gap(8).font_family(mono).text_size(12).items_center()
+        : [...d.files.slice(0, 8).map((f, i) => h_flex().id(`file-${i}`).gap(8).font_family(mono).text_size(12).items_center().cursor_pointer().hover((st) => st.bg(t.hover))
+            .on_click((_e, cx) => { showFile(ticket, f.path); cx.notify(); })
             .child(div().w(10).flex_none().text_color(STATUS_C[f.status]).child(f.status))
             .child(div().flex_1().min_w_0().truncate().text_color(t.foreground).child(f.path))
             .child(div().flex_none().text_color(t.done).child(f.add ? `+${f.add}` : ""))
@@ -805,8 +808,8 @@ export class TicketV2 {
     const note = (id, text) => div().id(id).text_size(12).text_color(t.dim).child(text);
     const STATUS_C = { A: t.done, D: t.ansi1, R: t.accent, M: t.accent };
     const file = (f, i) => h_flex().id(`chg-${i}`).gap(8).px(6).py(3).rounded(5).items_center().font_family(mono).text_size(12).cursor_pointer()
-      .hover((st) => st.bg(t.hover)).tooltip(`${f.path}: open its diff`)
-      .on_click((_e, cx) => { this.diffFile = { id: ticket.id, path: f.path }; page.view = "diff"; cx.notify(); })
+      .hover((st) => st.bg(t.hover)).tooltip(`${f.path}: open it`)
+      .on_click((_e, cx) => { showFile(ticket, f.path); cx.notify(); })
       .child(div().w(10).flex_none().text_color(STATUS_C[f.status]).child(f.status))
       .child(div().flex_1().min_w_0().truncate().text_color(t.foreground).child(f.path))
       .child(div().flex_none().text_color(t.done).child(f.add ? `+${f.add}` : ""))
@@ -857,6 +860,8 @@ export class TicketV2 {
         ...g.sections.map((sec, i) => v_flex().id(`digest-sec-${i}`).gap(1)
           .when(Boolean(sec.heading), (el) => el.child(div().text_size(11.5).font_semibold().text_color(t.muted).child(sec.heading)))
           .children(sec.lines.map((l, j) => div().id(`digest-line-${i}-${j}`).text_size(12).text_color(t.foreground).child(l)))),
+        h_flex().id("memory-files").gap(10).children(["digest.md"].map((n) => div().id(`memory-file-${n}`).text_size(12).font_family(mono).text_color(t.accent).cursor_pointer()
+          .hover((st) => st.text_color(t.foreground)).tooltip(`${n}: open it`).on_click((_e, cx) => { showFile(ticket, n); cx.notify(); }).child(n))),
         h_flex().child(div().id("edit-on-memory").flex_none().px(9).py(4).rounded(6).border(1).border_color(t.border).text_size(12).cursor_pointer()
           .text_color(t.foreground).hover((st) => st.border_color(t.accent))
           .on_click((_e, cx) => { page.view = "overview"; page.tab = "6"; cx.notify(); }).child("Edit on Memory")))],

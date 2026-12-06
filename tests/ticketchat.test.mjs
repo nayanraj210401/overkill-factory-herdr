@@ -331,9 +331,14 @@ test("Chat with the panel: Changes (a click opens that file's diff), the digest 
   v2.render(pg, { ...fake.status.tickets.find((x) => x.id === 412) }, fake.status, now);
   await new Promise((done) => setImmediate(done));
   assert.equal(fake.shared[VIEW_KEY], "chat");
-  // A file: the Diff view, showing that file alone, with All files to go back.
+  // A file name opens the file popup (a window over the page), not the page's Diff view.
+  fake.overlays = [];
   click(all, "chg-1");
-  assert.equal(pg.view, "diff");
+  assert.equal(pg.view, "chat");
+  assert.equal(fake.overlays.length, 1);
+  assert.deepEqual([fake.overlays[0].mod, fake.overlays[0].kind, fake.overlays[0].props.id, fake.overlays[0].props.path], ["factory-file", "window", 412, "src/app.ts"]);
+  // The Diff view still shows one file alone, with All files to go back.
+  v2.diffFile = { id: 412, path: "src/app.ts" }; pg.view = "diff";
   ({ all, ids, words } = draw());
   assert.ok(ids.has("diff-all"));
   assert.match(words, /src\/app\.ts · \+1 −1/);
@@ -349,6 +354,9 @@ test("Chat with the panel: Changes (a click opens that file's diff), the digest 
   // Edit on Memory: Overview › Memory.
   pg.runTab = "memory";
   ({ all } = draw());
+  fake.overlays = [];
+  click(all, "memory-file-digest.md");
+  assert.deepEqual([fake.overlays[0]?.mod, fake.overlays[0]?.props.path], ["factory-file", "digest.md"]);
   click(all, "edit-on-memory");
   assert.deepEqual([pg.view, pg.tab], ["overview", "6"]);
 });
