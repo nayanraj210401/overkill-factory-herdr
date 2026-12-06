@@ -30,7 +30,7 @@ export type ScriptStats = {
 const kb = (n: number) => +(n / 1024).toFixed(2);
 
 // The windows of `run` whose call shapes equal `labels`, not overlapping, first to last.
-function windows(run: CallRow[], labels: string[]): CallRow[][] {
+export function windows(run: CallRow[], labels: string[]): CallRow[][] {
   const out: CallRow[][] = [];
   for (let i = 0; i + labels.length <= run.length; ) {
     if (labels.every((l, j) => shape(run[i + j].tool, run[i + j].input) === l)) { out.push(run.slice(i, i + labels.length)); i += labels.length; }

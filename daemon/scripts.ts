@@ -146,9 +146,12 @@ function rankedScripts(db: Database, o: BriefOpts): Script[] {
 // The scripts the brief lists: the same selection as briefScripts, for the reminder hook (nudge.ts).
 export const listedScripts = (db: Database, o: BriefOpts): Script[] => rankedScripts(db, o).slice(0, o.max);
 
+// The three lines a script takes in the brief.
+export const briefLines = (s: Pick<Script, "usage" | "description" | "replaces">) => [`- factory script ${s.usage}`, `  ${s.description}`, `  Use instead of: ${s.replaces.join(", ")}`];
+
 export function briefScripts(db: Database, o: BriefOpts): string {
   const ranked = rankedScripts(db, o);
-  const lines = ranked.slice(0, o.max).map((s) => `- factory script ${s.usage}\n  ${s.description}\n  Use instead of: ${s.replaces.join(", ")}`);
+  const lines = ranked.slice(0, o.max).map((s) => briefLines(s).join("\n"));
   if (ranked.length > o.max) lines.push("More: factory script list");
   return lines.join("\n");
 }
@@ -214,6 +217,20 @@ export function trialScript(db: Database, o: { name: string; repo?: string | nul
   const at = o.now ?? new Date().toISOString();
   setState(db, s, "trial", at, o.request ?? null);
   return `${s.name} [${s.scope}] is on trial from ${at}${o.request ? `, answering request ${o.request}` : ""}`;
+}
+
+// The person's "Make live" (the Scripts page, through the maintainer): the script goes live and the decision is recorded
+// as theirs. An archived or missing script is refused. The trial's start and request stay as they were.
+export function liveScript(db: Database, o: { name: string; repo?: string | null; home?: string; now?: string }): string {
+  if (badSkillName(o.name)) throw new Error(`"${o.name}" is not a script name`);
+  const s = listScripts({ repo: o.repo, home: o.home, all: true }).find((x) => x.name === o.name);
+  if (!s) throw new Error(`no script "${o.name}"`);
+  if (s.archived) throw new Error(`"${o.name}" is archived: factory script restore ${o.name} first`);
+  if ((db.query("SELECT state FROM script_state WHERE script = ? AND scope = ?").get(s.name, s.scope) as { state: string } | null)?.state === "live") return `${s.name} [${s.scope}] is already live: nothing to do`;
+  const at = o.now ?? new Date().toISOString();
+  db.query("INSERT INTO script_state (script, scope, state, trial_at, updated_at) VALUES (?, ?, 'live', NULL, ?) ON CONFLICT(script, scope) DO UPDATE SET state = 'live', updated_at = excluded.updated_at").run(s.name, s.scope, at);
+  db.query("INSERT INTO script_decisions (script, verdict, why, run, at, ask) VALUES (?, 'promote', 'by the person', NULL, ?, NULL)").run(s.name, at);
+  return `${s.name} [${s.scope}] is live`;
 }
 
 // Moves a live script into its level's scripts/.archive/ and marks it archived; archiving an archived one changes nothing.

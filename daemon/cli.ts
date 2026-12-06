@@ -25,7 +25,9 @@ import { exampleStepFiles, exampleStepsDir, installExampleSteps, stepFiles } fro
 import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, installExamples, installFactoryAgents } from "./agents.ts";
 import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
 import { scriptStats } from "./scriptstats.ts";
-import { archiveScript, findScript, listScripts, restoreScript, runScript, scriptChecks, scriptRuns, scriptsConfig, trialScript } from "./scripts.ts";
+import { scriptsPage } from "./scriptspage.ts";
+import { validateScriptsPage } from "../lib/scripts.js";
+import { archiveScript, findScript, listScripts, liveScript, restoreScript, runScript, scriptChecks, scriptRuns, scriptsConfig, trialScript } from "./scripts.ts";
 import { editorCommands, launch, openArgv, pickEditor, setEditor } from "./editors.ts";
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
 import { login, newTicket, pollQueue, spawnDenied } from "./intake.ts";
@@ -222,6 +224,9 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   script trial <name> [--request <ask id>] [--approved]
                                      the maintainer's: put a written script on trial (it must validate; a write script needs --approved
                                      once the person approved it through Overwatch, while scripts.write_needs_approval holds)
+  script live <name>                 the person's "Make live" from the Scripts page: the script goes live, recorded as a promote "by the person"
+                                     (an archived or missing script is refused)
+  script page [--json]               everything the Scripts page shows: totals, budget, scripts, candidates, decisions (also scripts.json)
   script archive <name> | restore <name>
                                      move a script into scripts/.archive/ (archived), or back from it (on trial from now)
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
@@ -304,7 +309,7 @@ function wakeOverwatch(db: Database, name: string, log: (s: string) => void) {
 
 export function paths(name: string, home = factoryHome()) {
   const dir = join(home, name);
-  return { dir, db: join(dir, "factory.db"), status: join(dir, "status.json"), blueprints: join(dir, "blueprints.json"), metrics: join(dir, "metrics.json"), runs: join(dir, "runs.json") };
+  return { dir, db: join(dir, "factory.db"), status: join(dir, "status.json"), blueprints: join(dir, "blueprints.json"), metrics: join(dir, "metrics.json"), scripts: join(dir, "scripts.json"), runs: join(dir, "runs.json") };
 }
 
 // Runs a change, then refuses it (rolling back) if status.json would break the contract.
@@ -403,7 +408,7 @@ function runScriptCommand(argv: string[], log: (s: string) => void) {
 }
 
 export function main(argv: string[], log = console.log): void | Promise<void> {
-  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs", "stats", "trial", "archive", "restore"].includes(argv[1])) return runScriptCommand(argv, log);
+  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs", "stats", "page", "trial", "live", "archive", "restore"].includes(argv[1])) return runScriptCommand(argv, log);
   const args = [...argv];
   const name = flag(args, "name") ?? process.env.FACTORY_NAME ?? basename(process.cwd());
   const loginFlag = flag(args, "login");
@@ -466,7 +471,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   }
   // Factory scripts (scripts.ts): the lead repo's .factory/scripts/ over the account's.
   if (cmd === "script") {
-    if (!["list", "show", "runs", "stats", "trial", "archive", "restore"].includes(sub ?? "")) throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json] | stats [--json] [--days n] | trial <name> [--request <ask id>] [--approved] | archive <name> | restore <name>");
+    if (!["list", "show", "runs", "stats", "page", "trial", "live", "archive", "restore"].includes(sub ?? "")) throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json] | stats [--json] [--days n] | page [--json] | trial <name> [--request <ask id>] [--approved] | live <name> | archive <name> | restore <name>");
     let repoPath: string | null = null;
     if (existsSync(p.db)) { const db = open(p.db); try { repoPath = leadRepo(db)?.path ?? null; } finally { db.close(); } }
     if (sub === "list") {
@@ -489,12 +494,22 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       for (const s of st.scripts) log(`  ${s.name}  [${s.scope}, ${s.state}]  ${s.runs} runs, ${s.errors} errors, ${s.avg_output_kb ?? "-"} KB each; saved ${s.calls_saved} calls, ${s.output_saved_kb ?? "?"} KB; ${s.misses} misses; adoption ${s.adoption === null ? "-" : `${Math.round(s.adoption * 100)}%`}`);
       return;
     }
+    if (sub === "page") {
+      if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
+      const db = open(p.db);
+      let doc: ReturnType<typeof scriptsPage>;
+      try { doc = scriptsPage(db, { repo: repoPath, now: now() }); } finally { db.close(); }
+      if (json) return log(JSON.stringify(doc));
+      const t = doc.totals;
+      return log(`${doc.scripts.length} scripts (${t.scripts_in_use} in use), ${t.calls_saved} calls saved, ${doc.candidates.length} candidates, ${doc.decisions.length} decisions`);
+    }
     const name = rest[0];
-    if (sub === "trial" || sub === "archive" || sub === "restore") {
+    if (sub === "trial" || sub === "live" || sub === "archive" || sub === "restore") {
       if (!name) throw new Error(`usage: factory script ${sub} <name>${sub === "trial" ? " [--request <ask id>] [--approved]" : ""}`);
       if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
       const db = open(p.db);
       try {
+        if (sub === "live") return log(liveScript(db, { name, repo: repoPath }));
         if (sub === "archive") return log(archiveScript(db, { name, repo: repoPath }));
         if (sub === "restore") return log(restoreScript(db, { name, repo: repoPath }));
         const cfg = scriptsConfig(repoPath ? readFactory(repoPath) : undefined, readAccount());
@@ -1851,6 +1866,7 @@ function writeAll(db: Database, p: ReturnType<typeof paths>) {
   const lead = leadRepo(db);
   if (lead) writeBlueprints(db, lead.path, p.blueprints);
   writeMetrics(db, p.metrics);
+  try { writeScriptsPage(db, p.scripts, lead?.path ?? null); } catch (e) { console.error(`scripts.json: ${(e as Error).message}`); }
   writeRuns(db, p.runs);
   writeBenchmarks(db, p.dir);
   for (const t of s.tickets) writeTicketFiles(db, p.dir, t.id);
@@ -1874,6 +1890,15 @@ export function writeMetrics(db: Database, path: string, now = new Date()) {
   writeIfChanged(path, JSON.stringify(doc) + "\n");
   removeStale(charts.stale);
   try { linkCharts(dirname(path)); } catch (e) { console.error(`charts link: ${(e as Error).message}`); }
+  return doc;
+}
+
+// scripts.json for the Scripts page, checked against lib/scripts.js and written atomically.
+export function writeScriptsPage(db: Database, path: string, repo: string | null, now = new Date()) {
+  const doc = scriptsPage(db, { repo, now: now.toISOString() });
+  const errors = validateScriptsPage(doc);
+  if (errors.length) throw new Error(`scripts.json would break the contract:\n${errors.join("\n")}`);
+  writeIfChanged(path, JSON.stringify(doc) + "\n");
   return doc;
 }
 
