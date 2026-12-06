@@ -228,7 +228,7 @@ One feature per sub-agent. Each slice ends with its tests and `scripts/check.sh`
    - Check PostToolUse `additionalContext` on the pinned Claude Code first.
    - `daemon/nudge.ts`, once per script per session, behind `scripts.nudge`.
    - Done when: a test session making `gh issue view` gets the line once.
-5. **Measuring.**
+5. **Measuring.** **Built** (`scriptStats` in `daemon/scriptstats.ts`, `script_listings` written at session start and handoff, `callRuns` shared with `batchCandidates`, `factory script stats`; cost stays null until slice 7).
    - `factory script stats`: calls saved, output saved, misses, adoption, cost.
    - Done when: the numbers on fixture transcripts match a hand count.
 6. **The learner.**

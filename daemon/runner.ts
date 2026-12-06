@@ -22,6 +22,7 @@ import { budgetUse, roundUse, startHold } from "./budget.ts";
 import { isReview, reviewEnds, reviewStageDone, storyPolicy, withReviewAgent } from "./review-run.ts";
 import { profileText, readAccount } from "./account.ts";
 import { briefScripts, listedScripts, scriptsConfig } from "./scripts.ts";
+import { recordListings } from "./scriptstats.ts";
 import { DEFAULT_MODEL, pinModel } from "./models.ts";
 import { lessonsFor, settingOf, snapshotSettings, ticketPaths } from "./learn.ts";
 import { memoryBlock, remember } from "./memory.ts";
@@ -110,7 +111,18 @@ export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").r
 // The scripts that brief lists, for the reminder hook: none when scripts.nudge is off.
 export function nudgeScriptsFor(db: Database, o: { repo: string; repos: string[]; role?: string }) {
   const cfg = scriptsConfig(readFactory(o.repo), readAccount());
-  return cfg.nudge ? listedScripts(db, { repos: o.repos, role: o.role, max: cfg.brief_max, enabled: cfg.enabled }).map((s) => ({ name: s.name, usage: s.usage ?? s.name, replaces: s.replaces })) : [];
+  return cfg.nudge ? listedScriptsFor(db, o).map((s) => ({ name: s.name, usage: s.usage ?? s.name, replaces: s.replaces })) : [];
+}
+
+// The scripts the brief lists, whether or not the reminder hook is on.
+export function listedScriptsFor(db: Database, o: { repo: string; repos: string[]; role?: string }) {
+  const cfg = scriptsConfig(readFactory(o.repo), readAccount());
+  return listedScripts(db, { repos: o.repos, role: o.role, max: cfg.brief_max, enabled: cfg.enabled });
+}
+
+// Writes the listings of a session just inserted (its brief was built before its row existed).
+export function recordBriefListings(db: Database, session: number, o: { repo: string; repos: string[]; role?: string }, at: string) {
+  recordListings(db, session, listedScriptsFor(db, o), at);
 }
 
 export function scriptsFor(db: Database, o: { repo: string; repos: string[]; role?: string }) {
@@ -297,6 +309,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   }
   const session = Number(db.query("INSERT INTO sessions (ticket, stage, agent, terminal, argv, started_at, in_space, cwd, slice, claude_session, transcript) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(o.id, o.stage, s.agent, terminal, JSON.stringify(argv), o.now, made ? 1 : 0, t.worktree, slice?.key ?? null, cs.id, cs.transcript).lastInsertRowid);
+  recordBriefListings(db, session, { repo: o.repo, repos: repos.flatMap((r) => r.worktree ?? []), role: agent?.role }, o.now);
   journalSessionStart(db, { ticket: o.id, session, stage: o.stage, agent: s.agent, transcript: cs.transcript, at: o.now, why: slice ? `slice ${slice.key}` : undefined });
   deliveredInBrief(db, notes, o.now);
   return terminal;

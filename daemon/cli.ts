@@ -24,6 +24,7 @@ import { agentSkillErrors, validateAccount, validateDir, validateFile } from "./
 import { exampleStepFiles, exampleStepsDir, installExampleSteps, stepFiles } from "./steps.ts";
 import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, installExamples, installFactoryAgents } from "./agents.ts";
 import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
+import { scriptStats } from "./scriptstats.ts";
 import { findScript, listScripts, runScript, scriptChecks, scriptRuns, scriptsConfig } from "./scripts.ts";
 import { editorCommands, launch, openArgv, pickEditor, setEditor } from "./editors.ts";
 import { accountFile, readAccount, setSwitch, SWITCHES, type Switch } from "./account.ts";
@@ -216,6 +217,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   script <name> [args…]              run a script (also: script run <name> …) in this folder, with FACTORY_TICKET, FACTORY_REPO and a temp
                                      folder T; its output is capped at scripts.max_output_kb, its exit code is ours; each run is recorded
   script runs <name> [--json]        the script's recent runs
+  script stats [--json] [--days n]   per script over the last n days (30): runs, errors, calls and output saved, misses, adoption
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
   config editors [--json] | editor default <ide> | editor command <ide> <command…>  the IDEs for open (Config > Editors)
   config set V2_UI|V2_SIDEBAR true|false  (or ticket_lead.enabled on|off, in the lead repo's factory.yaml)  set it in ~/.factory/config.yaml in place (comments stay) and rewrite every factory's status.json
@@ -395,7 +397,7 @@ function runScriptCommand(argv: string[], log: (s: string) => void) {
 }
 
 export function main(argv: string[], log = console.log): void | Promise<void> {
-  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs"].includes(argv[1])) return runScriptCommand(argv, log);
+  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs", "stats"].includes(argv[1])) return runScriptCommand(argv, log);
   const args = [...argv];
   const name = flag(args, "name") ?? process.env.FACTORY_NAME ?? basename(process.cwd());
   const loginFlag = flag(args, "login");
@@ -458,7 +460,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   }
   // Factory scripts (scripts.ts): the lead repo's .factory/scripts/ over the account's.
   if (cmd === "script") {
-    if (sub !== "list" && sub !== "show" && sub !== "runs") throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json]");
+    if (sub !== "list" && sub !== "show" && sub !== "runs" && sub !== "stats") throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json] | stats [--json] [--days n]");
     let repoPath: string | null = null;
     if (existsSync(p.db)) { const db = open(p.db); try { repoPath = leadRepo(db)?.path ?? null; } finally { db.close(); } }
     if (sub === "list") {
@@ -466,6 +468,19 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       if (json) return log(JSON.stringify(scripts));
       if (!scripts.length) return log("no scripts (.factory/scripts/ in the lead repo, or ~/.factory/scripts/)");
       for (const s of scripts) log(`${s.errors.length ? "✗" : " "} ${s.name}  [${s.scope}${s.archived ? ", archived" : ""}]  ${s.effects ?? "?"}  ${s.description ?? ""}`);
+      return;
+    }
+    if (sub === "stats") {
+      const days = daysFlag === null ? 30 : Number(daysFlag);
+      if (!(Number.isFinite(days) && days > 0)) throw new Error("--days takes a number of days, like --days 30");
+      if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
+      const db = open(p.db);
+      let st: ReturnType<typeof scriptStats>;
+      try { st = scriptStats(db, { days, repo: repoPath }); } finally { db.close(); }
+      if (json) return log(JSON.stringify(st));
+      const t = st.totals;
+      log(`last ${days} days: ${t.calls_saved} calls saved, ${t.output_saved_kb} KB of output saved, ${t.scripts_in_use} scripts in use (${t.runs} runs, ${t.misses} misses)`);
+      for (const s of st.scripts) log(`  ${s.name}  [${s.scope}, ${s.state}]  ${s.runs} runs, ${s.errors} errors, ${s.avg_output_kb ?? "-"} KB each; saved ${s.calls_saved} calls, ${s.output_saved_kb ?? "?"} KB; ${s.misses} misses; adoption ${s.adoption === null ? "-" : `${Math.round(s.adoption * 100)}%`}`);
       return;
     }
     const name = rest[0];
