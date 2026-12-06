@@ -16,8 +16,11 @@ export const MAX_EVENT = 2000; // characters kept of an event's text
 export const STATUS_EVENTS = 8; // the newest events per ticket in status.json
 export const STATUS_TEXT = 200; // characters of each there
 
-export type Event = { id: number; ticket: number; session: number | null; kind: string; text: string; ref: string | null; at: string };
-export type NewEvent = { ticket: number | null | undefined; session?: number | null; kind: string; text: string; ref?: string | null; at: string };
+// `who`: the actor of a row, one of ACTORS (null on rows from before the column, and on rows no one needs named).
+export const ACTORS = ["you", "triage", "daemon", "agent", "learner", "lead"] as const;
+export type Actor = (typeof ACTORS)[number];
+export type Event = { id: number; ticket: number; session: number | null; kind: string; text: string; ref: string | null; at: string; who?: Actor | null };
+export type NewEvent = { ticket: number | null | undefined; session?: number | null; kind: string; text: string; ref?: string | null; at: string; who?: Actor };
 
 const cap = (s: string, n: number) => {
   const t = s.trim();
@@ -27,8 +30,11 @@ const cap = (s: string, n: number) => {
 // One event; returns its id. Nothing about no ticket (an ask about none) is journaled.
 export function journal(db: Database, e: NewEvent): number | null {
   if (e.ticket == null || !e.text.trim()) return null;
-  return Number(db.query("INSERT INTO ticket_events (ticket, session, kind, text, ref, at) VALUES (?, ?, ?, ?, ?, ?)")
-    .run(e.ticket, e.session ?? null, e.kind, cap(e.text, MAX_EVENT), e.ref ?? null, e.at).lastInsertRowid);
+  // A row with no actor is written without the column, so the old migrations (the backfill) run before `who` exists.
+  const r = e.who
+    ? db.query("INSERT INTO ticket_events (ticket, session, kind, text, ref, at, who) VALUES (?, ?, ?, ?, ?, ?, ?)").run(e.ticket, e.session ?? null, e.kind, cap(e.text, MAX_EVENT), e.ref ?? null, e.at, e.who)
+    : db.query("INSERT INTO ticket_events (ticket, session, kind, text, ref, at) VALUES (?, ?, ?, ?, ?, ?)").run(e.ticket, e.session ?? null, e.kind, cap(e.text, MAX_EVENT), e.ref ?? null, e.at);
+  return Number(r.lastInsertRowid);
 }
 
 // Ends a ticket's open sessions (or one), each with a session-end event saying why, and indexes
@@ -93,10 +99,10 @@ export function ticketEvents(db: Database, ticket: number, o: { query?: string; 
 
 // status.json's `events`: each ticket's newest few, oldest first, text cut short.
 export function recentEvents(db: Database, n = STATUS_EVENTS) {
-  const rows = db.query(`SELECT ticket, kind, text, at FROM (
-      SELECT ticket, kind, text, at, id, ROW_NUMBER() OVER (PARTITION BY ticket ORDER BY at DESC, id DESC) AS k FROM ticket_events
-    ) WHERE k <= ? ORDER BY ticket, at, id`).all(n) as { ticket: number; kind: string; text: string; at: string }[];
-  return Map.groupBy(rows.map((r) => ({ ticket: r.ticket, kind: r.kind, text: cap(r.text.replace(/\s+/g, " "), STATUS_TEXT), at: r.at })), (r) => r.ticket);
+  const rows = db.query(`SELECT ticket, kind, text, at, who FROM (
+      SELECT ticket, kind, text, at, who, id, ROW_NUMBER() OVER (PARTITION BY ticket ORDER BY at DESC, id DESC) AS k FROM ticket_events
+    ) WHERE k <= ? ORDER BY ticket, at, id`).all(n) as { ticket: number; kind: string; text: string; at: string; who: Actor | null }[];
+  return Map.groupBy(rows.map((r) => ({ ticket: r.ticket, kind: r.kind, text: cap(r.text.replace(/\s+/g, " "), STATUS_TEXT), at: r.at, ...(r.who ? { who: r.who } : {}) })), (r) => r.ticket);
 }
 
 export const eventLine = (e: Pick<Event, "kind" | "text" | "at" | "ref">) =>

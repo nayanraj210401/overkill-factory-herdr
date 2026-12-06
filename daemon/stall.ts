@@ -23,17 +23,17 @@ export function recoverTick(db: Database, o: O) {
     (db.query("SELECT COUNT(*) AS n FROM ticket_events WHERE ticket = ? AND kind = ? AND ref = ?").get(id, kind, `stage:${stage}`) as { n: number }).n;
   const act = (id: number, kind: string, stage: string, text: string) => {
     db.query("INSERT INTO decisions (ticket, who, what, why, at) VALUES (?, 'factory', ?, ?, ?)").run(id, kind, text, o.now);
-    journal(db, { ticket: id, kind, text, ref: `stage:${stage}`, at: o.now });
+    journal(db, { ticket: id, kind, text, ref: `stage:${stage}`, at: o.now, who: "daemon" });
     o.log(`factory: #${id}: ${text}`);
   };
   const giveUp = (id: number, text: string) => {
     db.query("UPDATE tickets SET state = 'parked', needs_kind = 'parked', needs_text = ?, updated_at = ? WHERE id = ?").run(`${text}. Next: factory talk ${id}`, o.now, id);
     db.query("UPDATE stages SET ended_at = ? WHERE ticket = ? AND ended_at IS NULL").run(o.now, id);
-    journal(db, { ticket: id, kind: "parked", text, at: o.now });
+    journal(db, { ticket: id, kind: "parked", text, at: o.now, who: "daemon" });
   };
   const restart = (id: number, stage: string, why: string) => {
     if (tries(id, stage, "recover-restart") >= RECOVER_CAP) return giveUp(id, `${stage} stalled and ${RECOVER_CAP} automatic restarts didn't help (${why})`);
-    act(id, "recover-restart", stage, `restarted ${stage}: ${why}`);
+    act(id, "recover-restart", stage, `restarted ${stage} (${tries(id, stage, "recover-restart") + 1} of ${RECOVER_CAP}): ${why}`);
     db.query("UPDATE tickets SET updated_at = ? WHERE id = ?").run(o.now, id);
     o.start(id, stage);
   };

@@ -108,6 +108,16 @@ test("restart starts the same agent in the same stage, without moving the ticket
   expect(s.db.query("SELECT COUNT(*) AS n FROM stages WHERE ticket = 1").get()).toEqual({ n: 0 }); // no stage entered
 });
 
+test("a restart is journaled with who did it: you by default, the lead when it says so", () => {
+  const s = setup("running", "spec");
+  const id = s.session("spec", "spec-writer");
+  restartRun(s.db, { dir: s.dir, repo, id, run: s.run, now });
+  const id2 = (s.db.query("SELECT id FROM sessions WHERE ended_at IS NULL").get() as { id: number }).id;
+  restartRun(s.db, { dir: s.dir, repo, id: id2, run: s.run, now, who: "lead" });
+  expect(s.db.query("SELECT kind, who, text FROM ticket_events WHERE kind = 'restart' ORDER BY id").all()).toEqual([
+    { kind: "restart", who: "you", text: `restarted spec (run ${id})` }, { kind: "restart", who: "lead", text: `restarted spec (run ${id2})` }]);
+});
+
 test("restart works on a parked ticket too, and refuses a run that is gone", () => {
   const s = setup("parked", "spec");
   const id = s.session("spec", "spec-writer");

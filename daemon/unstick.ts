@@ -69,7 +69,7 @@ export function killRun(db: Database, o: { id: number; run: Run; now: string }) 
 
 // Kills a run, then starts a fresh session of the same agent in the same stage and worktree.
 // It never calls advance and never changes tickets.state or tickets.stage.
-export function restartRun(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string }) {
+export function restartRun(db: Database, o: { dir: string; repo: string; id: number; run: Run; now: string; who?: "you" | "lead" }) {
   const s = session(db, o.id);
   if (!s) throw new Error(`no run ${o.id}`);
   const t = ticketRow(db, s.ticket);
@@ -84,6 +84,7 @@ export function restartRun(db: Database, o: { dir: string; repo: string; id: num
     const branch = t.stage !== s.stage && !!(b.stages[t.stage] as any)?.parallel;
     terminal = startStage(db, { dir: o.dir, repo: o.repo, id: s.ticket, run: o.run, now: o.now, blueprint: b, stage: s.stage, keep: true, branch });
   }
+  journal(db, { ticket: s.ticket, kind: "restart", text: `restarted ${s.stage} (run ${s.id})`, ref: `session:${s.id}`, at: o.now, who: o.who ?? "you" });
   return { ticket: s.ticket, stage: s.stage, agent: s.agent, terminal };
 }
 

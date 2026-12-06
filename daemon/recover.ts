@@ -52,7 +52,7 @@ function parkAfterCap(db: Database, o: { id: number; cause: Cause; max: number; 
     db.query("UPDATE tickets SET state = 'parked', needs_kind = 'parked', needs_text = ?, updated_at = ? WHERE id = ?").run(why, o.now, o.id);
     db.query("UPDATE stages SET ended_at = ? WHERE ticket = ? AND ended_at IS NULL").run(o.now, o.id);
   }
-  journal(db, { ticket: o.id, kind: "recovery-parked", text: `parked: ${why}`, ref: o.cause, at: o.now });
+  journal(db, { ticket: o.id, kind: "recovery-parked", text: `parked: ${why}`, ref: o.cause, at: o.now, who: "daemon" });
   ask(db, { to: "overwatch", from: "lead", about: o.id, slug: o.slug, run: o.run, now: o.now, text: `#${o.id} is parked: ${why}. Tried: ${tried}`, why: "recovery pass" });
   return true;
 }
@@ -62,7 +62,7 @@ const ACTION_TEXT: Record<string, RegExp> = { "publish own branch": /agents don'
 const isRecoverable = (stop: string, actions: string[]) => actions.some((a) => (ACTION_TEXT[a] ?? new RegExp(a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).test(stop));
 
 const record = (db: Database, id: number, cause: Cause, text: string, now: string) => {
-  journal(db, { ticket: id, kind: "recovery", text: `[${cause}] ${text}`, ref: cause, at: now });
+  journal(db, { ticket: id, kind: "recovery", text: `[${cause}] ${text}`, ref: cause, at: now, who: "daemon" });
   db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'recovery', ?, ?)").run(id, `[${cause}] ${text}`, now);
   return `#${id}: [${cause}] ${text}`;
 };
@@ -191,7 +191,7 @@ export function recover(db: Database, o: { dir: string; repo: string; slug: stri
     const text = cause === "idle-stage-done"
       ? `[${cause}] ${key} agent idle with ${stage.output} written; ran stage-done for it`
       : `[${cause}] terminal ${s.terminal} is gone; restarted ${key} with its last context`;
-    journal(db, { ticket: t.id, kind: "recovery", text, ref: cause, at: o.now });
+    journal(db, { ticket: t.id, kind: "recovery", text, ref: cause, at: o.now, who: "daemon" });
     db.query("INSERT INTO decisions (ticket, who, what, at) VALUES (?, 'recovery', ?, ?)").run(t.id, text, o.now);
     if (cause === "idle-stage-done") {
       advance(db, { dir: o.dir, repo: o.repo, id: t.id, run: o.run, now: o.now });

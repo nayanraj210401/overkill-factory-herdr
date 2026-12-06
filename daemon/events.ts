@@ -11,12 +11,12 @@ import type { Run } from "./runner.ts";
 export const EVENT_KINDS = ["run-ended", "run-idle", "run-waiting", "pr-linked", "pr-ci-red", "pr-conflict", "pr-comments", "pr-merged", "budget-80", "plan-window-80", "hard-stop"] as const;
 export type EventKind = typeof EVENT_KINDS[number];
 
-export type FactoryEvent = { id: number; ticket: number | null; session: number | null; kind: EventKind; text: string; ref: string | null; at: string };
+export type FactoryEvent = { who?: string; id: number; ticket: number | null; session: number | null; kind: EventKind; text: string; ref: string | null; at: string };
 export type NewFactoryEvent = { ticket: number | null; kind: EventKind; text: string; session?: number | null; ref?: string | null; at: string };
 
 const NO_TICKET = 0; // the journal's ticket for an event about none
 const kindList = (kinds?: readonly EventKind[]) => (kinds?.length ? kinds : EVENT_KINDS).map((k) => `'${k}'`).join(", ");
-const asEvent = (r: any): FactoryEvent => ({ ...r, ticket: r.ticket === NO_TICKET ? null : r.ticket });
+const asEvent = (r: any): FactoryEvent => { const { who, ...e } = r; return { ...e, ...(who ? { who } : {}), ticket: r.ticket === NO_TICKET ? null : r.ticket }; };
 
 // One event, through the journal. Returns its id (null if its text was empty: nothing is written).
 export function emit(db: Database, e: NewFactoryEvent): number | null {

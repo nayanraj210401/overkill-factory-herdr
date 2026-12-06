@@ -105,6 +105,7 @@ test("the limit on the terminal: work committed, session ended, the ticket waits
   expect(d.what).toContain("stopped at the 5-hour plan limit");
   expect(d.why).toContain("its terminal says \"You've hit your session limit");
   expect(d.why).toContain(`the window resets at ${reset}`);
+  expect(s.db.query("SELECT kind, who FROM ticket_events WHERE kind = 'plan-wait'").all()).toEqual([{ kind: "plan-wait", who: "daemon" }]);
   // what you see: status.json carries the resume time; the sidebar row says it; not Needs you
   const status = buildStatus(s.db, new Date(NOW));
   expect(validateStatus(status)).toEqual([]);

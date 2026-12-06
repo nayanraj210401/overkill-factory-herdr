@@ -23,7 +23,7 @@ import CLI from "./lib/cli.js"; // written by scripts/sync.sh
 const TITLE_LINE = 23; // the title's line height, px: its box is two of them
 import { parseDiff } from "./lib/diff.js";
 import { DOCK_TABS, DOCK_W, treeRows, dirsOf } from "./lib/dock.js";
-import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadStatus, leadSend, leadEvents, leadLine, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
+import { ticketViews, defaultView, turnBanner, yourMove, RUN_TABS, runTab, leadOn, leadStatus, leadSend, leadEvents, leadLine, daemonActions, diffPrs, diffArgs, askedView, chatPanel, panelOpen, panelShown, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_W, PANEL_HINT } from "./lib/ticketchat.js";
 import { laneRows, laneStates } from "./lib/blueprints.js";
 import { TicketChat } from "./chat/host.js"; // mods/factory-chat/chat/, copied by scripts/sync.sh
 
@@ -731,6 +731,7 @@ export class TicketV2 {
             .hover((st) => st.opacity(0.85)).on_click((_e, cx) => this.send(cx)).child(move.input.submit)))
         .child(div().text_size(11.5).text_color(t.dim).child(move.input.hint)))
       .child(h_flex().id("move-actions").gap(8).flex_wrap().children(move.buttons.map((b) => button(b))));
+    const acts = daemonActions(ticket.events, now, 3);
     const banner = turnBanner(ticket);
     const dprs = diffPrs(ticket, s);
     const pr = dprs?.find((p) => p.number === this.diffPr) ?? dprs?.[0];
@@ -762,6 +763,11 @@ export class TicketV2 {
         .on_size_change((size, cx) => { const w = Math.round(size.width); if (w !== this.chatW) { this.chatW = w; cx.notify(); } })
         .child(v_flex().flex_1().min_w_0().h_full()
           .child(div().flex_1().min_h(0).child(chatEl))
+          .when(acts.length > 0, (el) => el.child(v_flex().id("daemon-actions").flex_none().gap(3).px(16).py(6)
+            .children(acts.map((a, i) => h_flex().id(`dact-${i}`).gap(8).px(8).py(2).rounded(5).border(1).border_dashed().border_color(t.border).items_center().text_size(11.5)
+              .child(div().flex_none().text_color(t.dim).child(a.mark))
+              .child(div().flex_1().min_w_0().truncate().text_color(t.dim).tooltip(a.text).child(a.line))
+              .child(div().flex_none().font_family(mono).text_color(t.dim).child(a.time))))))
           .when(Boolean(moveEl), (el) => el.child(moveEl)))
         .when(panel, (el) => el.child(this.panelView(page, ticket, s, d, t, mono, now, { strip, sl, ck, waiting, short, kind, askC, lanes, grouped }))))
       : view === "diff" && pr ? v_flex().id("diff-prs").flex_1().min_h(0)
@@ -834,7 +840,9 @@ export class TicketV2 {
           ...(p.events.length ? p.events.map((e, i) => h_flex().id(`pev-${i}`).gap(8).py(1).text_size(12).items_start()
             .child(div().w(40).flex_none().text_right().text_color(t.dim).child(e.time))
             .child(div().w(12).flex_none().text_color(tone(e.tone)).child(e.mark))
-            .child(div().flex_1().min_w_0().text_color(t.muted).child(e.text)))
+            .child(div().flex_1().min_w_0().text_color(t.muted).child(e.text))
+            .when(Boolean(e.who), (el) => el.child(div().flex_none().px(5).rounded(4).text_size(10.5).font_family(mono)
+              .border(1).border_color(e.who === "daemon" ? t.accent : t.border).text_color(e.who === "daemon" ? t.accent : t.dim).child(e.who))))
             : [note("journal-empty", "Nothing in the journal yet.")])),
       ],
       brief: () => [
