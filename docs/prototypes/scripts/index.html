@@ -192,7 +192,7 @@ function fsSidebar(el,{on=10000,page="",onPick}={}){
   <div class="top">
     <span class="crumb">irctc-mcp › <b>Scripts</b></span>
     <span class="sample">sample data</span>
-    <span class="keys">j/k script · 1–3 tabs (3 Decisions) · e edit with maintainer · o open file</span>
+    <span class="keys">j/k script · 1–4 tabs (3 Decisions, 4 Scripter) · e edit with maintainer · o open file</span>
   </div>
   <div class="ph">
     <div><h1>Scripts</h1>
@@ -204,7 +204,7 @@ function fsSidebar(el,{on=10000,page="",onPick}={}){
   <div class="body" id="body"></div>
   <div class="status"><span>● 3 agents · 0 in cloud</span><span>5h window 54%</span><span>week 61%</span><span style="margin-left:auto">learner last ran 2h ago · next in 4h</span></div>
 </div></div>
-<p class="note">Prototype, beside the factory sidebar (Scripts sits under Metrics in its menu). Click a script, switch to Candidates or Decisions, or open a script's Source. Numbers are made up.</p>
+<p class="note">Prototype, beside the factory sidebar (Scripts sits under Metrics in its menu). Click a script, switch to Candidates, Decisions or Scripter, or open a script's Source. Numbers are made up.</p>
 
 <script>
 const S=[
@@ -212,6 +212,8 @@ const S=[
   usage:"factory script ticket-context <issue> [--repo owner/name]",
   before:[["Bash","gh issue view 412","3.1"],["Bash","gh issue view 412 --comments","8.4"],["Bash","gh pr list --search \"412\"","1.2"],["Bash","gh api repos/…/issues/412/timeline","14.6"],["Bash","git log --oneline --grep \"#412\"","0.6"]],
   after:"2.9 KB · body, 6 comments in brief, 1 linked PR, 3 commits",
+  fn:["ticket-context(issue) -> the issue, its comments, linked PRs and commits as one short answer",[["issue","the issue number"]]],
+  cost:{build:"Built for 48k tokens ($0.62)",fix:"",total:"Total 48k tokens ($0.62)",pay:"≈7 runs: ≈7k tokens kept out of the context per run"},
   uses:184,saved:736,kb:"5.0 MB",err:"0.5%",adopt:91,missed:18,bars:[6,9,11,8,14,12,10,15,13,17,16,19,18,16],miss:[3,2,2,1,2,1,1,1,1,0,1,1,1,1],
   life:[["candidate","seen in 14 tickets · Nov 2"],["learner spec","request #88 · Nov 3"],["maintainer built","Nov 3 · checked on #398, #401"],["trial","10 tickets · Nov 4–9"],["live","since Nov 9"]],cur:4,
   runs:[["#418","checker","2m ago","1.1 s","2.7 KB",0],["#412","builder","24m ago","0.9 s","3.0 KB",0],["#425","planner","1h ago","1.4 s","2.2 KB",0],["#409","spec-writer","3h ago","—","0.2 KB",1],["#407","builder","5h ago","1.0 s","3.3 KB",0]]},
@@ -219,6 +221,8 @@ const S=[
   usage:"factory script pr-checks <pr> [--lines 40]",
   before:[["Bash","gh pr checks 52","1.4"],["Bash","gh run list --branch …","2.2"],["Bash","gh run view 9182 --log-failed","61.0"]],
   after:"3.8 KB · 2 failed checks, 40 lines each",
+  fn:["pr-checks(pr) -> each failed check with its first failing lines",[["pr","the PR number"]]],
+  cost:{build:"Built for 60k tokens ($0.74)",fix:"",total:"Total 60k tokens ($0.74)",pay:"≈11 runs: ≈14k tokens kept out of the context per run"},
   uses:97,saved:194,kb:"5.5 MB",err:"2.1%",adopt:78,missed:27,bars:[2,4,3,6,5,7,6,8,7,9,8,7,9,10],miss:[3,3,2,2,3,2,2,2,1,2,2,1,1,2],
   life:[["candidate","seen in 9 tickets · Oct 28"],["learner spec","request #71"],["maintainer built","Oct 29"],["trial","Oct 29–Nov 4"],["live","since Nov 4"]],cur:4,
   runs:[["#52 PR","babysitter","12m ago","3.2 s","4.1 KB",0],["#412","builder","1h ago","2.8 s","3.6 KB",0]]},
@@ -226,6 +230,8 @@ const S=[
   usage:"factory script test-changed [--base main]",
   before:[["Bash","git diff --name-only main…","0.4"],["Grep","from \"./booking\" src/**/*.test.ts","1.8"],["Read","package.json","2.1"],["Bash","bun test src/booking.test.ts …","22.5"]],
   after:"0.9 KB · 3 files run, 1 failure with its assertion",
+  fn:["test-changed() -> pass or fail per test file that covers the branch's changes",[]],
+  cost:{build:"Built for 38k tokens ($0.48)",fix:"Fixed once for 24k tokens ($0.31)",total:"Total 62k tokens ($0.79)",pay:"≈84 runs: ≈0.7k tokens kept out of the context per run"},
   uses:11,saved:33,kb:"296 KB",err:"9%",adopt:55,missed:9,bars:[0,0,0,0,0,0,0,0,0,1,2,3,2,3],miss:[3,2,4,3,2,3,2,2,3,1,1,1,0,1],
   life:[["candidate","seen in 7 tickets · Nov 20"],["learner spec","request #104"],["maintainer built","Nov 27 · checked on #415"],["trial","4 of 10 tickets"],["live",""]],cur:3,
   runs:[["#412","builder","40m ago","8.1 s","0.8 KB",0],["#418","checker","2h ago","—","0.3 KB",1]]},
@@ -233,6 +239,8 @@ const S=[
   usage:"factory script worktree-state",
   before:[["Bash","git status","0.7"],["Bash","git log --oneline -3","0.2"],["Bash","git diff --stat","1.1"]],
   after:"0.8 KB · one block",
+  fn:null,
+  cost:{build:"Building now: 129k tokens so far ($1.10)",fix:"",total:"",pay:""},
   uses:23,saved:46,kb:"18 KB",err:"0%",adopt:40,missed:34,bars:[0,0,0,0,0,0,0,0,2,3,4,5,4,5],miss:[6,7,5,6,8,7,6,5,5,4,5,4,5,4],
   life:[["candidate","seen in 22 tickets"],["learner spec","request #109"],["maintainer built","Dec 1"],["trial","6 of 10 tickets"],["live",""]],cur:3,
   runs:[["#425","checker","3h ago","0.2 s","0.8 KB",0]]},
@@ -240,6 +248,8 @@ const S=[
   usage:"factory script lint-explain <file>",
   before:[["Bash","bun run lint","6.2"],["Read","biome.json","1.4"],["Read","src/…","3.4"]],
   after:"18 KB · every rule's docs inlined",
+  fn:["lint-explain(file) -> lint problems for the file, each with its rule explained",[["file","the file to lint"]]],
+  cost:{build:"Built for 34k tokens ($0.44)",fix:"",total:"Total 34k tokens ($0.44)",pay:""},
   uses:31,saved:62,kb:"−217 KB",err:"0%",adopt:60,missed:0,bars:[3,4,3,2,4,3,2,0,0,0,0,0,0,0],miss:[0,0,0,0,0,0,0,0,0,0,0,0,0,0],
   life:[["candidate",""],["learner spec","request #77"],["maintainer built","Nov 10"],["trial","10 tickets"],["archived","learner · Nov 22"]],cur:4,
   runs:[]},
@@ -260,15 +270,15 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",
 const pill=(st,t=st)=>`<span class="pill ${st}">${t}</span>`;
 function render(){
   const live=S.filter(s=>s.st!=="retired");
-  $("tabs").innerHTML=[["library","Library",live.length],["candidates","Candidates",C.length],["activity","Decisions",""]].map(([k,n,c])=>`<button role="tab" class="${tab===k?"on":""}" data-t="${k}">${n}${c!==""?`<span class="c">${c}</span>`:""}</button>`).join("");
+  $("tabs").innerHTML=[["library","Library",live.length],["candidates","Candidates",C.length],["activity","Decisions",""],["scripter","Scripter",3]].map(([k,n,c])=>`<button role="tab" class="${tab===k?"on":""}" data-t="${k}">${n}${c!==""?`<span class="c">${c}</span>`:""}</button>`).join("");
   $("tabs").querySelectorAll("button").forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
   $("stats").innerHTML=[["4","scripts in use"],["1,009","calls saved · 30 days"],["10.8 MB","output kept out of context"],["−6.1","tool calls per PR (48 → 42)"],["2","candidates waiting"]]
     .map(([b,s],i)=>`<div class="stat ${i===1||i===3?"good":""}"><b>${b}</b><span>${s}</span></div>`).join("");
   $("bud").innerHTML=`<div class="t"><b>Scripts budget</b> · today <b>412k</b> of <b>2.0M</b> tokens in · <b>30k</b> of 100k out<span class="k">budget.scripts: 5%</span></div>
     <div class="seg">${[["var(--accent)",6],["var(--good)",5],["var(--warn)",4.5],["var(--human)",3],["var(--dim)",2.1]].map(([c,w])=>`<i style="width:${w}%;background:${c}"></i>`).join("")}</div>
     <div class="lg"><span style="--c:var(--accent)">worktree-state 120k</span><span style="--c:var(--good)">pr-checks 100k</span><span style="--c:var(--warn)">ticket-context 90k</span><span style="--c:var(--human)">test-changed 60k</span><span style="--c:var(--dim)">other 42k</span><span>left 1.7M · resets 05:30</span></div>
-    <div class="side">The scripts budget pays for the maintainer writing, fixing and checking scripts. <b>The learner spends it greedily</b> on the scripts that save the most per token; when it runs out or the learner can't decide, <b>it asks you through Overwatch</b>.<br>Auto-create: <b>read-only scripts</b> · change in Config</div>`;
-  if(tab==="library") library(); else if(tab==="candidates") candidates(); else activity();
+    <div class="side">The scripts budget is spent by the scripter, which writes and fixes scripts; every token it uses is here. <b>The learner spends it greedily</b> on the scripts that save the most per token; when it runs out or the learner can't decide, <b>it asks you through Overwatch</b>.<br>Auto-create: <b>read-only scripts</b> · change in Config</div>`;
+  if(tab==="library") library(); else if(tab==="candidates") candidates(); else if(tab==="scripter") scripter(); else activity();
 }
 function library(){
   const grp=(t,f)=>{const xs=S.filter(f);return xs.length?`<div class="lbl"><span>${t}</span><span>${xs.length}</span></div>`+xs.map(s=>`<button class="it ${s.id===sel?"on":""} ${s.st}" data-s="${s.id}"><div class="n">${s.id}<span class="c">${s.st==="retired"?"":s.uses+" runs"}</span></div><div class="d">${s.scope==="global"?"all repos":s.scope} · ${s.desc}</div></button>`).join(""):""};
@@ -300,6 +310,11 @@ function detail(s){
       <div class="legend"><span>used the script</span><span class="m">made the calls by hand instead</span></div>
       <div class="adopt">Adoption <b style="color:var(--fg)">${s.adopt}%</b> · ${s.missed} sessions made the calls by hand${s.missed?" · the learner sees these":""}<div class="meter"><b style="width:${s.adopt}%"></b></div></div></div>
     </div>
+    <div class="card"><h3>Function</h3>${s.fn?`<pre class="brief">${esc(s.fn[0])}</pre>${s.fn[1].length?s.fn[1].map(p=>`<div class="hint"><span class="mono">${p[0]}</span> ${esc(p[1])}</div>`).join(""):`<div class="hint">No parameters.</div>`}`:`<div class="hint">No params or output in its header.</div>`}</div>
+    <div class="card"><h3>Cost<span class="r">paid from budget.scripts</span></h3>
+      <div class="hint" style="color:var(--muted)">${[s.cost.build,s.cost.fix].filter(Boolean).map(esc).join("<br>")}</div>
+      ${s.cost.total?`<div style="font-weight:600;margin-top:6px">${esc(s.cost.total)}</div>`:""}
+      ${s.cost.pay?`<div class="hint" style="margin-top:4px">Pays back after ${esc(s.cost.pay)} (1 KB ≈ 250 tokens)</div>`:""}</div>
     <div class="card"><h3>In the agent's brief<span class="r">${s.st==="retired"?"not in any brief":s.st==="trial"?"~40 tokens · "+s.roles:"~40 tokens · rank "+(S.indexOf(s)+1)+" of 5 shown"}</span></h3>
       <pre class="brief">${s.st==="retired"?"Archived scripts aren't in the brief. factory script list still shows them.":esc(`- factory script ${s.usage.replace("factory script ","")}\n  ${s.desc}\n  Use instead of: ${[...new Set(s.before.map(c=>c[1].split(" ").slice(0,3).join(" ")))].join(", ")}`)}</pre>
       <div class="hint" style="margin-top:8px">The brief lists at most <span class="mono">scripts.brief_max</span> (5) scripts for the agent's role and repo, best saving first: three lines each, about 200 tokens in all. The others are only in <span class="mono">factory script list</span>.</div></div>
@@ -338,6 +353,21 @@ function candidates(){
     ${c.req?`<span>${c.req}</span>`:""}
     ${c.st==="new"&&!/depends/.test(c.hint)?`<button class="btn pri">Ask learner for a spec</button>`:c.st==="new"?`<button class="btn">Dismiss</button>`:`<button class="btn">Open maintainer</button>`}</div></div>`).join("")}</div>`;
 }
+function scripter(){
+  const J=[["running","build","worktree-state","129k tokens ($1.10)","started 20m ago","the learner's spec: branch, last commits and changed files in one block",[]],
+    ["queued","fix","pr-checks","no tokens yet","","its answer was cut at the first failing log; the learner wants the first 20 lines",["Run now","Cancel"]],
+    ["held","build","pr-comments","no tokens yet","","budget.scripts has nothing left",["Run now","Cancel"]],
+    ["failed","build","ci-summary","44k tokens ($0.58)","1d ago","failed: the script printed more than it replaced (9.1 KB against 3.4 KB)",[]],
+    ["done","fix","test-changed","24k tokens ($0.31)","3d ago","fixed: it now exits 0 with 'no tests' when there is no package.json (test-changed)",[]],
+    ["done","build","test-changed","38k tokens ($0.48)","10d ago","wrote test-changed (repo script, read-only, 11 lines)",[]],
+    ["done","build","pr-checks","60k tokens ($0.74)","24d ago","wrote pr-checks (global script, read-only)",[]],
+    ["done","build","ticket-context","48k tokens ($0.62)","1mo ago","wrote ticket-context (global script, read-only)",[]]];
+  const col={running:"var(--accent)",queued:"var(--fg)",held:"var(--human)",failed:"var(--bad)",done:"var(--good)"};
+  $("body").innerHTML=`<div class="cands"><div class="hint">The scripter writes and fixes scripts from the learner's specs. Every token it spends is script cost.</div>
+  <div class="card"><h3>Scripter jobs<span class="r">${J.length}</span></h3><table>
+  <tr><th>Status</th><th>Kind</th><th>Script</th><th>Spent</th><th>Result</th><th></th></tr>
+  ${J.map(([st,k,n,sp,w,r,b])=>`<tr><td style="font-weight:600;color:${col[st]}">${st}</td><td>${k}</td><td class="mono" style="white-space:nowrap">${n}</td><td style="white-space:nowrap">${sp}<div style="color:var(--dim)">${w}</div></td><td style="color:${st==="failed"?"var(--bad)":"var(--muted)"}">${esc(r)}</td><td style="white-space:nowrap">${b.map((x,i)=>`<button class="btn ${i?"":"pri"}">${x}</button>`).join(" ")}</td></tr>`).join("")}</table></div></div>`;
+}
 function activity(){
   const D=[["ask","worktree-state","Can't call it. Saves 2 calls a run, but adoption is 40% after 6 of 10 trial tickets, and a longer trial needs about 60k a day I don't have.","Asked you through Overwatch: archive it, or raise budget.learning to 12%?","20m ago"],
     ["keep","ticket-context","4.0 calls and 25 KB saved per run · 91% adoption · 0.5% errors. Best saving per token of all scripts.","Kept · ranked 1st in the brief","2h ago"],
@@ -353,7 +383,7 @@ function activity(){
 fsSidebar($("fs"),{on:0,page:"Scripts"});
 render();
 document.addEventListener("keydown",e=>{if(e.target.closest("input,textarea"))return;
-  if(e.key==="1"||e.key==="2"||e.key==="3"){tab=["library","candidates","activity"][+e.key-1];render()}
+  if(e.key==="1"||e.key==="2"||e.key==="3"||e.key==="4"){tab=["library","candidates","activity","scripter"][+e.key-1];render()}
   if(tab==="library"&&(e.key==="j"||e.key==="k")){const i=S.findIndex(s=>s.id===sel);sel=S[(i+(e.key==="j"?1:-1)+S.length)%S.length].id;sub="overview";render()}});
 </script>
 </body></html>

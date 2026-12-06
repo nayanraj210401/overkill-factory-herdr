@@ -9,9 +9,11 @@ import { readAccount } from "./account.ts";
 import { readFactory } from "./runner.ts";
 import { briefLines, listScripts, scriptRuns, scriptsConfig, type AutoCreate, type ScriptRun } from "./scripts.ts";
 import { scriptStats, windows, type ScriptStat } from "./scriptstats.ts";
+import { parseParams, type Param } from "./scriptjobs.ts";
 import { batchCandidates, callRuns, shape } from "./toolcalls.ts";
 
 export const SOURCE_CAP = 20 * 1024;
+export const JOBS_RECENT = 20;
 const DAY = 86400_000;
 const kb = (n: number) => +(n / 1024).toFixed(2);
 
@@ -28,6 +30,14 @@ export type PageScript = Omit<ScriptStat, "avg_output_kb"> & {
   };
   source: string; source_cut: number;
   recent_runs: ScriptRun[];
+  // What the scripter spent writing (build) and fixing (fix) it, all time: tokens, dollars and how many jobs. Zeros when none.
+  cost: { build: JobCost; fix: JobCost; total_tokens: number };
+  params: Param[] | null; output: string | null; // the function's shape, from the header; null when the script has none
+};
+export type JobCost = { input: number; output: number; usd: number | null; runs: number };
+export type PageJob = {
+  id: number; kind: "build" | "fix"; name: string; scope: "repo" | "global"; status: "queued" | "running" | "done" | "failed" | "held"; why: string | null;
+  tokens_in: number; tokens_out: number; usd: number | null; runs: number; started_at: string | null; done_at: string | null; result: string | null;
 };
 export type PageCandidate = {
   run: string[]; example: string[]; tickets: number; times: number; output_kb: number | null;
@@ -37,10 +47,11 @@ export type PageCandidate = {
 export type ScriptsPage = {
   at: string;
   auto_create: AutoCreate; // scripts.auto_create: which scripts the learner may build without asking
-  totals: { scripts_in_use: number; calls_saved: number; output_saved_kb: number; runs: number; misses: number; calls_per_ticket: [number | null, number | null]; candidates: number };
+  totals: { scripts_in_use: number; calls_saved: number; output_saved_kb: number; runs: number; misses: number; calls_per_ticket: [number | null, number | null]; candidates: number; build_tokens_30d: number };
   budget: ReturnType<typeof scriptsBudget> | null;
   scripts: PageScript[];
   candidates: PageCandidate[];
+  jobs: PageJob[]; // the scripter's open jobs and its last JOBS_RECENT finished ones, newest first
   decisions: { id: number; script: string; verdict: string; why: string | null; at: string; ask: PageAsk }[];
 };
 
@@ -63,6 +74,37 @@ function callsPerTicket(db: Database, now: number): [number | null, number | nul
   return [at(now - 30 * DAY, now + 1), at(now - 60 * DAY, now - 30 * DAY)];
 }
 
+const noCost = (): JobCost => ({ input: 0, output: 0, usd: null, runs: 0 });
+// What each script cost to build and to fix, from its jobs (all time), keyed "scope/name". tokens count every job (a failed one spent them too); runs counts the jobs that finished (done).
+function jobCosts(db: Database): Map<string, { build: JobCost; fix: JobCost }> {
+  const out = new Map<string, { build: JobCost; fix: JobCost }>();
+  try {
+    for (const r of db.query("SELECT kind, name, scope, SUM(tokens_in) AS i, SUM(tokens_out) AS o, SUM(usd) AS u, SUM(status = 'done') AS n FROM script_jobs GROUP BY kind, name, scope").all() as { kind: "build" | "fix"; name: string; scope: string; i: number; o: number; u: number | null; n: number }[]) {
+      const e = out.get(`${r.scope}/${r.name}`) ?? out.set(`${r.scope}/${r.name}`, { build: noCost(), fix: noCost() }).get(`${r.scope}/${r.name}`)!;
+      e[r.kind] = { input: r.i ?? 0, output: r.o ?? 0, usd: r.u, runs: r.n ?? 0 };
+    }
+  } catch { /* an old database */ }
+  return out;
+}
+
+// The open jobs and the last JOBS_RECENT finished ones, newest first.
+function pageJobs(db: Database): PageJob[] {
+  try {
+    const cols = "id, kind, name, scope, status, why, tokens_in, tokens_out, usd, runs, started_at, done_at, result";
+    const open = db.query(`SELECT ${cols} FROM script_jobs WHERE status IN ('queued', 'running', 'held') ORDER BY id DESC`).all() as PageJob[];
+    const done = db.query(`SELECT ${cols} FROM script_jobs WHERE status IN ('done', 'failed') ORDER BY id DESC LIMIT ?`).all(JOBS_RECENT) as PageJob[];
+    return [...open, ...done];
+  } catch { return []; } // an old database
+}
+
+// Tokens the scripter spent on writing new scripts in the 30 days to `now`.
+function buildTokens30d(db: Database, now: number): number {
+  try {
+    const r = db.query("SELECT SUM(r.tokens_in + r.tokens_out) AS n FROM script_job_runs r JOIN script_jobs j ON j.id = r.job WHERE j.kind = 'build' AND r.at >= ?").get(new Date(now - 30 * DAY).toISOString()) as { n: number | null };
+    return r.n ?? 0;
+  } catch { return 0; }
+}
+
 export function scriptsPage(db: Database, o: { repo?: string | null; now?: string; home?: string } = {}): ScriptsPage {
   const nowIso = o.now ?? new Date().toISOString();
   const now = Date.parse(nowIso);
@@ -76,6 +118,7 @@ export function scriptsPage(db: Database, o: { repo?: string | null; now?: strin
   for (const r of runs) for (const c of r) { const k = shape(c.tool, c.input), b = bytes.get(k) ?? bytes.set(k, { n: 0, sum: 0 }).get(k)!; b.n++; b.sum += c.output_bytes; }
   const avg = (label: string) => { const b = bytes.get(label); return b ? kb(b.sum / b.n) : null; };
 
+  const costs = jobCosts(db);
   const state = db.query("SELECT state, trial_at, request, updated_at FROM script_state WHERE script = ? AND scope = ?");
   const decided = db.query("SELECT verdict, why, at, ask FROM script_decisions WHERE script = ? ORDER BY id");
   const scripts = listScripts({ ...where, all: true }).map((s): PageScript => {
@@ -98,6 +141,8 @@ export function scriptsPage(db: Database, o: { repo?: string | null; now?: strin
       history: { trial_at: row?.trial_at ?? null, request: row?.request ?? null, state_at: row?.updated_at ?? null, decisions, events },
       source, source_cut: Math.max(0, Buffer.byteLength(text) - Buffer.byteLength(source)),
       recent_runs: scriptRuns(db, s.name, 10),
+      cost: ((c) => ({ ...c, total_tokens: c.build.input + c.build.output + c.fix.input + c.fix.output }))(costs.get(`${s.scope}/${s.name}`) ?? { build: noCost(), fix: noCost() }),
+      params: s.params == null ? null : parseParams(s.params), output: s.output ?? null,
     };
   });
 
@@ -122,8 +167,8 @@ export function scriptsPage(db: Database, o: { repo?: string | null; now?: strin
   return {
     at: nowIso,
     auto_create: scriptsConfig(o.repo ? readFactory(o.repo) : undefined, readAccount()).auto_create,
-    totals: { scripts_in_use: t.scripts_in_use, calls_saved: t.calls_saved, output_saved_kb: t.output_saved_kb, runs: t.runs, misses: t.misses, calls_per_ticket: callsPerTicket(db, now), candidates: candidates.filter((c) => !c.dependent).length },
+    totals: { scripts_in_use: t.scripts_in_use, calls_saved: t.calls_saved, output_saved_kb: t.output_saved_kb, runs: t.runs, misses: t.misses, calls_per_ticket: callsPerTicket(db, now), candidates: candidates.filter((c) => !c.dependent).length, build_tokens_30d: buildTokens30d(db, now) },
     budget: o.repo ? scriptsBudget(db, o.repo, new Date(nowIso)) : null,
-    scripts, candidates, decisions,
+    scripts, candidates, jobs: pageJobs(db), decisions,
   };
 }

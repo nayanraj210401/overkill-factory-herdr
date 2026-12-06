@@ -1,14 +1,14 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, readTextFile, watchFolder, checking, run } from "herdr";
-import { validateScriptsPage, headerTiles, budgetView, autoCreateLine, libraryGroups, libraryOrder, detailView, candidateRows, decisionRows, changeAsk, scriptKey } from "./lib/scripts.js";
+import { validateScriptsPage, headerTiles, budgetView, autoCreateLine, libraryGroups, libraryOrder, detailView, candidateRows, decisionRows, jobRows, SCRIPTER_NOTE, changeAsk, scriptKey } from "./lib/scripts.js";
 import { parseDoc } from "./lib/combine.js";
 import { root, ask } from "./lib/store.js";
 import { STACK } from "./lib/pages.js";
 import { keyAction } from "./lib/keys.js";
 import SAMPLE from "./lib/sample-scripts.js"; // written by scripts/sync.sh from fixtures/
 
-const TABS = ["Library", "Candidates", "Decisions"];
+const TABS = ["Library", "Candidates", "Decisions", "Scripter"];
 const SUBS = ["Overview", "Source", "Runs"];
 const BAR = 64; // the 30-day chart's height
 
@@ -76,7 +76,7 @@ export default class FactoryScripts extends View {
       .child(h_flex().gap(16).flex_wrap().text_size(12).text_color(t.muted)
         .children(b.segments.map((s) => h_flex().gap(6).items_center().child(div().w(10).h(10).rounded(2).bg(colors[s.tone] ?? t.accent)).child(`${s.label} ${s.tokens >= 1000 ? `${Math.round(s.tokens / 1000)}k` : s.tokens}`)))
         .child(`${b.left} · ${b.resets}`))
-      .child(div().text_size(12).text_color(t.dim).child("The scripts budget pays for the maintainer writing, fixing and checking scripts. The learner spends it greedily on the scripts that save the most per token; when it runs out or the learner can't decide, it asks you through Overwatch."))
+      .child(div().text_size(12).text_color(t.dim).child("The scripts budget is spent by the scripter, which writes and fixes scripts; every token it uses is here. The learner spends it greedily on the scripts that save the most per token; when it runs out or the learner can't decide, it asks you through Overwatch."))
       .child(div().text_size(12).text_color(t.muted).child(autoCreateLine(auto)));
   }
 
@@ -87,11 +87,11 @@ export default class FactoryScripts extends View {
     const order = doc ? libraryOrder(doc.scripts) : [];
     if (!order.includes(this.sel)) this.sel = order[0] ?? null;
     const script = doc?.scripts.find((s) => scriptKey(s) === this.sel);
-    const counts = { Library: doc ? doc.scripts.filter((s) => s.state !== "archived").length : "", Candidates: doc?.candidates.length ?? "", Decisions: doc?.decisions.length ?? "" };
+    const counts = { Library: doc ? doc.scripts.filter((s) => s.state !== "archived").length : "", Candidates: doc?.candidates.length ?? "", Decisions: doc?.decisions.length ?? "", Scripter: doc ? doc.jobs.filter((j) => ["queued", "running", "held"].includes(j.status)).length || "" : "" };
     const page = v_flex().id("root").track_focus(this.pageHandle).size_full().p(16).gap(12).text_size(13).bg(t.background).overflow_y_scroll()
       .on_mouse_down("left", () => { if (!this.pageHandle.is_focused()) this.pageHandle.focus(); })
       .on_key_down((e, cx) => {
-        const digit = ["1", "2", "3"].indexOf(e.key);
+        const digit = ["1", "2", "3", "4"].indexOf(e.key);
         const a = keyAction(e);
         const mod = e.modifiers ?? {};
         if (digit >= 0 && !mod.platform && !mod.control && !mod.alt) this.tab = TABS[digit];
@@ -102,10 +102,11 @@ export default class FactoryScripts extends View {
         cx.notify();
       })
       .child(h_flex().gap(8).items_center().children(TABS.map((x, i) => this.chip(t, `tab-${x}`, `${x}${counts[x] !== "" ? ` ${counts[x]}` : ""}`, x === this.tab, (_e, cx) => { this.tab = x; this.pageHandle.focus(); cx.notify(); })))
-        .child(div().flex_1()).child(div().text_size(12).text_color(t.dim).child("1–3 tabs · j/k select")));
+        .child(div().flex_1()).child(div().text_size(12).text_color(t.dim).child("1–4 tabs · j/k select")));
     if (!doc) return page.child(div().text_color(t.muted).child(this.error ?? "Loading…"));
     page.child(this.tiles(t, headerTiles(doc.totals))).child(this.budget(t, budgetView(doc.budget), doc.auto_create));
     if (this.tab === "Candidates") return page.child(this.candidates(t, candidateRows(doc.candidates)));
+    if (this.tab === "Scripter") return page.child(this.scripter(t, jobRows(doc.jobs)));
     if (this.tab === "Decisions") return page.child(this.decisions(t, decisionRows(doc.decisions)));
     return page.child(h_flex().gap(12).items_start()
       .child(this.list(t, lib))
@@ -160,6 +161,18 @@ export default class FactoryScripts extends View {
             .child(h_flex().gap(6).items_center().child(div().w(10).h(10).rounded(2).bg(t.blocked).opacity(0.6)).child("made the calls by hand instead")))
           .child(div().text_size(12).text_color(t.muted).child(d.adoption.text))
           .child(h_flex().h(6).rounded(3).bg(t.hover).overflow_hidden().child(div().h(6).w(`${((d.adoption.value ?? 0) * 100).toFixed(0)}%`).bg(t.done)))).flex_1()),
+      h_flex().gap(10).items_start()
+        .child(this.card(t, "Function", null, d.fn
+          ? v_flex().gap(6)
+            .child(mono(div().text_size(12).text_color(t.accent).child(d.fn.signature)))
+            .children(d.fn.params.map((p) => h_flex().gap(8).text_size(12).child(mono(div().w(110).flex_none().text_color(t.foreground).child(p.name))).child(div().flex_1().min_w(0).text_color(t.muted).child(p.meaning))))
+            .when(d.fn.none, (el) => el.child(div().text_size(12).text_color(t.dim).child("No parameters.")))
+          : div().text_color(t.dim).child("No params or output in its header.")).flex_1())
+        .child(this.card(t, "Cost", "paid from budget.scripts", v_flex().gap(4)
+          .children(d.cost.lines.map((l) => div().text_color(t.muted).child(l)))
+          .when(Boolean(d.cost.empty), (el) => el.child(div().text_color(t.dim).child(d.cost.empty)))
+          .when(Boolean(d.cost.total), (el) => el.child(div().font_semibold().text_color(t.foreground).child(d.cost.total)))
+          .when(Boolean(d.cost.payback), (el) => el.child(div().text_size(12).text_color(t.dim).child(d.cost.payback)))).flex_1()),
       this.card(t, "In the agent's brief", d.briefNote || null, d.brief.length ? mono(v_flex().gap(2).text_size(12).text_color(t.muted).children(d.brief.map((l) => div().child(l)))) : div().text_color(t.dim).child(d.briefNote)),
       this.card(t, "History", null, d.history.length ? v_flex().gap(4).children(d.history.map((h) => h_flex().gap(12).text_size(12)
         .child(div().w(80).flex_none().text_color(t.dim).child(h.at)).child(div().flex_1().min_w(0).text_color(t.muted).child(h.text)))) : div().text_color(t.dim).child("Nothing recorded yet.")),
@@ -188,6 +201,19 @@ export default class FactoryScripts extends View {
         .when(Boolean(c.note), (el) => el.child(div().text_color(t.muted).child(c.note)))
         .child(h_flex().gap(12).items_center().text_size(12).text_color(t.dim).child(c.meta).child(c.request).child(div().flex_1())
           .when(!!c.button, (el) => el.child(this.button(t, `cand-${i}`, c.button.label, null, (_e, cx) => { ask(c.button.ask); cx.stop_propagation(); }, true)))))) : [div().text_color(t.muted).child("No repeated run waits for a script.")]);
+  }
+
+  scripter(t, rows) {
+    const color = (tone) => (tone === "good" ? t.done : tone === "warn" ? t.blocked : tone === "ask" ? t.accent : t.foreground);
+    return v_flex().gap(10)
+      .child(div().text_size(12).text_color(t.dim).child(SCRIPTER_NOTE))
+      .child(this.card(t, "Scripter jobs", rows.length ? `${rows.length}` : null, rows.length ? v_flex().gap(10).children(rows.map((r) => h_flex().gap(12).items_start()
+        .child(div().w(70).flex_none().font_semibold().text_color(color(r.tone)).child(r.status))
+        .child(div().w(50).flex_none().text_color(t.muted).child(r.kind))
+        .child(div().w(140).flex_none().truncate().text_color(t.foreground).child(r.name))
+        .child(v_flex().flex_1().min_w(0).gap(2).child(div().text_size(12).text_color(t.dim).child(`${r.spend}${r.when ? ` · ${r.when}` : ""}`)).when(Boolean(r.line), (el) => el.child(div().text_color(r.status === "failed" ? t.blocked : t.muted).child(r.line))))
+        .child(h_flex().gap(6).flex_none().children(r.buttons.map((b) => this.button(t, `job-${r.id}-${b.id}`, b.label, null, (_e, cx) => { ask(b.ask); cx.stop_propagation(); }, b.id === "run"))))))
+        : div().text_color(t.muted).child("The scripter has no jobs. The learner queues one when it decides to build or fix a script.")));
   }
 
   decisions(t, rows) {
