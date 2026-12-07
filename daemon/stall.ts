@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite";
 import { listRepos } from "./db.ts";
 import { endSessions, journal } from "./journal.ts";
 import { leadConfig, leadDrives, isIdle } from "./lead.ts";
+import { recoveryConfig } from "./recover.ts";
 import { liveTerminals } from "./live.ts";
 import { advance, loadBlueprint, restartStage, type Run } from "./runner.ts";
 
@@ -82,4 +83,30 @@ export function recoverTick(db: Database, o: O) {
     db.query("UPDATE tickets SET state = 'running', needs_kind = NULL, needs_text = NULL, retries = 0, updated_at = ? WHERE id = ?").run(o.now, t.id);
     o.start(t.id, stageOf(t));
   }
+}
+
+// The pr stage's agent is done and the daemon opens the PR each tick. A failure there (gh refused, no
+// push) used to be logged and retried forever, with the ticket reading "working". Now each failure is
+// recorded; a branch with no commits parks at once, and any other failure parks after
+// recovery.max_attempts tries, spaced ticket_lead.idle_minutes apart. The reason carries gh's own text.
+export const NO_COMMITS = /No commits between/i;
+
+export function prRetryWait(db: Database, o: { id: number; repo: string; now: string }) {
+  const last = db.query("SELECT at FROM ticket_events WHERE ticket = ? AND kind = 'pr-failed' ORDER BY id DESC LIMIT 1").get(o.id) as { at: string } | null;
+  return !!last && Date.parse(o.now) - Date.parse(last.at) < leadConfig(o.repo).idle_minutes * 60_000;
+}
+
+export function prFailed(db: Database, o: { id: number; repo: string; error: string; now: string }) {
+  const t = db.query("SELECT state, stage FROM tickets WHERE id = ?").get(o.id) as { state: string; stage: string } | null;
+  if (!t || t.state !== "running") return;
+  const text = o.error.replace(/^gh pr create failed:\s*/, "").trim().split("\n").filter(Boolean).slice(0, 2).join(" ").slice(0, 300);
+  const max = recoveryConfig(o.repo).max_attempts;
+  const n = (db.query("SELECT COUNT(*) AS n FROM ticket_events WHERE ticket = ? AND kind = 'pr-failed' AND at >= COALESCE((SELECT MAX(at) FROM decisions WHERE ticket = ? AND who = 'you'), '')").get(o.id, o.id) as { n: number }).n + 1;
+  const empty = NO_COMMITS.test(o.error);
+  const why = empty ? `No changes to open a PR for (${text})` : n >= max ? `Gave up opening the PR after ${n} tries (${text})` : null;
+  journal(db, { ticket: o.id, kind: "pr-failed", text: `PR creation failed (try ${n} of ${max}): ${text}`, ref: "stage:pr", at: o.now, who: "daemon" });
+  if (!why) { db.query("UPDATE tickets SET detail = ?, updated_at = ? WHERE id = ?").run(`PR creation failed (try ${n} of ${max}): ${text}`, o.now, o.id); return; }
+  db.query("UPDATE tickets SET state = 'parked', needs_kind = 'parked', needs_text = ?, updated_at = ? WHERE id = ?").run(`${why}. Next: factory talk ${o.id}`, o.now, o.id);
+  db.query("UPDATE stages SET ended_at = ? WHERE ticket = ? AND ended_at IS NULL").run(o.now, o.id);
+  journal(db, { ticket: o.id, kind: "parked", text: `parked at ${t.stage}: ${why}`, at: o.now, who: "daemon" });
 }
