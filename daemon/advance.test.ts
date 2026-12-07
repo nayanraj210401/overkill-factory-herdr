@@ -186,3 +186,44 @@ test("a stage-done from an agent whose stage is over leaves the ticket's new sta
   expect(r).toMatchObject({ waiting: true, why: expect.stringContaining("nonesuch is already done") });
   expect(db.query("SELECT stage FROM ticket_lead WHERE id = 7").get()).toEqual(before);
 });
+
+// A ticket at the pr stage whose writer is gone, PR.md written; `gh pr create` answers `ghSays`.
+function stuckAtPr(ghSays: string) {
+  const s = setup();
+  const origin = mkdtempSync(join(tmpdir(), "origin-"));
+  sh(["git", "init", "-q", "--bare", origin]);
+  const wt = (s.db.query("SELECT worktree FROM ticket_lead WHERE id = 7").get() as any).worktree;
+  sh(["git", "-C", wt, "remote", "add", "origin", origin]);
+  s.step(); s.step(); s.evidence("C1", "PASS"); s.step(); s.verdict("holdout", "PASS"); s.step(); s.verdict("review", "PASS"); s.step(); // → pr's writer
+  writeFileSync(join(s.dir, "tickets/7/PR.md"), "Does the thing.\n\n**What changed:** x.\n**Why:** y.\n**How it was verified:** z.\n**Risk:** low.\n");
+  s.db.query("UPDATE sessions SET ended_at = '2026-11-21T10:00:00Z' WHERE ended_at IS NULL").run();
+  s.db.query("UPDATE evidence SET at = '2099-01-01T00:00:00Z'").run(); // newer than the branch's last commit
+  const p = { dir: s.dir, db: join(s.dir, "factory.db"), status: join(s.dir, "status.json") };
+  const hc: Run = (argv, cwd) => argv[0] === "gh" ? (argv[2] === "create" ? { code: 1, out: ghSays } : { code: 0, out: "" }) : argv[0] === "hc" ? { code: 0, out: argv[1] === "get" ? '{"exit_code":0}' : "" } : sh(argv, cwd);
+  const tick = () => { const logs: string[] = []; watchSessions(s.db, p, hc, (l) => logs.push(l)); return logs; };
+  const stored = () => s.db.query("SELECT state, stage, needs_kind, needs_text FROM ticket_lead WHERE id = 7").get() as any;
+  return { ...s, tick, stored };
+}
+
+test("a pr stage that can't open its PR because the branch has no commits parks, with that reason", () => {
+  const { tick, stored } = stuckAtPr("pull request create failed: No commits between develop and factory/7-hey");
+  expect(stored()).toMatchObject({ state: "running", stage: "pr" });
+  tick();
+  expect(stored()).toMatchObject({ state: "parked", needs_kind: "parked", stage: "pr" });
+  expect(stored().needs_text).toStartWith("No changes to open a PR for");
+  expect(stored().needs_text).toContain("No commits between");
+});
+
+test("a pr stage whose PR keeps failing otherwise retries each idle_minutes, then parks with gh's text", () => {
+  const { tick, stored, db } = stuckAtPr("HTTP 502 bad gateway");
+  tick();
+  expect(stored()).toMatchObject({ state: "running", stage: "pr" });
+  expect((db.query("SELECT detail FROM tickets WHERE id = 7").get() as any).detail).toContain("502");
+  tick(); // too soon: not tried again
+  expect(db.query("SELECT COUNT(*) AS n FROM ticket_events WHERE kind = 'pr-failed'").get()).toEqual({ n: 1 });
+  db.query("UPDATE ticket_events SET at = '2026-11-21T10:00:00Z' WHERE kind = 'pr-failed'").run();
+  tick();
+  expect(stored()).toMatchObject({ state: "parked", needs_kind: "parked" });
+  expect(stored().needs_text).toStartWith("Gave up opening the PR after 2 tries");
+  expect(stored().needs_text).toContain("502");
+});

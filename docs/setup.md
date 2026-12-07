@@ -92,6 +92,10 @@ ticket_lead:
 
 Or flip `enabled` from the Settings page (⌘9, Global scope, **Ticket leads**), or run `factory config set ticket_lead.enabled on|off`. It edits that one line in place and keeps your comments. `factory config get ticket_lead` shows the effective values. The other three keys are edited in Settings, repo scope (Files tab, ⌘O) or by hand; `factory validate` checks all four.
 
+## When the PR can't be opened
+
+At the `pr` stage the daemon opens the PR once the writer is done. If `gh` refuses, the ticket shows the failure and the daemon tries again every `ticket_lead.idle_minutes`. After `recovery.max_attempts` failures (default 2) the ticket parks under "Waiting on you" with gh's own text. A branch with no commits ("No commits between ...") parks at once with "No changes to open a PR for". `factory talk <id>` picks it up from there.
+
 ## Database
 
 The factory's store is one SQLite file per factory, `~/.factory/<factory>/factory.db` (WAL mode, a 30 s busy timeout, and the write lock taken up front so concurrent writers queue instead of failing with "database is locked"). There is no PostgreSQL backend and no setting for one. Postgres is only a possible later step for a shared team server (docs/plan.md, Dependencies).

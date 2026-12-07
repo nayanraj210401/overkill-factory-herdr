@@ -65,7 +65,7 @@ import { writeRuns } from "./runs.ts";
 import { validateMetrics } from "../lib/metrics.js";
 import { learningMetrics, type LearningMetrics } from "./experiments.ts";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { recoverTick } from "./stall.ts";
+import { prFailed, prRetryWait, recoverTick } from "./stall.ts";
 import { writeBlueprints } from "./blueprints.ts";
 import { draftSource, dryRun as replayDraft, dryRunMarkdown, loadDraft } from "./dryrun.ts";
 import { liveOverwatch, overwatch } from "./overwatch.ts";
@@ -1737,6 +1737,7 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
   // Where the lead drives, its agents push and open PRs themselves: no PR is opened here.
   if (!leadDrives(repoDir)) for (const { id } of db.query(`SELECT id FROM tickets t WHERE state = 'running' AND stage = 'pr' AND location != 'cloud' AND resume_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.ticket = t.id AND s.ended_at IS NULL)`).all() as { id: number }[]) {
+    if (prRetryWait(db, { id, repo: repoDir, now: new Date().toISOString() })) continue; // a failed PR is tried again every idle_minutes
     try {
       let r: any;
       change(db, () => { r = tryPr(db, { dir: p.dir, repo: repoDir, id, run }); });
@@ -1749,6 +1750,7 @@ export function watchSessions(db: Database, p: ReturnType<typeof paths>, run = s
       }
     } catch (e) {
       log(`factory: #${id}: ${(e as Error).message}`);
+      change(db, () => prFailed(db, { id, repo: repoDir, error: (e as Error).message, now: new Date().toISOString() })); // the failed try's own rows rolled back; this one is kept
     }
   }
   // Grooming answers given on issues, read at most once a minute (each is a gh call).
