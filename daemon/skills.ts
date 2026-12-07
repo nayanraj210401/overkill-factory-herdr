@@ -7,7 +7,7 @@
 // `tools:`, only those tools. A session's skills are copied into a plugin folder of its own,
 // outside the repo checkout and outside ~/.claude, and the session starts with
 // `--plugin-dir=<that folder>`, so it sees them as factory:<name>. `tools:` becomes `--tools=…`.
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -138,6 +138,44 @@ export function withAccess(argv: string[], agent: Access | null, plugin: string 
   const all = (plugin || list(agent?.skills).length) && !tools.includes("Skill") ? [...tools, "Skill"] : tools;
   const flags = [...(plugin ? [`--plugin-dir=${plugin}`] : []), ...(Array.isArray(agent?.tools) ? [`--tools=${all.join(",")}`] : [])];
   return flags.length ? [argv[0], ...flags, ...argv.slice(1)] : argv;
+}
+
+// ---- the chat's / picker ---------------------------------------------------------------
+// What a session can invoke, for the composer's `/` picker: the agent's listed skills, then the
+// native Claude Code skills a plain `claude` loads by itself (<repo>/.claude/skills/*, then
+// ~/.claude/skills/*). `name` is what you type after the slash: factory skills as factory:<name>,
+// native and plugin ones as they are.
+export type PickerSkill = { name: string; kind: "factory" | "native" | "plugin"; description: string };
+
+const DESCRIPTION_MAX = 160;
+
+// A SKILL.md's `description`, read defensively: never throws, "" when it isn't there.
+export function skillDescription(file: string): string {
+  try {
+    const m = readFileSync(file, "utf8").match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (!m) return "";
+    let d: unknown;
+    try { d = (Bun.YAML.parse(m[1]) as any)?.description; } catch { d = m[1].match(/^description:\s*(.+)$/m)?.[1]; }
+    const s = typeof d === "string" ? d.replace(/\s+/g, " ").trim() : "";
+    return s.length > DESCRIPTION_MAX ? `${s.slice(0, DESCRIPTION_MAX - 1).trimEnd()}…` : s;
+  } catch { return ""; }
+}
+
+export function pickerSkills(agent: Access | null, repos: (string | null | undefined)[]): PickerSkill[] {
+  const out: PickerSkill[] = [];
+  const seen = new Set<string>();
+  const add = (name: string, kind: PickerSkill["kind"], dir: string | null) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    out.push({ name, kind, description: dir ? skillDescription(join(dir, "SKILL.md")) : "" });
+  };
+  for (const s of list(agent?.skills)) {
+    const r = resolveSkill(repos, s);
+    if (r) add(r.kind === "factory" ? `${PLUGIN}:${s}` : s, r.kind, r.dir);
+  }
+  const roots = [...repos.filter((r): r is string => !!r).map((r) => join(r, ".claude", "skills")), join(process.env.HOME ?? homedir(), ".claude", "skills")];
+  for (const root of roots) for (const n of skillNames(root)) add(n, "native", join(root, n));
+  return out;
 }
 
 // Both at once, for a session starting: its plugin at `at` and the flags for it.
