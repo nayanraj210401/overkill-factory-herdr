@@ -9,6 +9,8 @@ import { describe, language, toc, fileLinks, parseJson, jsonRows, parseCsv } fro
 import { v2UI } from "./lib/model.js";
 import { status } from "./lib/store.js";
 import { openFile } from "./lib/fileview.js";
+import { splitMermaid } from "./lib/mermaid.js";
+import { diagram, fit } from "./lib/mermaidview.js";
 
 export const OPEN_KEY = "factory.viewer.open";
 const hash = (s) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 7).toString(36);
@@ -67,6 +69,22 @@ export default class FactoryViewers extends View {
 
   note(t, text) { return div().p(16).text_color(t.dim).child(text); }
 
+  // The markdown cut at its ```mermaid blocks: text as TextView, each diagram as its image (or, while
+  // it is drawn, or if it can't be, the block as code).
+  mdParts(t) {
+    const id = `viewers-${hash(this.shown)}`;
+    const parts = splitMermaid(this.doc.text);
+    if (parts.length === 1 && parts[0].md != null) return [TextView.markdown(id, this.doc.text)];
+    return parts.map((p, n) => {
+      if (p.md != null) return TextView.markdown(`${id}-${n}`, p.md);
+      let d = null;
+      try { d = diagram(p.mermaid, t, this.rcx); } catch { d = null; }
+      if (!d) return TextView.markdown(`${id}-${n}`, p.source);
+      const { w, h } = fit(d, 720);
+      return div().w_full().p(12).rounded(8).bg(t.surface).border_1().border_color(t.border).overflow_hidden().child(image(d.rel).w(w).h(h));
+    });
+  }
+
   markdown(t) {
     const heads = toc(this.doc.text), links = fileLinks(this.doc.text);
     const chip = (id, label, run) => div().id(id).px(8).py(2).rounded(6).text_size(12).text_color(t.accent).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(run).child(label);
@@ -75,7 +93,7 @@ export default class FactoryViewers extends View {
         .child(div().px(8).pb(6).text_size(11).text_color(t.dim).child("Contents"))
         .children(heads.length ? heads.map((h, i) => div().id(`toc-${i}`).pl(8 + (h.level - 1) * 10).py(2).truncate().text_size(12).text_color(t.muted).child(h.title)) : [div().px(8).text_size(12).text_color(t.dim).child("No headings")]))
       .child(v_flex().id("viewers-md").flex_1().min_w(0).h_full().p(16).gap(8).overflow_y_scrollbar()
-        .child(TextView.markdown(`viewers-${hash(this.shown)}`, this.doc.text))
+        .children(this.mdParts(t))
         .when(links.length > 0, (el) => el.child(v_flex().gap(2).pt(8).border_t(1).border_color(t.border)
           .child(div().text_size(11).text_color(t.dim).child("Linked files"))
           .children(links.map((l) => chip(`link-${l}`, l, () => setShared(OPEN_KEY, { path: this.resolve(l), at: Date.now() })))))));
@@ -143,6 +161,7 @@ export default class FactoryViewers extends View {
   }
 
   render(cx) {
+    this.rcx = cx; // valid for this render only: a diagram starts its file task with it
     const t = theme();
     if (!v2UI(status())) return div();
     this.load(cx);

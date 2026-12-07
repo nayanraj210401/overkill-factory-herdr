@@ -32,6 +32,7 @@ import { cliCommand } from "../lib/actions.js";
 import CLI from "../lib/cli.js"; // written by scripts/sync.sh
 import { root, showFile } from "../lib/store.js";
 import { linkFiles, linkTarget, filePath } from "../lib/chatlinks.js";
+import { diagram, fit } from "../lib/mermaidview.js";
 
 const ASK_FIRST = "Answer the question above first.";
 const CACHE = "data/factory-chat";
@@ -554,6 +555,20 @@ export class ChatView extends View {
     else if (/^https?:\/\//.test(url)) openFile(url);
   }
 
+  // A ```mermaid block drawn as the diagram, or null (still drawing, too big, or pele can't read it):
+  // the caller then shows the code. Never throws.
+  diagram(code, t) {
+    try {
+      const d = diagram(code, t, this.rcx);
+      if (!d) return null;
+      const { w, h } = fit(d, Math.min(WIDTH, this.width - 36) - 24);
+      return div().w_full().p(12).rounded(8).bg(t.surface).border_1().border_color(t.border).overflow_hidden()
+        .child(image(d.rel).w(w).h(h));
+    } catch {
+      return null;
+    }
+  }
+
   // A reply: its markdown, each code block on its own with a Copy button.
   reply(e, t) {
     const parts = splitCode(e.text ?? "");
@@ -562,6 +577,9 @@ export class ChatView extends View {
       if (p.md != null) return div().w_full().child(this.markdown(`${e.key}-${n}`, p.md));
       const id = `${e.key}-${n}`;
       const done = this.copied === id;
+      const drawn = p.lang === "mermaid" ? this.diagram(p.code, t) : null;
+      if (drawn) return div().w_full().relative().child(drawn)
+        .child(h_flex().absolute().top(6).right(6).child(this.tinyButton(`copy-${id}`, done ? "check" : "copy", done ? "Copied" : "Copy diagram source", (_e, cx) => this.copyOut(p.code, id, cx), t)));
       return div().w_full().relative()
         .child(this.markdown(id, `${p.fence}\n${p.code}\n${p.fence}`))
         .child(h_flex().absolute().top(6).right(6).gap(4).items_center()
@@ -958,6 +976,7 @@ export class ChatView extends View {
   }
 
   render(cx) {
+    this.rcx = cx; // valid for this render only: a diagram starts its file task with it
     const t = theme();
     const { sessions, session, target } = this.view();
     this.follow(cx);
