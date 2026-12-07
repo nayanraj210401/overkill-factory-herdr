@@ -26,7 +26,9 @@ for dir in mods/factory-*/; do
   # Copies, not symlinks: Herdr refuses imports that resolve outside the mod folder.
   rsync -a --delete --exclude jsconfig.json --exclude '*.d.ts' --exclude lib/ --exclude previews/ "$dir" "$home/mods/$name/"
   mkdir -p "$home/mods/$name/lib"
-  cp lib/*.js "$home/mods/$name/lib/"
+  # pele.js (the vendored Mermaid renderer, 700 KB) goes only to the mods that draw diagrams.
+  rsync -a --exclude pele.js --include '*.js' --exclude '*' lib/ "$home/mods/$name/lib/"
+  case "$name" in factory-chat|factory-ticket|factory-viewers) cp lib/pele.js "$home/mods/$name/lib/" ;; *) rm -f "$home/mods/$name/lib/pele.js" ;; esac
   printf 'export default %s;\n' "$(cat fixtures/acme-api/status.json)" > "$home/mods/$name/lib/sample.js"
   printf 'export default %s;\n' "$(cat fixtures/acme-api/reviews.json)" > "$home/mods/$name/lib/sample-reviews.js"
   printf 'export default %s;\n' "$(cat fixtures/acme-api/prs.json)" > "$home/mods/$name/lib/sample-prs.js"
