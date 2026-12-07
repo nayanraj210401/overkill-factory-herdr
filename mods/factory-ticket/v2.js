@@ -793,8 +793,8 @@ export class TicketV2 {
       .child(hbtn("dock-toggle", "Dock", null, (_e, cx) => { this.dock.open = !this.dock.open; cx.notify(); }, this.dock.open))
       .child(hbtn("panel-toggle", "Run panel", PANEL_HINT, (_e, cx) => { setShared(PANEL_KEY, !open); cx.notify(); }, open));
     const headEl = v_flex().id("ticket-head").flex_none().gap(8).px(20).pt(12).pb(10).border_b(1).border_color(t.border)
-      .child(div().id("title-text").max_h(46).overflow_hidden().text_size(16).font_semibold().text_color(t.foreground)
-        .child(h_flex().flex_wrap().gap(6).child(div().text_color(t.dim).child(`#${ticket.id}`)).child(div().child(ticket.title))))
+      .child(div().id("title-text").min_w_0().text_size(16).font_semibold().text_color(t.foreground)
+        .child(h_flex().items_start().gap(6).child(div().flex_none().text_color(t.dim).child(`#${ticket.id}`)).child(div().id("title-full").flex_1().min_w_0().tooltip(ticket.title).child(ticket.title))))
       .child(h_flex().id("chips").gap(6).flex_wrap().items_center()
         .children([...chips(ticket, s.factory.repo, files, now).flatMap((x) => (x.id === "blueprint" && bsv ? [x, bsChip(bsv)] : [x])), ...(repoBadge(s, ticket) ? [{ id: "repos", label: "repos", value: repoBadge(s, ticket) }] : [])].map(chipEl))
         .when(links.length > 0, (el) => el.children(links.map((l) => div().id(`shared-${l.file}`)
