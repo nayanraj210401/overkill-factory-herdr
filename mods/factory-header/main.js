@@ -25,10 +25,10 @@ export default class FactoryHeader extends View {
     const s = status();
     const name = s?.factory.name ?? "factory";
     const ticket = p.id === "ticket" && s ? currentTicket(s.tickets, pickedTicket()) : null;
+    const title = ticket ? `#${ticket.id} ${ticket.title}` : p.title;
     return h_flex().size_full().px(16).gap(6).items_center().bg(t.canvas).border_b(1).border_color(t.border).text_size(14)
-      .child(div().text_color(t.muted).child(`${name} ›`))
-      .child(div().font_semibold().text_color(t.foreground).child(ticket ? `#${ticket.id} ${ticket.title}` : p.title))
-      .child(div().flex_1())
-      .child(div().text_size(12).text_color(t.dim).child(`${keyRange()} pages · ⌘⇧F back to Herdr`));
+      .child(div().flex_none().text_color(t.muted).child(`${name} ›`))
+      .child(div().id("crumb-title").flex_1().min_w_0().truncate().font_semibold().text_color(t.foreground).tooltip(title).child(title))
+      .child(div().flex_none().text_size(12).text_color(t.dim).child(`${keyRange()} pages · ⌘⇧F back to Herdr`));
   }
 }

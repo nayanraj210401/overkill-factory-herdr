@@ -25,8 +25,8 @@ export const reviewBar = (t, b, w, h) => {
 // ── header ──────────────────────────────────────────────────────────────
 export function headTitle(c) {
   const x = reviewTitle(c.ticket, c.pr);
-  return div().id("title-text").max_h(46).overflow_hidden().text_size(16).font_semibold().text_color(c.t.foreground)
-    .child(h_flex().flex_wrap().gap(6).child(div().text_color(c.t.dim).child(x.id)).child(div().child(x.text)));
+  return div().id("title-text").min_w_0().text_size(16).font_semibold().text_color(c.t.foreground)
+    .child(h_flex().items_start().gap(6).child(div().flex_none().text_color(c.t.dim).child(x.id)).child(div().id("title-full").flex_1().min_w_0().tooltip(x.text).child(x.text)));
 }
 
 export function headChips(c, openBudget) {

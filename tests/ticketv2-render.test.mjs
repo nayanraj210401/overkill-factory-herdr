@@ -268,3 +268,13 @@ test("budget: spent and parked by it, Your move is the budget card (raise is dis
   assert.match(words, /Close, keep the commits/);
   assert.match(words, /Out of budget/);
 });
+
+test("a very long title wraps in the heading (no fixed height, no clip) and carries the full text as a tooltip", () => {
+  const long = "Bug: tickets ask the person too many questions and keep proposing to split implementation. ".repeat(3).trim();
+  const { all } = draw(t(412, { title: long }));
+  const head = all.find(({ n }) => n.calls.id?.[0] === "title-text").n;
+  assert.ok(!head.calls.max_h && !head.calls.overflow_hidden, "the heading has no fixed height or clip");
+  const full = all.find(({ n }) => n.calls.id?.[0] === "title-full").n;
+  assert.ok(full.calls.flex_1 && full.calls.min_w_0, "the title shrinks to the row and wraps");
+  assert.equal(full.calls.tooltip?.[0], long);
+});
