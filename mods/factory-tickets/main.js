@@ -2,7 +2,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, setShared, shared, checking, notify, layout, exec, spaces, nextCommand } from "herdr";
 import { repoBadge, warnMark, v2UI, v2Sidebar, factoryRepos } from "./lib/model.js";
-import { GLYPH, sidebarView, elapsed, tickMs, rowTitle, threadTarget, chatUnread, seenNext, railView } from "./lib/sidebar.js";
+import { GLYPH, sidebarView, elapsed, tickMs, rowTitle, threadTarget, chatUnread, seenNext, switcherView } from "./lib/sidebar.js";
 import { scopeStatus, repoChoices } from "./lib/scope.js";
 import { RowMenu } from "./lib/rowmenu.js";
 import { STACK, activePage } from "./lib/pages.js";
@@ -13,6 +13,7 @@ import { status, liveAgents, draft, openDraft, pickTicket, pickedTicket, act, al
 
 const FOLD = "factory.sidebar.settled"; // Settled unfolded: this viewer's choice, kept in shared.json
 const FOLD_WORK = "factory.sidebar.working"; // Working folded (v2 sidebar): the same, off by default
+const SWITCH = "factory.sidebar.switcher"; // the factory switcher unfolded: this viewer's choice
 const LIST_ASK = "factory.list-ask"; // what the Tickets page should show when it opens (factory-list reads it)
 const SEEN = "factory.chat.seen"; // the chat-unread marker: each row's transcript size when this viewer last saw it
 
@@ -51,7 +52,7 @@ export default class FactoryTickets extends View {
         const rows = factoryRows();
         const n = Number(k.replace("rail-", ""));
         const it = k === "rail-all" ? { all: true } : n >= 1 && n <= 9 ? rows[n - 1] : null;
-        if (it) pickRail(it);
+        if (it) { pickRail(it); setShared(SWITCH, null); }
         cx.notify();
       }
     });
@@ -161,7 +162,7 @@ export default class FactoryTickets extends View {
     if (!s) return div().size_full().bg(t.chrome);
     const now = Date.now();
     const every = allFactories();
-    const rail = railView(factoryRows(), every, shared(PICK_KEY), s, spaces().find((x) => x.active)?.branch ?? null);
+    const rail = switcherView(factoryRows(), every, shared(PICK_KEY), s, spaces().find((x) => x.active)?.branch ?? null);
     const repo = repoFilter();
     const scope = scopeStatus({ all: rail.all.on, s, every, repo });
     const v = sidebarView(scope, liveAgents(), now, v2UI(s) && draft() ? draftRow() : null);
@@ -182,20 +183,6 @@ export default class FactoryTickets extends View {
       .on_click(() => openList({ search: true }))
       .child(svg("mods/workspace-chrome/search.svg").size(13).flex_none())
       .child(div().flex_1().min_w_0().truncate().child("Search tickets"));
-    // The All factories glyph: four squares.
-    const sq = (c) => div().size(6).rounded(1.5).bg(c);
-    const grid = (c) => v_flex().gap(2).child(h_flex().gap(2).child(sq(c)).child(sq(c))).child(h_flex().gap(2).child(sq(c)).child(sq(c)));
-    // The rail's icons: a square avatar (initials on the repo's hue), its waiting count and daemon dot.
-    const icon = (id, it, face) => div().id(id).relative().size(34).flex_none().rounded(9).cursor_pointer().flex().items_center().justify_center()
-      .when(it.on, (el) => el.border_2().border_color(t.accent)).tooltip(it.tip).on_click(() => pickRail(it)).child(face)
-      .when(it.waiting > 0, (el) => el.child(div().absolute().top(-5).right(-6).px(5).rounded(8).bg(t.blocked).text_size(9.5).font_semibold().text_color(t.background).child(String(it.waiting))));
-    const railEl = v_flex().id("rail").w(56).h_full().flex_none().py(12).gap(8).items_center().overflow_y_scroll().border_r(1).border_color(t.border).bg(t.raised)
-      .child(icon("rail-all", rail.all, div().size_full().rounded(9).bg(t.foreground).flex().items_center().justify_center().child(grid(t.background))))
-      .child(div().w(24).h(1).bg(t.border))
-      .children(rail.items.map((it) => icon(`rail-${it.name}`, it, div().size_full().rounded(9).bg(it.color).flex().items_center().justify_center().text_size(12.5).font_semibold().text_color("#ffffff").child(it.initials))
-        .child(div().absolute().bottom(-3).right(-3).size(9).rounded_full().border_2().border_color(t.raised).bg(it.daemon ? t.done : t.dim))))
-      .child(div().id("rail-add").size(34).flex_none().rounded(9).border_1().border_dashed().border_color(t.border).cursor_pointer().flex().items_center().justify_center().text_color(t.dim)
-        .hover((st) => st.bg(t.hover)).tooltip("Switch or add a factory (⌘K)").on_click(openPicker).child("+"));
     // A factory with more than one repo: one repo filter under its name; it drives this list, Tickets and Settings' repo scope.
     const repos = rail.all.on ? [] : repoChoices(factoryRepos(s));
     const subs = h_flex().id("repo-filter").flex_wrap().gap(4).pt(5)
@@ -206,12 +193,44 @@ export default class FactoryTickets extends View {
           .hover((st) => st.text_color(t.foreground)).tooltip(slug ?? "Every repo of this factory")
           .on_click(() => setRepoFilter(slug)).child(slug ? slug.slice(slug.indexOf("/") + 1) : "all repos");
       }));
-    // Under the brand: the shown factory (or All factories), its repo · branch and the repo filter.
+    // Under the brand: the factory switcher. Folded, one row naming the shown factory (or All
+    // factories) with its daemon dot, repo · branch, what waits on you and a chevron; unfolded,
+    // a list of every factory under it. Then the repo filter for a factory with more than one repo.
     const h = rail.header;
-    const head2 = v_flex().id("rail-header").px(8).pt(8).pb(2).gap(1)
-      .child(div().truncate().text_size(14).font_semibold().text_color(t.foreground).child(h.title))
-      .when(!!h.sub, (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(h.sub)))
-      .when(repos.length > 0, (el) => el.child(subs));
+    const switchOpen = !!shared(SWITCH);
+    const dot = (on) => div().size(7).flex_none().rounded_full().bg(on == null ? t.muted : on ? t.done : t.dim);
+    const count = (n) => div().flex_none().px(6).rounded(8).text_size(11).font_semibold().bg(t.blocked).text_color(t.background).child(String(n));
+    const pick = (it) => { setShared(SWITCH, null); pickRail(it); };
+    const choice = (it) => h_flex().id(`switch-${it.all ? "all" : it.name}`).px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer()
+      .bg(it.on ? t.selected : t.raised).hover((st) => st.bg(t.hover)).tooltip(it.tip).on_click(() => pick(it))
+      .child(it.all ? div().w(7).flex_none().text_size(11).text_color(t.muted).child("∗") : dot(it.daemon))
+      .child(v_flex().flex_1().min_w_0()
+        .child(div().truncate().text_size(13).text_color(t.foreground).when(it.on, (el) => el.font_semibold()).child(it.name))
+        .child(div().truncate().text_size(11).text_color(it.daemon === false ? t.dim : t.muted).child(it.sub)))
+      .when(it.waiting > 0, (el) => el.child(count(it.waiting)))
+      .when(!!it.key, (el) => el.child(div().flex_none().w(30).text_right().text_size(10.5).text_color(t.dim).child(it.key)));
+    const list = v_flex().id("switch-list").mt(4).p(4).gap(1).rounded(8).border(1).border_color(t.border).bg(t.raised)
+      .child(choice(rail.all))
+      .child(div().mx(8).my(3).h(1).bg(t.border))
+      .children(rail.items.map(choice))
+      .child(div().mx(8).my(3).h(1).bg(t.border))
+      .child(h_flex().id("switch-more").px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer().text_size(12.5).text_color(t.muted)
+        .hover((st) => st.bg(t.hover).text_color(t.foreground)).on_click(() => { setShared(SWITCH, null); openPicker(); })
+        .child(div().w(7).flex_none().child("+")).child(div().flex_1().child("Add or find a factory")).child(div().text_size(10.5).text_color(t.dim).child("⌘K")));
+    const head2 = v_flex().id("rail-header").pt(8).pb(2)
+      .child(h_flex().id("switcher").px(8).py(6).gap(8).items_center().rounded(8).cursor_pointer()
+        .bg(switchOpen ? t.hover : t.chrome).hover((st) => st.bg(t.hover))
+        .tooltip(switchOpen ? "Close the factory list" : "Switch factory (⌘G 1–9, ⌘G A for all)")
+        .on_click(() => setShared(SWITCH, switchOpen ? null : true))
+        .child(dot(h.daemon))
+        .child(v_flex().flex_1().min_w_0()
+          .child(div().truncate().text_size(14).font_semibold().text_color(t.foreground).child(h.title))
+          .when(!!h.sub, (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(h.sub))))
+        .when(h.waiting > 0, (el) => el.child(count(h.waiting)))
+        .when(!switchOpen && rail.elsewhere > 0, (el) => el.child(div().size(6).flex_none().rounded_full().bg(t.blocked).tooltip(`${rail.elsewhere} waiting in other factories`)))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(switchOpen ? "▴" : "▾")))
+      .when(switchOpen, (el) => el.child(list))
+      .when(repos.length > 0, (el) => el.child(subs.px(8)));
     const drafts = [
       head("drafts", "Drafts", v.drafts.length, t.muted),
       ...rows(v.drafts),
@@ -234,7 +253,7 @@ export default class FactoryTickets extends View {
     ];
     // The v2 sidebar: Waiting on you at the top, Working and Settled pinned to the bottom (a
     // spacer fills the gap when the list is short), the queue line gone. Off keeps today's.
-    if (v2bar) return h_flex().id("tickets-rail").size_full().bg(t.chrome).child(railEl).child(v_flex().id("tickets").flex_1().min_w_0().h_full().bg(t.chrome).overflow_y_scroll()
+    if (v2bar) return h_flex().id("tickets-rail").size_full().bg(t.chrome).child(v_flex().id("tickets").flex_1().min_w_0().h_full().bg(t.chrome).overflow_y_scroll()
       .child(v_flex().flex_none().w_full().min_h_full().px(8)
         .child(head2)
         .child(search)
@@ -245,7 +264,7 @@ export default class FactoryTickets extends View {
         .children([...working, ...settled])
         .child(div().h(8))));
     // One column inside the scroll area: rows keep their height and scroll, never squeeze.
-    return h_flex().id("tickets-rail").size_full().bg(t.chrome).child(railEl).child(v_flex().id("tickets").flex_1().min_w_0().h_full().bg(t.chrome).overflow_y_scroll().child(v_flex().flex_none().w_full().px(8)
+    return h_flex().id("tickets-rail").size_full().bg(t.chrome).child(v_flex().id("tickets").flex_1().min_w_0().h_full().bg(t.chrome).overflow_y_scroll().child(v_flex().flex_none().w_full().px(8)
       .child(head2)
       .child(search)
       .when(v.waiting.length > 0, (el) => el.children(waiting))

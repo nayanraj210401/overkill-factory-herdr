@@ -123,20 +123,24 @@ test("sidebar: a long title is truncated and its labels stay inside the 260px si
   assert.ok("truncate" in title.calls && title.calls.tooltip?.[0] === oneLine(`#${id} ${LONG}`));
 });
 
-test("sidebar: the repo rail is 56px at the left edge, with All factories first, an icon per factory and the add button; the list keeps the rest", () => {
+test("sidebar: no rail; the list spans the sidebar, the switcher names the factory and unfolds into every factory", () => {
   const { s } = sample();
   fake.status = s;
-  fake.shared = { "factory.index": [{ name: s.factory.name, dir: "", repos: [{ slug: s.factory.repo, path: "/x", lead: true }] }] };
-  const view = new FactoryTickets();
+  const index = [{ name: s.factory.name, dir: "", repos: [{ slug: s.factory.repo, path: "/x", lead: true }] }];
+  fake.shared = { "factory.index": index };
+  let view = new FactoryTickets();
   view.init({}, cx);
-  const root = layoutWidths(view.render(), 268);
-  const ids = find(root, (n) => /^rail(-(?!header)|$)/.test(n.calls.id?.[0] ?? "")).map(({ n }) => n.calls.id[0]);
-  assert.equal(ids[0], "rail");
-  assert.deepEqual(ids.slice(1, 3), ["rail-all", `rail-${s.factory.name}`]);
-  assert.equal(ids.at(-1), "rail-add");
-  const [{ n: rail }] = find(root, (n) => n.calls.id?.[0] === "rail");
+  let root = layoutWidths(view.render(), 268);
+  assert.equal(find(root, (n) => n.calls.id?.[0] === "rail").length, 0);
   const [{ n: list }] = find(root, (n) => n.calls.id?.[0] === "tickets");
-  assert.deepEqual([rail.x, rail.width, list.x, list.width], [0, 56, 56, 212]);
-  const [{ n: head }] = find(root, (n) => n.calls.id?.[0] === "rail-header");
-  assert.ok(head.kids[0].node.kids.includes(s.factory.name));
+  assert.deepEqual([list.x, list.width], [0, 268]);
+  const [{ n: sw }] = find(root, (n) => n.calls.id?.[0] === "switcher");
+  assert.ok(find(sw, (n) => text(n) === s.factory.name).length > 0);
+  assert.equal(find(root, (n) => n.calls.id?.[0] === "switch-list").length, 0); // folded by default
+  fake.shared = { "factory.index": index, "factory.sidebar.switcher": true };
+  view = new FactoryTickets();
+  view.init({}, cx);
+  root = layoutWidths(view.render(), 268);
+  const ids = find(root, (n) => /^switch-/.test(n.calls.id?.[0] ?? "")).map(({ n }) => n.calls.id[0]);
+  assert.deepEqual(ids, ["switch-list", "switch-all", `switch-${s.factory.name}`, "switch-more"]);
 });
