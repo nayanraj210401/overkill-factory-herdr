@@ -132,6 +132,7 @@ export const PAUSE_ABOVE = 0.7;
 export const LEARNING_SHARE = "10%";
 export const SCRIPTS_SHARE = "5%";
 const DAY = 86_400_000;
+const NOTE_GAP = 600_000; // a note wakes the learner at most every 10 minutes
 const RETRY_AFTER = 3_600_000; // a failed call waits an hour, not a tick
 const DIGEST_TICKETS = 100; // the newest finished work tickets the digest looks at
 const MAX_PROPOSALS = 5;
@@ -222,6 +223,9 @@ export function learnerDue(db: Database, repo: string, now: Date): { due: boolea
   const merged = mergedWork(db);
   const any = lastRun(db);
   if (any?.status === "failed" && now.getTime() - Date.parse(any.started_at) < RETRY_AFTER) return { due: false, why: "the last run failed; it tries again an hour later" };
+  // Notes waiting (factory ask learner) wake it on the next tick, at most one run per 10 minutes.
+  const notes = openAsks(db, "learner").length;
+  if (notes && (!any || now.getTime() - Date.parse(any.started_at) >= NOTE_GAP)) return { due: true, why: `${notes} note${notes > 1 ? "s" : ""} waiting` };
   const last = lastRun(db, true);
   if (!last) return { due: true, why: "first run" };
   if (merged - last.merged >= every) return { due: true, why: `${merged - last.merged} tickets merged since the last run (learn.review_every ${every})` };
