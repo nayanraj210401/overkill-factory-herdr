@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SHIPPED_SKILLS, installSkills, resolveSkill, sessionPlugin, skillDir, skillFileErrors, skillsLine, withAccess } from "./skills.ts";
+import { SHIPPED_SKILLS, installSkills, pickerSkills, skillDescription, resolveSkill, sessionPlugin, skillDir, skillFileErrors, skillsLine, withAccess } from "./skills.ts";
 import { validateDir, validateFile } from "./validate.ts";
 import { main } from "./cli.ts";
 import { open, setRepo } from "./db.ts";
@@ -253,4 +253,49 @@ test("the brief's skills line: factory skills as factory:<name>, native and plug
   expect(skillsLine({ skills: ["f", "n", "p:q"] }, [r])).toBe("Your skills: factory:f, n, p:q. Load one with the Skill tool when the work fits its description; you have no other skills.");
   expect(skillsLine({ skills: ["f"] })).toContain("factory:f");
   expect(skillsLine({})).toBe("");
+});
+
+test("the / picker lists the agent's skills first (factory ones as factory:<name>), then the native ones a plain claude loads", () => {
+  const { h, r, mine, theirs } = native();
+  skill(join(h, "skills"), "f");
+  skill(mine, "repo-n");
+  skill(theirs, "home-n");
+  skill(theirs, "repo-n"); // the repo's copy wins, shown once
+  const got = pickerSkills({ skills: ["f", "home-n", "p:q", "ghost"] }, [r]);
+  expect(got.map((s) => [s.name, s.kind])).toEqual([["factory:f", "factory"], ["home-n", "native"], ["p:q", "plugin"], ["repo-n", "native"]]);
+  expect(got[0].description).toBe("Use for f.");
+  expect(got[2].description).toBe("");
+  // Your own session lists no skills of its own: only the native ones.
+  expect(pickerSkills(null, [r]).map((s) => s.name)).toEqual(["repo-n", "home-n"]);
+});
+
+test("factory skills <id> --json: the ticket's session skills for the chat picker (the agent's, then native)", () => {
+  const { h, r, mine } = native();
+  skill(join(h, "skills"), "f");
+  skill(mine, "repo-n");
+  const file = join(r, ".factory/agents/reviewer.md");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^skills:.*$/m, "skills: [f]"));
+  const out: string[] = [];
+  const run = (...a: string[]) => { out.length = 0; main([...a, "--name", "sk"], (s) => out.push(s)); return out; };
+  run("init", "--repo", "acme/api", "--path", r);
+  run("ticket", "add", "412", "Rate-limit", "login");
+  expect(JSON.parse(run("skills", "412", "--json")[0]).map((s: any) => s.name)).toEqual(["repo-n"]); // your own session: native only
+  const got = JSON.parse(run("skills", "412", "--agent", "reviewer", "--json")[0]);
+  expect(got.map((s: any) => s.name)).toEqual(["factory:f", "repo-n"]);
+  expect(got[0]).toEqual({ name: "factory:f", kind: "factory", description: "Use for f." });
+  expect(JSON.parse(run("skills", "412", "--agent", "nobody", "--json")[0]).map((s: any) => s.name)).toEqual(["repo-n"]);
+  expect(() => run("skills", "9", "--json")).toThrow("no ticket 9");
+});
+
+test("a skill's description is read defensively and truncated", () => {
+  const d = mkdtempSync(join(tmpdir(), "skills-desc-"));
+  const at = (name: string, text: string) => { writeFileSync(join(d, name), text); return join(d, name); };
+  expect(skillDescription(at("a", "---\ndescription: one\n  two\n---\nbody"))).toBe("one two");
+  expect(skillDescription(at("b", "---\ndescription: [broken\n---\nbody"))).toBe("[broken");
+  expect(skillDescription(at("c", "no header"))).toBe("");
+  expect(skillDescription(at("d", "---\ndescription: 5\n---\n"))).toBe("");
+  expect(skillDescription(join(d, "missing"))).toBe("");
+  const long = skillDescription(at("e", `---\ndescription: ${"x".repeat(400)}\n---\n`));
+  expect(long.length).toBe(160);
+  expect(long.endsWith("…")).toBe(true);
 });

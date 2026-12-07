@@ -22,8 +22,8 @@ import { service, servicePid } from "./service.ts";
 import { enterStage, writeTicketFiles } from "./ticket.ts";
 import { accountDeprecations, agentSkillErrors, validateAccount, validateDir, validateFile } from "./validate.ts";
 import { exampleStepFiles, exampleStepsDir, installExampleSteps, stepFiles } from "./steps.ts";
-import { exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, installExamples, installFactoryAgents } from "./agents.ts";
-import { installSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
+import { agentRepos, loadAgent, exampleFiles, examplesDir, factoryAgentFiles, factoryAgentsDir, installExamples, installFactoryAgents } from "./agents.ts";
+import { installSkills, pickerSkills, skillFiles, skillFileErrors, skillsDir } from "./skills.ts";
 import { scriptStats } from "./scriptstats.ts";
 import { scriptsPage } from "./scriptspage.ts";
 import { validateScriptsPage } from "../lib/scripts.js";
@@ -143,7 +143,8 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   block <id> <#n>                    report that a ticket waits on issue #n (it resumes when #n closes or merges)
   drop <id>                          remove a ticket's worktrees and close it; the branch and notes stay (keep = resume)
   diff <id>                          what the ticket changed, against the repo's branch
-  files <id> [--json]                the ticket worktree's files (the dock's tree), tracked and new
+  skills <id> [--agent <name>] [--json]  the skills a ticket's session can invoke (the chat's / picker)
+  files <id> [--json]              the ticket worktree's files (the dock's tree), tracked and new
   file <id> <path> [--json]          one worktree file's text (the dock's file view); paths stay inside the worktree
   merge <id> [--pr n]                merge a ready ticket's PRs in order (or just PR n) by merge_method, squash by default (marks it ready first)
   merge-order <id> owner/name…       the order a cross-repo ticket's PRs merge in (default: the others, then the lead)
@@ -1145,6 +1146,19 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       const repoDir = needLead(db).path;
       const prN = flag(rest, "pr");
       return log(ticketDiff(db, { repo: repoDir, id: Number(sub), ...(prN ? { pr: Number(prN) } : {}) }));
+    } else if (cmd === "skills") {
+      // The chat's / picker: what the ticket's session can invoke (skills.ts pickerSkills). Read-only.
+      const id = Number(sub);
+      if (!Number.isInteger(id)) throw new Error("usage: factory skills <id> [--agent <name>] [--json]");
+      if (!db.query("SELECT 1 FROM tickets WHERE id = ?").get(id)) throw new Error(`no ticket ${id}`);
+      const repos = agentRepos(db, id, needLead(db).path);
+      const name = flag(rest, "agent");
+      let agent = null;
+      try { agent = name ? loadAgent(repos, name) : null; } catch {} // a broken agent file still lists native skills
+      const skills = pickerSkills(agent, [ticketRepos(db, id)[0]?.path, ...repos]);
+      if (json) return log(JSON.stringify(skills));
+      for (const s of skills) log(`/${s.name}  ${s.description}`);
+      return;
     } else if (cmd === "files" || cmd === "file") {
       // The ticket dock's readers (files.ts): the lead repo's worktree, never a path outside it.
       const id = Number(sub);

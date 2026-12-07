@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { fakeFor } from "./fake-gpui.mjs";
-import { leadSleep, LEAD_ASLEEP, leadOn, leadStatus, leadSend, leadEvents, daemonActions, tabOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, NO_AGENT, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, turnBanner, yourMove, RUN_TABS, runTab, blankStart, startPaths, briefReady, briefParts, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_PIPELINE, NO_BLUEPRINT, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
+import { leadSleep, LEAD_ASLEEP, leadOn, leadStatus, leadSend, leadEvents, daemonActions, tabOf, chatSessions, pickSession, chatTarget, chatEmpty, ownChat, composerRoute, skillQuery, filterSkills, skillFill, skillsArgs, NO_AGENT, panelOpen, panelShown, shortDigest, chatPanel, sessionRows, newSession, composerTargets, turnBanner, yourMove, RUN_TABS, runTab, blankStart, startPaths, briefReady, briefParts, briefCard, blueprintPicked, interviewStrip, triagePick, pickChips, NO_PIPELINE, NO_BLUEPRINT, VIEW_KEY, OPEN_KEY, PANEL_KEY, PANEL_MIN } from "../lib/ticketchat.js";
 
 // The V2 Chat view (mods/factory-chat): which session it shows, the transcript it reads and the
 // terminal it types into, then its real render() against tests/fake-gpui.mjs, and the gate.
@@ -430,6 +430,31 @@ test("the composer: /btw and /side open the side chat, a lone / is dropped, anyt
   assert.deepEqual(composerRoute(""), { kind: "none" });
   for (const c of ["/model", "/model opus", "/agents", "/review-pr 12", "/pstack:how where is auth checked?", "/btwx", "!git status"]) assert.deepEqual(composerRoute(c), { kind: "send", text: c, note: true });
   assert.deepEqual(composerRoute("add a test"), { kind: "send", text: "add a test", note: false });
+});
+
+test("the / picker: it shows for a slash and one word, narrows by name, and a pick fills the composer", () => {
+  assert.equal(skillQuery("/"), "");
+  assert.equal(skillQuery("/tdd"), "tdd");
+  assert.equal(skillQuery("/factory:ti"), "factory:ti");
+  for (const t of ["", "hi", "/tdd now", "/ ", " /tdd", "a /tdd", null, undefined]) assert.equal(skillQuery(t), null, String(t));
+  const list = [{ name: "factory:tour", description: "" }, { name: "pstack:tdd", description: "" }, { name: "tdd", description: "" }, { name: "my-tdd-notes", description: "" }, { name: "review", description: "" }];
+  assert.deepEqual(filterSkills(list, "").map((s) => s.name), list.map((s) => s.name));
+  assert.deepEqual(filterSkills(list, "tdd").map((s) => s.name), ["pstack:tdd", "tdd", "my-tdd-notes"]); // prefix (bare too) first, then substring
+  assert.deepEqual(filterSkills(list, "TOU").map((s) => s.name), ["factory:tour"]);
+  assert.deepEqual(filterSkills(list, "zzz"), []);
+  assert.equal(filterSkills(list, "", 2).length, 2);
+  assert.deepEqual(filterSkills(null, "x"), []);
+  assert.equal(skillFill({ name: "factory:tour" }), "/factory:tour ");
+  // The filled text is a slash command with a space: it no longer opens the picker, and sends as typed.
+  assert.equal(skillQuery(skillFill({ name: "tdd" })), null);
+  assert.deepEqual(composerRoute("/tdd add a test"), { kind: "send", text: "/tdd add a test", note: true });
+  assert.deepEqual(composerRoute("/"), { kind: "none" });
+});
+
+test("the / picker reads the session's own agent's skills; your own session has none of its own", () => {
+  assert.deepEqual(skillsArgs({ id: 412 }, { agent: "builder", own: false }), ["skills", "412", "--agent", "builder", "--json"]);
+  assert.deepEqual(skillsArgs({ id: 412 }, { agent: "your session", own: true }), ["skills", "412", "--json"]);
+  assert.deepEqual(skillsArgs({ id: 7 }, null), ["skills", "7", "--json"]);
 });
 
 test("your session: slash commands reach its terminal as typed, it opens ready, and Open in terminal peeks it", () => {

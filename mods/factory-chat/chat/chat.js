@@ -27,7 +27,7 @@ import { parsePrompt, choose, menuAtBottom } from "./prompt.js";
 import { askSide, sessionOf } from "./sdk.js";
 import { copyText, openFile, imageSize } from "./platform.js";
 import { live } from "./stream.js";
-import { pickSession, chatTarget, chatEmpty, ownChat, composerRoute, OWN_READY, PANEL_KEY, PANEL_HINT } from "../lib/ticketchat.js";
+import { pickSession, chatTarget, chatEmpty, ownChat, composerRoute, skillQuery, filterSkills, skillFill, skillsArgs, OWN_READY, PANEL_KEY, PANEL_HINT } from "../lib/ticketchat.js";
 import { cliCommand } from "../lib/actions.js";
 import CLI from "../lib/cli.js"; // written by scripts/sync.sh
 import { root, showFile } from "../lib/store.js";
@@ -97,13 +97,23 @@ export class ChatView extends View {
     this.width = 600;
     this.watches = {}; // one pending watchFolder per folder (see start)
     this.side = { open: false, items: [], off: 0, viewH: 0, contentH: 0 };
+    this.skills = null; // { key, list }: the / picker's skills (see loadSkills)
+    this.lastQuery = null;
+    this.pickIdx = 0;
+    this.dismissed = null; // the composer text whose picker Escape closed
 
     this.input = TextareaState.new({ placeholder: "Message the agent… it reads this at its next step" });
     this.input.set_auto_grow(1, 10);
-    this.input.on("submit", (e, cx) => { if (!e?.shift) this.send(cx); });
+    this.input.on("submit", (e, cx) => {
+      if (e?.shift) return;
+      // The / picker open: Enter takes the highlighted skill, unless what you typed already is one (then it sends).
+      const rows = this.pickerRows(), row = rows[this.pickIdx];
+      if (row && !rows.some((s) => `/${s.name}` === this.input.value().trim())) return this.pickSkill(row, cx);
+      this.send(cx);
+    });
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
-    this.input.on("change", (_e, cx) => cx.notify());
+    this.input.on("change", (_e, cx) => { this.typed(cx); cx.notify(); });
     this.search = InputState.new({ placeholder: "Search this conversation" });
     this.search.on("change", (_e, cx) => { this.off = 0; cx.notify(); });
     this.sideInput = TextareaState.new({ placeholder: "Ask about this conversation…" });
@@ -119,6 +129,10 @@ export class ChatView extends View {
         { keystroke: MAC ? "cmd-;" : "ctrl-;", action: "chat_side_toggle", context: "FactoryChat" },
         { keystroke: MAC ? "cmd-f" : "ctrl-f", action: "chat_search", context: "FactoryChat" },
         { keystroke: "escape", action: "chat_search_close", context: "FactoryChatSearch" },
+        { keystroke: "escape", action: "chat_pick_close", context: "FactoryChatPicker" },
+        { keystroke: "up", action: "chat_pick_up", context: "FactoryChatPicker" },
+        { keystroke: "down", action: "chat_pick_down", context: "FactoryChatPicker" },
+        { keystroke: "tab", action: "chat_pick_accept", context: "FactoryChatPicker" },
       ]);
     } catch {}
     if (checking()) return;
@@ -348,6 +362,54 @@ export class ChatView extends View {
     const draft = this.input.value().trim();
     this.input.set_value([...taken, draft].filter(Boolean).join("\n"));
     this.input.focus();
+  }
+
+  // ── the / picker ────────────────────────────────────────────────────────
+
+  // The composer changed: a new query starts at the top; a slash that just opened the picker
+  // re-reads the session's skills (so one you added shows), keeping the old list meanwhile.
+  typed(cx) {
+    const v = this.input.value();
+    const q = skillQuery(v);
+    if (v !== this.dismissed) this.dismissed = null;
+    if (q !== this.lastQuery) this.pickIdx = 0;
+    if (q !== null && this.lastQuery === null) this.loadSkills(cx);
+    this.lastQuery = q;
+  }
+
+  loadSkills(cx) {
+    const tk = this.props?.ticket;
+    if (!tk || this.props?.daemon === false || checking()) return;
+    const args = skillsArgs(tk, this.view().session);
+    const key = args.join(" ");
+    if (this.skills?.key !== key) this.skills = { key, list: null };
+    cx.spawn(async (cx) => {
+      const c = cliCommand(CLI, root(), args);
+      const r = await exec(c.command, c.args, { timeout: 15000 }).catch(() => null);
+      let list = null;
+      try { const j = JSON.parse(r?.stdout ?? ""); if (Array.isArray(j)) list = j; } catch {}
+      if (this.skills?.key === key) this.skills = { key, list: list ?? this.skills.list ?? [] };
+      cx.notify();
+    });
+  }
+
+  // The skills the picker shows now: none unless the composer is a slash and one word, and not dismissed.
+  pickerRows() {
+    const q = skillQuery(this.input.value());
+    if (q === null || this.dismissed === this.input.value() || !this.term) return [];
+    return filterSkills(this.skills?.list ?? [], q);
+  }
+
+  pickSkill(skill, cx) {
+    this.input.set_value(skillFill(skill));
+    this.input.focus();
+    cx.notify();
+  }
+
+  movePick(by, cx) {
+    const n = this.pickerRows().length;
+    if (n) this.pickIdx = (this.pickIdx + by + n) % n;
+    cx.notify();
   }
 
   send(cx) {
@@ -823,7 +885,20 @@ export class ChatView extends View {
         .child(div().id("composer-disabled").text_size(12.5).text_color(t.muted).child(target.note ?? "Read-only."))
         .child(div().text_size(11.5).text_color(t.dim).child("The transcript is shown as the agent logged it; the box is off.")))));
     }
+    const rows = this.pickerRows();
+    const picker = rows.length ? v_flex().id("skill-picker").w_full().p(4).rounded(10).border_1().border_color(t.border).bg(t.background)
+      .children(rows.map((s, i) => h_flex().id(`skill-${i}`).gap(10).px(8).py(5).rounded(6).items_center().cursor_pointer().text_size(12.5)
+        .bg(i === this.pickIdx ? t.raised : t.background).hover((x) => x.bg(t.raised))
+        .on_click((_e, cx) => this.pickSkill(s, cx))
+        .child(div().flex_none().font_semibold().text_color(t.accent).child(`/${s.name}`))
+        .child(div().flex_1().min_w_0().truncate().text_color(t.muted).child(s.description || ""))))
+      : null;
     const card = v_flex().id("composer").w_full().px(12).py(9).gap(6).rounded(12).border_1().border_color(this.inputFocused ? t.accent : t.border).bg(t.background)
+      .when(rows.length > 0, (el) => el.key_context("FactoryChatPicker")
+        .on_action("chat_pick_close", (_e, cx) => { this.dismissed = this.input.value(); cx.notify(); })
+        .on_action("chat_pick_up", (_e, cx) => this.movePick(-1, cx))
+        .on_action("chat_pick_down", (_e, cx) => this.movePick(1, cx))
+        .on_action("chat_pick_accept", (_e, cx) => this.pickSkill(rows[this.pickIdx] ?? rows[0], cx)))
       .child(Textarea.new(this.input).w_full().min_h(42).border_0().bg(t.background).text_size(13.5).text_color(t.foreground))
       .child(h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
         .child(div().id("to-pill").flex_none().px(9).py(1).rounded_full().border_1().border_color(t.border)
@@ -847,6 +922,7 @@ export class ChatView extends View {
         .child(div().flex_1().min_w(0).truncate().child(this.terminal()?.report?.msg || "Working…")))))
       .when(status === "blocked" || Boolean(this.idleAsk), (el) => el.child(center(this.promptBox(t))))
       .when(Boolean(this.error), (el) => el.child(center(div().px(4).text_size(11.5).text_color(t.blocked).child(this.error))))
+      .when(Boolean(picker), (el) => el.child(center(picker)))
       .child(center(card)));
   }
 
