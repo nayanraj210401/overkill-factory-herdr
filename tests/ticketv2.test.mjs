@@ -350,3 +350,21 @@ test("activity carries each row's actor, null on rows from before it", () => {
   assert.equal(rows[0].mark, "↻");
   assert.equal(rows[1].who, undefined);
 });
+
+import { runControl } from "../lib/ticketv2.js";
+test("runControl: Pause on a running local ticket, Resume on a paused one, disabled with a reason elsewhere, nothing once over", () => {
+  const c = (o) => runControl({ id: 5, state: "running", where: "local", stage: "build", ...o });
+  assert.deepEqual([c().kind, c().disabled], ["pause", false]);
+  assert.deepEqual([c({ state: "paused" }).kind, c({ state: "paused" }).disabled], ["resume", false]);
+  assert.match(c({ state: "paused" }).reason, /build/);
+  assert.deepEqual([c({ where: "cloud" }).kind, c({ where: "cloud" }).disabled], ["pause", true]);
+  assert.match(c({ where: "cloud" }).reason, /cloud/);
+  for (const state of ["parked", "ready", "grooming", "queued", "failed"]) {
+    const r = c({ state });
+    assert.equal(r.disabled, true, state);
+    assert.ok(r.reason, state);
+  }
+  assert.match(c({ state: "parked" }).reason, /Waiting on you/);
+  for (const state of ["merged", "closed"]) assert.equal(c({ state }).hidden, true);
+  assert.equal(runControl(undefined).hidden, true);
+});
