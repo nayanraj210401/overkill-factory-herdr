@@ -107,7 +107,7 @@ export function startGrooming(db: Database, o: { dir: string; repo: string; id: 
   const lead = needLead(db).slug;
   const notes = notesForBrief(db, { agent: g.agent, repo: lead, ticket: o.id }); // notes left for the triage agent (ask.ts)
   const argv = giveAccess(argvFor(agent, { harness: "claude", model: DEFAULT_MODEL }, [
-    triageBrief(t as any, { slug: lead, repo: o.repo, folder, blueprints: g.blueprints, prompt: withSkillsLine(agent?.prompt, agent), others: listRepos(db).filter((r) => !r.lead), neighbours: factoryMap(db, lead), digest: digestBlock(db, o.id) }),
+    triageBrief(t as any, { slug: lead, repo: o.repo, folder, blueprints: g.blueprints, prompt: withSkillsLine(agent?.prompt, agent, from), others: listRepos(db).filter((r) => !r.lead), neighbours: factoryMap(db, lead), digest: digestBlock(db, o.id) }),
     earlierQuestions(earlier), briefNotes(notes, basename(o.dir))].filter(Boolean).join("\n\n")), agent, join(folder, ".skills", g.agent), from);
   // Auto mode and the allowlist like every agent, so `factory pick` never waits (allow.ts); its questions are asked in the terminal.
   // A known Claude session id: the row names the triager's transcript (journal.ts).

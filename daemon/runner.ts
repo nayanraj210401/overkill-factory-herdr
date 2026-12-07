@@ -283,7 +283,7 @@ export function startStage(db: Database, o: { dir: string; repo: string; id: num
   // and notes other agents left this agent there come last in the brief (ask.ts).
   const workRepo = repos[0].repo;
   const notes = notesForBrief(db, { agent: s.agent, repo: workRepo, ticket: o.id });
-  const text = [brief(t as any, o.stage, withSkillsLine(agent?.prompt, agent), folder, review ? undefined : agent?.role, repos, lessons, loadPrompt(o.repo, s.prompt ?? "stage"), slice?.text, share, factoryMap(db, workRepo), memory, digestBlock(db, o.id), scriptsFor(db, { repo: o.repo, repos: repos.flatMap((r) => r.worktree ?? []), role: agent?.role })), briefNotes(notes, basename(o.dir)), o.opening].filter(Boolean).join("\n\n");
+  const text = [brief(t as any, o.stage, withSkillsLine(agent?.prompt, agent, from), folder, review ? undefined : agent?.role, repos, lessons, loadPrompt(o.repo, s.prompt ?? "stage"), slice?.text, share, factoryMap(db, workRepo), memory, digestBlock(db, o.id), scriptsFor(db, { repo: o.repo, repos: repos.flatMap((r) => r.worktree ?? []), role: agent?.role })), briefNotes(notes, basename(o.dir)), o.opening].filter(Boolean).join("\n\n");
   // Only the skills and tools its frontmatter lists (skills.ts); the plugin sits in the ticket folder, never the repo.
   // A known Claude session id, so the session's row names its transcript (journal.ts).
   const cs = claudeSession(withHandoffHook(giveAccess(argvFor(use, defaults, text), agent, join(folder, ".skills", s.agent), from), o.dir, o.id, guard, readFactory(o.repo).quality_floor ?? [], [folder, ...repos.flatMap((r) => r.worktree ?? [])], share.allow, nudgeScriptsFor(db, { repo: o.repo, repos: repos.flatMap((r) => r.worktree ?? []), role: agent?.role })), t.worktree);

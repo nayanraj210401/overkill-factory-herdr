@@ -52,15 +52,35 @@ export function skillDir(repos: (string | null | undefined)[], name: string): st
   return isSkill(join(SHIPPED_SKILLS, name)) ? join(SHIPPED_SKILLS, name) : null;
 }
 
+// A listed name may also be a Claude Code skill of the user's own, or `plugin:skill` for one a
+// plugin brings. A plugin's can't be checked on disk, so any well-formed one passes through.
+export const pluginSkillName = (name: string) => /^[A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) && !name.includes("..");
+export const badListedSkill = (name: string) => badSkillName(name) && !pluginSkillName(name);
+
+export type SkillSource = { kind: "factory" | "native"; dir: string } | { kind: "plugin"; dir: null };
+
+// Where a listed name comes from: factory first (skillDir's order), else Claude Code's own
+// (<repo>/.claude/skills/<name>, then ~/.claude/skills/<name>), else a `plugin:skill` pass-through.
+// null when it is nowhere, or isn't a safe name.
+export function resolveSkill(repos: (string | null | undefined)[], name: string): SkillSource | null {
+  if (pluginSkillName(name)) return { kind: "plugin", dir: null };
+  if (badSkillName(name)) return null;
+  const f = skillDir(repos, name);
+  if (f) return { kind: "factory", dir: f };
+  for (const repo of repos) if (repo && isSkill(join(repo, ".claude", "skills", name))) return { kind: "native", dir: join(repo, ".claude", "skills", name) };
+  const own = join(process.env.HOME ?? homedir(), ".claude", "skills", name);
+  return isSkill(own) ? { kind: "native", dir: own } : null;
+}
+
 export const missingSkill = (name: string, repo: boolean) =>
-  `no skill "${name}": looked in ${repo ? `.factory/skills/${name}/SKILL.md, then ` : ""}~/.factory/skills/${name}/SKILL.md`;
+  `no skill "${name}": looked in ${repo ? `.factory/skills/${name}/SKILL.md, then ` : ""}~/.factory/skills/${name}/SKILL.md, then ${repo ? `.claude/skills/${name}/SKILL.md, ` : ""}~/.claude/skills/${name}/SKILL.md`;
 
 // The listed skills that aren't there, as errors.
 export function skillErrors(skills: unknown, repos: (string | null | undefined)[]): string[] {
   if (!Array.isArray(skills)) return [];
   return skills.filter((s): s is string => typeof s === "string").flatMap((s) =>
-    badSkillName(s) ? [`skills: "${s}" is not a skill name (a folder name under skills/)`]
-    : skillDir(repos, s) ? [] : [`skills: ${missingSkill(s, repos.some(Boolean))}`]);
+    badListedSkill(s) ? [`skills: "${s}" is not a skill name (a folder name under skills/, or plugin:skill)`]
+    : resolveSkill(repos, s) ? [] : [`skills: ${missingSkill(s, repos.some(Boolean))}`]);
 }
 
 // A SKILL.md: Claude Code's format, a YAML header with name and description, then the instructions.
@@ -81,7 +101,7 @@ export type Access = { skills?: unknown; tools?: unknown };
 // lists none. Rewritten whole each time, so a skill dropped from the list is gone from the session.
 export function sessionPlugin(at: string, all: string[], repos: (string | null | undefined)[]): string | null {
   // A missing skill is skipped, not an error: the session starts without it (problems.ts records it).
-  const skills = all.filter((s) => !badSkillName(s) && skillDir(repos, s));
+  const skills = all.filter((s) => !badSkillName(s) && skillDir(repos, s)); // factory skills only; native ones load on their own
   if (!skills.length) {
     rmSync(at, { recursive: true, force: true });
     return null;
@@ -99,11 +119,14 @@ export function sessionPlugin(at: string, all: string[], repos: (string | null |
 const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 // The brief's one line naming the agent's skills; "" when it has none.
-export const skillsLine = (agent: Access | null) => {
+// Factory skills show as factory:<name>; Claude Code's own and plugin ones under their own name.
+// `repos` (where to look) tells them apart; a name found nowhere is shown as a factory one.
+export const skillsLine = (agent: Access | null, repos?: (string | null | undefined)[]) => {
   const s = list(agent?.skills);
-  return s.length ? `Your skills: ${s.map((n) => `${PLUGIN}:${n}`).join(", ")}. Load one with the Skill tool when the work fits its description; you have no other factory skills.` : "";
+  const name = (n: string) => { const k = resolveSkill(repos ?? [], n)?.kind; return k === "native" || k === "plugin" ? n : `${PLUGIN}:${n}`; };
+  return s.length ? `Your skills: ${s.map(name).join(", ")}. Load one with the Skill tool when the work fits its description; you have no other skills.` : "";
 };
-export const withSkillsLine = (prompt: string | null | undefined, agent: Access | null) => [prompt ?? "", skillsLine(agent)].filter(Boolean).join("\n\n") || null;
+export const withSkillsLine = (prompt: string | null | undefined, agent: Access | null, repos?: (string | null | undefined)[]) => [prompt ?? "", skillsLine(agent, repos)].filter(Boolean).join("\n\n") || null;
 
 // A claude argv with the agent's skills and tools: `--plugin-dir=` for its session plugin, and
 // `--tools=` when it lists tools (with Skill added when it has skills, or it couldn't load them).
@@ -112,7 +135,7 @@ export const withSkillsLine = (prompt: string | null | undefined, agent: Access 
 export function withAccess(argv: string[], agent: Access | null, plugin: string | null) {
   if (argv[0] !== "claude") return argv;
   const tools = list(agent?.tools);
-  const all = plugin && !tools.includes("Skill") ? [...tools, "Skill"] : tools;
+  const all = (plugin || list(agent?.skills).length) && !tools.includes("Skill") ? [...tools, "Skill"] : tools;
   const flags = [...(plugin ? [`--plugin-dir=${plugin}`] : []), ...(Array.isArray(agent?.tools) ? [`--tools=${all.join(",")}`] : [])];
   return flags.length ? [argv[0], ...flags, ...argv.slice(1)] : argv;
 }
