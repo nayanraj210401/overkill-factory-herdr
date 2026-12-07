@@ -10,10 +10,10 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, h_resizable, resizable_panel, TextView, InputState, Input, TextareaState, Textarea, EditorState, Editor } from "gpui-base";
 import { theme, exec, hc, run as herdrRun, notify, checking, shared, setShared, readTextFile } from "herdr";
 import { parseStatusMd, repoBadge, prLinks, prColor, watchNote, crossRepoCards, sharedLinks, questionCards } from "./lib/model.js";
-import { root, state, peekAgent, act, ask, showFile, readReviews } from "./lib/store.js";
+import { root, state, peekAgent, act, ask, showFile, readReviews, reloadStatus } from "./lib/store.js";
 import { keyAction } from "./lib/keys.js";
 import { cliCommand, answerResumeAsk, dropAsk, talkable } from "./lib/actions.js";
-import { ticketKind, waitsOnYou, stageStrip, chips, askShort, askSource, slices, checks, checkCount, readyRules, readyCount,
+import { runControl, ticketKind, waitsOnYou, stageStrip, chips, askShort, askSource, slices, checks, checkCount, readyRules, readyCount,
   diffFiles, cut, activity, tail, terminalQuestion, answerKeys, buttons, pageKey,
   mdSections, digestView, hitRows, memoryKey, rebuildAsk, budgetBar, budgetBanner, budgetRows, whereItWent, raiseBudget } from "./lib/ticketv2.js";
 import CLI from "./lib/cli.js"; // written by scripts/sync.sh
@@ -110,6 +110,19 @@ export class TicketV2 {
     const run = o.stdin == null ? exec(c.command, c.args, { timeout: o.timeout ?? 30000 })
       : exec("sh", ["-c", 't=$1; shift; printf "%s" "$t" | "$@"', "factory-digest", o.stdin, c.command, ...c.args], { timeout: o.timeout ?? 30000 });
     return run.catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+  }
+  // Resume (no confirm: it only starts the stage again). A refusal shows the CLI's own words; the status reloads either way.
+  resume(ticket, cx) {
+    if (this.busy) return;
+    this.busy = "resume";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await this.cli(["resume", String(ticket.id)], { timeout: 60000 });
+      this.busy = null;
+      if (r.code) notify({ title: `#${ticket.id} didn't resume`, body: TicketV2.why(r), level: "error" });
+      reloadStatus(cx);
+      cx.notify();
+    });
   }
   static why(r) { return String(r.stderr || r.stdout || "").replace(/^factory: /, "").trim().split("\n")[0].slice(0, 300); }
 
@@ -956,6 +969,7 @@ export class TicketV2 {
         .child(kv("budget-rec", "Recovery", "if on and at most half done: raised 1.5× once, resumed (recovery.budget)"))
         .child(note("budget-keys", "Config: budget.per_ticket · budget.warn_at · recovery.budget. Dollars are shown, not limited: the budget counts input and output tokens."))
         .children(bs ? BS.roundBudgetRows(bs.c, bsRoundBudget(bs.v)) : [])));
+    const runCtl = runControl(ticket);
     // The page's mouse-down focuses the page, which would take focus from the chat's message box.
     return v_flex().id("chat-panel").w(PANEL_W).flex_none().h_full().border_l(1).border_color(t.border).bg(t.surface)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -966,6 +980,10 @@ export class TicketV2 {
           .border_color(x.id === tab.id ? t.accent : t.surface).text_color(x.id === tab.id ? t.foreground : t.muted)
           .hover((st) => st.text_color(t.foreground)).on_click((_e, cx) => { page.runTab = x.id; cx.notify(); }).child(x.title)))
         .child(div().flex_1())
+        .when(!rv && !runCtl.hidden, (el) => el.child(div().id("run-control").flex_none().mr(6).px(8).py(2).rounded(5).border(1).border_color(t.border).text_size(12)
+          .text_color(runCtl.disabled || this.busy === "resume" ? t.dim : t.foreground).tooltip(runCtl.reason)
+          .when(!runCtl.disabled && this.busy !== "resume", (b) => b.cursor_pointer().hover((st) => st.border_color(t.accent)).on_click((_e, cx) => (runCtl.kind === "resume" ? this.resume(ticket, cx) : act({ kind: "pause" }, ticket))))
+          .child(this.busy === "resume" ? "Resuming…" : runCtl.label)))
         .child(div().id("panel-close").px(6).py(2).rounded(5).cursor_pointer().text_color(t.muted)
           .hover((st) => st.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { setShared(PANEL_KEY, false); cx.notify(); }).child("×")))
       .child(v_flex().id(`panel-scroll-${tab.id}`).flex_1().min_h(0).overflow_y_scroll().px(12).py(12).gap(14).children(panes[tab.id]()));
