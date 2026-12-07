@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SHIPPED_SKILLS, installSkills, sessionPlugin, skillDir, skillFileErrors, withAccess } from "./skills.ts";
+import { SHIPPED_SKILLS, installSkills, resolveSkill, sessionPlugin, skillDir, skillFileErrors, skillsLine, withAccess } from "./skills.ts";
 import { validateDir, validateFile } from "./validate.ts";
 import { main } from "./cli.ts";
 import { open, setRepo } from "./db.ts";
@@ -10,7 +10,11 @@ import { sh, startTicket, type Run } from "./runner.ts";
 import { overwatch } from "./overwatch.ts";
 
 const before = process.env.FACTORY_HOME;
-afterEach(() => { if (before === undefined) delete process.env.FACTORY_HOME; else process.env.FACTORY_HOME = before; });
+const beforeHome = process.env.HOME;
+afterEach(() => {
+  if (before === undefined) delete process.env.FACTORY_HOME; else process.env.FACTORY_HOME = before;
+  if (beforeHome === undefined) delete process.env.HOME; else process.env.HOME = beforeHome;
+});
 
 const FIXTURE = join(import.meta.dir, "../fixtures/acme-api/.factory");
 const home = () => (process.env.FACTORY_HOME = mkdtempSync(join(tmpdir(), "skills-home-")));
@@ -39,8 +43,8 @@ test("validate: a listed skill is found in the repo's .factory/skills, else ~/.f
   skill(join(r, ".factory/skills"), "mine");
   skill(join(h, "skills"), "shared");
   expect(errorsOf(join(r, ".factory"), "agents/spec-writer.md")).toEqual([
-    'skills: no skill "ghost": looked in .factory/skills/ghost/SKILL.md, then ~/.factory/skills/ghost/SKILL.md',
-    'skills: "../up" is not a skill name (a folder name under skills/)',
+    'skills: no skill "ghost": looked in .factory/skills/ghost/SKILL.md, then ~/.factory/skills/ghost/SKILL.md, then .claude/skills/ghost/SKILL.md, ~/.claude/skills/ghost/SKILL.md',
+    'skills: "../up" is not a skill name (a folder name under skills/, or plugin:skill)',
   ]);
   // The repo's skill files are checked too, and a skill's other files are left alone.
   writeFileSync(join(r, ".factory/skills/mine/helper.sh"), "echo hi\n");
@@ -82,7 +86,7 @@ test("factory init installs the skills, and factory validate lists them and chec
     writeFileSync(join(h, "agents/learner.md"), readFileSync(join(h, "agents/learner.md"), "utf8").replace(/\n---\n/, "\nskills: [commit-message, ghost]\n---\n"));
     out.length = 0;
     expect(() => main(["validate", "--name", "sk"], (s) => out.push(s))).toThrow("1 of");
-    expect(out.join("\n")).toContain('learner.md\n    skills: no skill "ghost": looked in ~/.factory/skills/ghost/SKILL.md');
+    expect(out.join("\n")).toContain('learner.md\n    skills: no skill "ghost": looked in ~/.factory/skills/ghost/SKILL.md, then ~/.claude/skills/ghost/SKILL.md');
   } finally { process.chdir(cwd); }
 });
 
@@ -179,4 +183,74 @@ test("Overwatch, a factory agent, gets the skills its file lists from ~/.factory
   expect(argv).toContain(`--plugin-dir=${join(h, ".skills/overwatch")}`);
   expect(argv).toContain("--tools=Read,Skill");
   expect(readdirSync(join(h, ".skills/overwatch/skills"))).toEqual(["tour"]);
+});
+
+// Claude Code's own skills: <repo>/.claude/skills/<name>, ~/.claude/skills/<name>, or plugin:skill.
+const native = () => {
+  const h = home();
+  const r = repo();
+  const fakeHome = (process.env.HOME = mkdtempSync(join(tmpdir(), "skills-claude-home-"))); // never the real ~/.claude
+  return { h, r, mine: join(r, ".claude/skills"), theirs: join(fakeHome, ".claude/skills") };
+};
+
+test("a listed name resolves factory first, else the repo's .claude/skills, else ~/.claude/skills", () => {
+  const { h, r, mine, theirs } = native();
+  skill(mine, "repo-native");
+  skill(theirs, "home-native");
+  skill(theirs, "clash", "Native.");
+  skill(join(h, "skills"), "clash", "Factory.");
+  skill(mine, "both");
+  skill(theirs, "both");
+  expect(resolveSkill([r], "repo-native")).toEqual({ kind: "native", dir: join(mine, "repo-native") });
+  expect(resolveSkill([r], "home-native")).toEqual({ kind: "native", dir: join(theirs, "home-native") });
+  expect(resolveSkill([], "home-native")?.kind).toBe("native");
+  expect(resolveSkill([], "repo-native")).toBeNull(); // no repo: only ~/.claude
+  expect(resolveSkill([r], "clash")).toEqual({ kind: "factory", dir: join(h, "skills", "clash") }); // factory wins
+  expect(resolveSkill([r], "both")?.dir).toBe(join(mine, "both")); // the repo's native wins over the account's
+  expect(resolveSkill([r], "ghost")).toBeNull();
+  expect(resolveSkill([r], "superpowers:brainstorming")).toEqual({ kind: "plugin", dir: null });
+});
+
+test("traversal and malformed names never resolve", () => {
+  const { r } = native();
+  for (const bad of ["../up", "a/b", "..", "a:../b", "a:b:c", ":x", "x:", "a:b/c", "/etc"]) expect([bad, resolveSkill([r], bad)]).toEqual([bad, null]);
+});
+
+test("validate: a native or plugin-qualified skill is not missing; a ghost still is", () => {
+  const { r, mine, theirs } = native();
+  skill(mine, "n1");
+  skill(theirs, "n2");
+  writeFileSync(join(r, ".factory/agents/spec-writer.md"), agentText("skills: [n1, n2, ghost, plug:thing, a:../b]\n"));
+  const errors = errorsOf(join(r, ".factory"), "agents/spec-writer.md");
+  expect(errors).toHaveLength(2);
+  expect(errors[0]).toContain('no skill "ghost"');
+  expect(errors[0]).toContain(".claude/skills/ghost/SKILL.md");
+  expect(errors[1]).toContain('"a:../b" is not a skill name');
+});
+
+test("a native skill is not copied into the session plugin; only factory ones are", () => {
+  const { h, r, mine } = native();
+  skill(join(h, "skills"), "f");
+  skill(mine, "n");
+  const at = join(mkdtempSync(join(tmpdir(), "skills-folder-")), ".skills", "builder");
+  expect(sessionPlugin(at, ["f", "n", "p:q"], [r])).toBe(at);
+  expect(readdirSync(join(at, "skills"))).toEqual(["f"]);
+  expect(sessionPlugin(at, ["n"], [r])).toBeNull();
+});
+
+test("tools plus only native skills: Skill is added to --tools", () => {
+  const argv = ["claude", "--model", "m", "the brief"];
+  expect(withAccess(argv, { skills: ["n"], tools: ["Read"] }, null)).toEqual(["claude", "--tools=Read,Skill", "--model", "m", "the brief"]);
+  expect(withAccess(argv, { skills: ["n"], tools: ["Read", "Skill"] }, null)).toEqual(["claude", "--tools=Read,Skill", "--model", "m", "the brief"]);
+  expect(withAccess(argv, { skills: ["n"] }, null)).toEqual(argv); // no tools list: every tool already
+  expect(withAccess(argv, { skills: [], tools: ["Read"] }, null)).toEqual(["claude", "--tools=Read", "--model", "m", "the brief"]);
+});
+
+test("the brief's skills line: factory skills as factory:<name>, native and plugin ones plain", () => {
+  const { h, r, mine } = native();
+  skill(join(h, "skills"), "f");
+  skill(mine, "n");
+  expect(skillsLine({ skills: ["f", "n", "p:q"] }, [r])).toBe("Your skills: factory:f, n, p:q. Load one with the Skill tool when the work fits its description; you have no other skills.");
+  expect(skillsLine({ skills: ["f"] })).toContain("factory:f");
+  expect(skillsLine({})).toBe("");
 });

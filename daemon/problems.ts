@@ -7,7 +7,7 @@ import type { Database } from "bun:sqlite";
 import { leadRepo } from "./db.ts";
 import { ask } from "./ask.ts";
 import { journal } from "./journal.ts";
-import { skillDir, type Access } from "./skills.ts";
+import { resolveSkill, type Access } from "./skills.ts";
 
 export type FactoryProblem = { key: string; kind: string; agent: string; item: string; detail: string; first_seen: string; last_seen: string; count: number; tickets: number[]; routed_to: string[]; needs_person: boolean };
 
@@ -19,7 +19,7 @@ export function accessGaps(agent: Access | null, repos: (string | null | undefin
   const tools = Array.isArray(agent?.tools) ? list(agent!.tools) : null; // no list: every tool
   return [
     ...(tools ? need.filter((t) => !tools.includes(t)).map((t) => ({ kind: "tool", item: t })) : []),
-    ...list(agent?.skills).filter((s) => !skillDir(repos, s)).map((s) => ({ kind: "skill", item: s })),
+    ...list(agent?.skills).filter((s) => !resolveSkill(repos, s)).map((s) => ({ kind: "skill", item: s })),
   ];
 }
 
