@@ -45,7 +45,8 @@ import { learnerDigest, learnerDue, learnerHold, learningHold, learnerSuggest, l
 import { entries as memoryEntries, learnerMemoryFile, readLearnerMemory } from "./learnermemory.ts";
 import { noteAttention, waiting } from "./attention.ts";
 import { ciHistory, observedTickets, observePrs, watchPrs } from "./watch.ts";
-import { batchCandidates, toolStats } from "./toolcalls.ts";
+import { toolStats } from "./toolcalls.ts";
+import { bySaving, refreshPool } from "./candidates/pool.ts";
 import { dropEffects, dropped, followIssues, reportBlocked } from "./lifecycle.ts";
 import { judge } from "./comments.ts";
 import { disagreements, examples, label, pushbackGate, runAgreement } from "./agreement.ts";
@@ -827,17 +828,19 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       change(db, () => label(db, { ticket: Number(sub), n, verdict, now: now() }));
       log(`#${sub}: C${n} labelled ${verdict}; factory agreement uses it`);
     } else if (cmd === "tools") {
-      // Tool calls (toolcalls.ts): one ticket's, or every ticket's with the runs a script could batch.
+      // Tool calls (toolcalls.ts): one ticket's, or every ticket's with the candidate pool (what a script could do).
       const id = sub === undefined ? null : Number(sub);
       if (id !== null && !Number.isInteger(id)) throw new Error("usage: factory tools [ticket] [--json]");
       const s = toolStats(db, id);
-      const batch = id === null ? batchCandidates(db) : [];
-      if (json) return log(JSON.stringify({ ...s, batch_candidates: batch }));
+      const lp = leadRepo(db)?.path;
+      const scripts = scriptsConfig(lp ? readFactory(lp) : undefined, readAccount());
+      const pool = id === null ? refreshPool(db, scripts).filter((c) => ["new", "asked", "building"].includes(c.state)).sort(bySaving) : [];
+      if (json) return log(JSON.stringify({ ...s, candidates: pool }));
       log(`${id === null ? "all tickets" : `#${id}`}: ${s.calls} calls, ${s.errors} errors, ${s.output_kb} KB of output`);
       for (const t of s.by_tool) log(`  ${t.tool}: ${t.calls} calls, ${t.errors} errors, ${t.avg_output_kb} KB each`);
       for (const b of s.big_outputs) log(`  big: ${b.tool} ${b.input} (${b.output_kb} KB)`);
       for (const r of s.repeats) log(`  repeated ${r.times}x: ${r.tool} ${r.input}`);
-      for (const b of batch) log(`  batch: ${b.run.join(" > ")} (${b.times} times in ${b.tickets} tickets)`);
+      for (const c of pool) log(`  candidate #${c.id}: ${c.intent} (${c.evidence.length} runs in ${new Set(c.evidence.map((e) => e.ticket)).size} tickets, ${c.found_by.join("+")}, ${c.state})`);
     } else if (cmd === "ci") {
       const id = sub === undefined ? undefined : Number(sub);
       if (id !== undefined && !Number.isInteger(id)) throw new Error("usage: factory ci [id]");
@@ -1392,7 +1395,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
         if (json) return log(JSON.stringify(d));
         log(`learn.target: ${d.target} · ${d.tickets.merged} merged of ${d.tickets.finished} finished · revert rate ${Math.round(d.tickets.revert_rate * 100)}%`);
         for (const t of d.trend) log(`  ${t.tickets}: ${t.value ?? "–"} (${t.n})`);
-        log(`tool calls: ${d.tools.calls}${d.tools.per_ticket != null ? ` (${d.tools.per_ticket} a ticket)` : ""}, ${d.tools.errors} errors, ${d.tools.batch_candidates.length} batch candidate${d.tools.batch_candidates.length === 1 ? "" : "s"}`);
+        log(`tool calls: ${d.tools.calls}${d.tools.per_ticket != null ? ` (${d.tools.per_ticket} a ticket)` : ""}, ${d.tools.errors} errors, ${d.candidates.length} candidate${d.candidates.length === 1 ? "" : "s"}`);
         for (const x of d.settings) log(`  ${x.key} = ${x.value}: ${x.merged}/${x.tickets} merged, ${x.reverted} reverted, target ${x.target ?? "–"}`);
         const due = learnerDue(db, lead.path, new Date());
         log(`next run: ${due.due ? (learnerHold(db, lead.path, new Date()) ?? `due (${due.why})`) : due.why}`);

@@ -8,9 +8,13 @@ import { scriptsBudget } from "./learner.ts";
 import { readAccount } from "./account.ts";
 import { readFactory } from "./runner.ts";
 import { briefLines, listScripts, scriptRuns, scriptsConfig, type AutoCreate, type ScriptRun } from "./scripts.ts";
-import { scriptStats, windows, type ScriptStat } from "./scriptstats.ts";
+import { scriptStats, type ScriptStat } from "./scriptstats.ts";
 import { parseParams, type Param } from "./scriptjobs.ts";
-import { batchCandidates, callRuns, dependent, shape } from "./toolcalls.ts";
+import { callRuns, shape } from "./toolcalls.ts";
+import { bySaving, coveredBy, occurrenceCalls, refreshPool } from "./candidates/pool.ts";
+import type { Param as CandidateParam } from "./candidates/types.ts";
+import { commandOf } from "./learner.ts";
+import { getMeta } from "./db.ts";
 
 export const SOURCE_CAP = 20 * 1024;
 export const JOBS_RECENT = 20;
@@ -39,10 +43,16 @@ export type PageJob = {
   id: number; kind: "build" | "fix"; name: string; scope: "repo" | "global"; status: "queued" | "running" | "done" | "failed" | "held"; why: string | null;
   tokens_in: number; tokens_out: number; usd: number | null; runs: number; started_at: string | null; done_at: string | null; result: string | null;
 };
+// One pool candidate (candidates/pool.ts) as the page shows it: a function (intent, params, output), where it was seen, and one example.
 export type PageCandidate = {
-  run: string[]; example: string[]; tickets: number; times: number; output_kb: number | null;
-  state: "new" | "asked" | "building"; dependent: boolean;
-  request: { id: number; name: string | null; spec: string | null; at: string; delivered_at: string | null } | null;
+  id: number; intent: string;
+  name: string | null; // the script the learner chose for it, once it has built or asked; else null
+  params: CandidateParam[]; output: string; found_by: string[];
+  tickets: number; runs: number; out_kb: number | null;
+  example: { ticket: number; role: string | null; commands: string[] } | null; // the newest occurrence: its ticket, the stage it ran in, the whole commands
+  state: "new" | "asked" | "building" | "dismissed"; dependent: boolean;
+  request: { id: number; name: string | null; spec: string | null; at: string; delivered_at: string | null } | null; // the ask the learner filed for it
+  why: string | null; when: string | null; // for a dismissed one: the learner's (or the person's) reason, and when
 };
 export type ScriptsPage = {
   at: string;
@@ -142,19 +152,27 @@ export function scriptsPage(db: Database, o: { repo?: string | null; now?: strin
     };
   });
 
-  // Repeated runs of calls no script replaces yet; a request the learner filed for one moves it on.
-  const replaced = new Set(listScripts(where).map((s) => s.replaces.join(" > ")).filter(Boolean));
-  const requests = openAsks(db, "maintainer").filter((a) => a.from === "learner" && a.text.startsWith("Write factory script"));
-  const candidates = batchCandidates(db, 12).filter((c) => !replaced.has(c.run.join(" > "))).map((c): PageCandidate => {
-    const label = c.run.join(" > ");
-    const req = requests.find((a) => a.why?.includes(label)) ?? null;
-    const total = runs.flatMap((r) => windows(r, c.run)).reduce((n, w) => n + w.reduce((m, x) => m + x.output_bytes, 0), 0);
-    return {
-      run: c.run, example: c.example, tickets: c.tickets, times: c.times, output_kb: kb(total),
-      state: !req ? "new" : req.delivered_at ? "building" : "asked", dependent: dependent(c.run),
-      request: req && { id: req.id, name: req.text.match(/^Write factory script "([^"]+)"/)?.[1] ?? null, spec: req.why?.match(/- Spec: (.*)/)?.[1] ?? null, at: req.at, delivered_at: req.delivered_at },
-    };
-  });
+  // The pool, refreshed: what no script replaces yet. A request the learner filed for one moves it on; a dismissed one keeps its reason.
+  const replaces = listScripts(where).map((s) => s.replaces);
+  const cfg = scriptsConfig(o.repo ? readFactory(o.repo) : undefined, readAccount());
+  const askRow = db.query("SELECT id, text, why, at, delivered_at FROM asks WHERE id = ?");
+  const candidates = refreshPool(db, cfg, new Date(nowIso))
+    .filter((c) => c.state !== "replaced" && !replaces.some((r) => coveredBy(c.intent, r))).sort(bySaving)
+    .map((c): PageCandidate => {
+      const req = c.request == null ? null : askRow.get(c.request) as { id: number; text: string; why: string | null; at: string; delivered_at: string | null } | null;
+      const name = getMeta(db, `learner:candidate-name:${c.id}`) ?? req?.text.match(/"([^"]+)"/)?.[1] ?? null;
+      const dismissed = c.state === "dismissed" ? (() => { try { return JSON.parse(getMeta(db, `learner:decision:candidate:${c.id}`) ?? "null"); } catch { return null; } })() : null;
+      const e = [...c.evidence].sort((a, b) => b.last.localeCompare(a.last))[0];
+      const role = e ? (db.query("SELECT stage FROM sessions WHERE id = ?").get(e.session) as { stage: string } | null)?.stage ?? null : null;
+      return {
+        id: c.id, intent: c.intent, name, params: c.params, output: c.output, found_by: c.found_by,
+        tickets: new Set(c.evidence.map((x) => x.ticket)).size, runs: c.evidence.length, out_kb: c.estimate.output_kb,
+        example: e ? { ticket: e.ticket, role, commands: occurrenceCalls(db, e).map(commandOf) } : null,
+        state: c.state as PageCandidate["state"], dependent: c.estimate.dependent,
+        request: req && { id: req.id, name, spec: req.why?.match(/- (Level [^\n]*)/)?.[1] ?? null, at: req.at, delivered_at: req.delivered_at },
+        why: dismissed?.why ?? null, when: dismissed?.at ?? null,
+      };
+    });
 
   const decisions = (db.query("SELECT id, script, verdict, why, at, ask FROM script_decisions ORDER BY id DESC LIMIT 50").all() as { id: number; script: string; verdict: string; why: string | null; at: string; ask: string | null }[])
     .map(({ ask, ...d }) => ({ ...d, ask: askOf(db, ask) }));
@@ -163,7 +181,7 @@ export function scriptsPage(db: Database, o: { repo?: string | null; now?: strin
   return {
     at: nowIso,
     auto_create: scriptsConfig(o.repo ? readFactory(o.repo) : undefined, readAccount()).auto_create,
-    totals: { scripts_in_use: t.scripts_in_use, calls_saved: t.calls_saved, output_saved_kb: t.output_saved_kb, runs: t.runs, misses: t.misses, calls_per_ticket: callsPerTicket(db, now), candidates: candidates.filter((c) => !c.dependent).length, build_tokens_30d: buildTokens30d(db, now) },
+    totals: { scripts_in_use: t.scripts_in_use, calls_saved: t.calls_saved, output_saved_kb: t.output_saved_kb, runs: t.runs, misses: t.misses, calls_per_ticket: callsPerTicket(db, now), candidates: candidates.filter((c) => c.state !== "dismissed" && !c.dependent).length, build_tokens_30d: buildTokens30d(db, now) },
     budget: o.repo ? scriptsBudget(db, o.repo, new Date(nowIso)) : null,
     scripts, candidates, jobs: pageJobs(db), decisions,
   };

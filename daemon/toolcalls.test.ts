@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { open, setRepo, setWork } from "./db.ts";
 import { recordUsage, transcriptDir } from "./usage.ts";
-import { batchCandidates, parseToolCalls, shape, toolStats } from "./toolcalls.ts";
+import { refreshPool } from "./candidates/pool.ts";
+import { parseToolCalls, shape, toolStats } from "./toolcalls.ts";
 import { learnerDigest, ticketMetric } from "./learner.ts";
 
 const call = (id: string, at: string, name: string, input: object) =>
@@ -72,10 +73,10 @@ test("the daemon records tool calls once, fills a late result in, and the learne
   expect(ticketMetric(db, 1, "tool_calls_per_pr")).toBe(5);
 
   // The same git status > git diff > git log run in two tickets: a script's job.
-  expect(batchCandidates(db)).toMatchObject([{ run: ["Bash: git status", "Bash: git diff", "Bash: git log"], tickets: 2, times: 2 }]);
+  expect(refreshPool(db).map((c) => [c.intent, c.found_by])).toEqual([["git status > git diff > git log -<n>", ["window"]]]);
   const d = learnerDigest(db, "/work/trees/acme/a");
   expect(d.tools).toMatchObject({ calls: 9, per_ticket: 4.5 });
-  expect(d.tools.batch_candidates).toHaveLength(1);
+  expect(d.candidates).toHaveLength(1);
 });
 
 test("the same call made three times in one ticket shows as a repeat; edits don't", () => {

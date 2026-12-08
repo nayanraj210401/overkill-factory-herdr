@@ -82,11 +82,12 @@ The digest's `tools` is every recorded call (one row per call, from the agents' 
 - `by_tool`: calls, errors and the average output size of each tool.
 - `big_outputs`: the calls whose output was biggest. Every byte of it sits in the agent's context for the rest of the session.
 - `repeats`: a call one ticket made three or more times, so its answer was already in the context.
-- `batch_candidates`: a run of 3 to 5 calls in a row (`run`, by tool and Bash command) that `tickets` different tickets made.
+
+What a script could do instead is in the digest's `candidates` (see Scripts below).
 
 What to propose:
 
-- **A batch script**: see Scripts below. It is a verdict, not a proposal.
+- **A script**: see Scripts below. It is a verdict, not a proposal.
 - **A trimmed output**, for a `big_outputs` entry that is mostly noise (a flag, a filter, `head`): name the call and what to cut.
 - **A lesson**, for a `repeats` entry: what the agent should keep from the first answer instead of asking again.
 - **A fix**, for a tool whose `errors` are a large share of its `calls`.
@@ -102,11 +103,20 @@ A factory script is one command that does a run of calls and prints one short an
 `calls_saved`, `output_saved_kb`, `misses` (times an agent made the calls by hand though it was told
 about the script), `adoption`, `tickets_since_trial` and `effects`. `scripts_budget` is `budget.scripts` today, the budget that pays for script work
 (`limit`, `spent`, `left` (null: no cap), `resets_at` and `by_script`). `budget` is `budget.learning`, which pays for
-your own runs and benchmarks, not scripts. `batch_candidates` no longer lists runs a script already replaces.
+your own runs and benchmarks, not scripts.
+
+The digest's `candidates` is the candidate pool: up to `scripts.candidate_limit` (default 12) things a script could do,
+best saving first, in state `new`, `asked` or `building` (dismissed ones, and ones a script already replaces, are left out).
+A candidate is a function. Each has an `id`, an `intent` (for a call run, its normalized commands joined by " > ", with paths,
+numbers, refs and quoted strings shown as `<path>`, `<n>`, `<ref>`, `<str>`), `params` (what differed between occurrences, with an example
+value), `output` (what the caller used from the result; empty when no one has said), `span` (`calls`, `stage` or `turn`), `tickets` and `runs`,
+an `estimate` (`calls` and `output_kb` kept out of context, `confidence`, `dependent`: a later call needs an earlier call's output, so a script can't
+replace it), `found_by` (the strategies that proposed it) and up to 3 `examples`: a ticket, the `params` it used, and the whole `commands` it ran.
+Read the commands: the intent is a guess at what they were for. Don't build from the intent alone.
 
 Be greedy. Rank the scripts and candidates by what they save per token they cost, and spend `scripts_budget.left`
 on the best first. Never start a build or a fix the scripts budget can't finish (the scripter's runs are what it spends). Give one verdict for every script,
-and one for each candidate worth building (at most a few). The daemon applies them; you write no file.
+and one for each candidate you judge (at most a few). The daemon applies them; you write no file.
 
 | Verdict | When |
 |---|---|
@@ -136,6 +146,33 @@ past invocations of the run from the tool calls (the ticket, the original calls 
 hands them to the scripter, which must reproduce each one. Name the tickets whose calls show the run best, or leave it out.
 (`ARGS` and `PRINTS` still read as `PARAMS` and `OUTPUT`.) An `ask` has `QUESTION: <what the person decides>`.
 A block missing a field, or naming an unknown verdict, is skipped.
+
+A candidate gets its own block, by its `id`:
+
+```
+CANDIDATE: <build | ask | skip | dismiss> <id>
+WHY: <the numbers behind it, in one line>
+```
+
+| Verdict | When |
+|---|---|
+| `build` | As a `SCRIPT: build`: the same fields, plus `NAME: <script name>` (without it the daemon names it from the intent). `REPLACES` is optional and defaults to the candidate's intent. The scripter gets the candidate's own occurrences as its examples. |
+| `ask` | The numbers don't settle it. `QUESTION:` (and optionally `NAME:`); the candidate shows as `asked`. |
+| `skip` | Not now; it stays in the pool and you see it next run. |
+| `dismiss` | Not a script's job: its calls depend on each other, the commands are noise, or the saving is too small. It stays dismissed (the daemon remembers it, with your `WHY`) and leaves the digest. The same applies when the person declines its build. |
+
+You may also add a candidate the pool lacks (found by you, `found_by: learner`), when the digest's examples show a repeated job no
+strategy named. It needs the tickets that show it:
+
+```
+NEW-CANDIDATE: <the intent, one sentence>
+PARAMS: <name: meaning; name: meaning, or none>
+OUTPUT: <the one short answer>
+EXAMPLES: <ticket ids>
+```
+
+It joins the pool as `new`; judge it with a `CANDIDATE:` block on a later run, once you see its id. The daemon still applies `scripts.min_tickets`
+and the scripts budget to a `CANDIDATE: build`, as for any build.
 
 ```
 SCRIPT: build ticket-context

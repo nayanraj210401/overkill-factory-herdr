@@ -13,7 +13,7 @@ The page design is `docs/prototypes/scripts/index.html` (published privately at 
 | Piece | Where | State |
 |---|---|---|
 | Every tool call recorded, one row per call (tool, input preview, input and output size, error) | `daemon/usage.ts` → `parseToolCalls`, `recordToolCalls` in `daemon/toolcalls.ts`; runs on every daemon tick | Built (#216) |
-| Runs of 3–5 calls that two or more tickets made (`batch_candidates`), compared by first word of the command | `batchCandidates` in `daemon/toolcalls.ts`; computed on demand | Built; to be replaced by the candidate pool (see "The candidate pool") |
+| Runs of 3–5 calls that two or more tickets made (the digest's `candidates`), compared by normalized command | The candidate pool (`daemon/candidates/`); `batchCandidates` is deleted | Built (slices 1 and 2 of "The candidate pool") |
 | The learner sees the candidates in its digest and may propose "a batch script" (a job for the scripter) | `learnerDigest` and `runLearner` in `daemon/learner.ts`; `agents/learner.md` "Tool calls" | Built |
 | `learn.target: tool_calls_per_pr` | `ticketMetric` in `daemon/learner.ts` | Built |
 | `budget.learning` (default 10% of the day), with the learner held when it's spent; script work now has its own `budget.scripts` (slice 11) | `daemon/budget.ts`, `learnerHold` | Built |
@@ -69,7 +69,7 @@ set -euo pipefail
 ...
 ```
 
-- `replaces` uses the same labels as `batchCandidates` (`shape()` in `daemon/toolcalls.ts`). That is how a run made by hand is matched to the script that replaces it.
+- `replaces` uses call labels (`shape()` in `daemon/toolcalls.ts`). That is how a run made by hand is matched to the script that replaces it.
 - `effects`: `read` or `write`. Whether a script needs the person's approval before it is built and trialled is `scripts.auto_create`.
 - `roles`: which agents see it in their brief. Leave it out for every role.
 - A script may have helper files next to it (`ticket-context.jq`). A script is either `scripts/<name>` (a single file) or `scripts/<name>/run` with helpers in the same folder.
@@ -126,7 +126,7 @@ Per script, over a window (30 days on the page, the newest finished tickets in t
 - **runs**, **errors** (non-zero exit), **average output size**
 - **calls saved**: runs × (calls in `replaces` − 1)
 - **output saved**: the replaced calls' average output (from `tool_calls`) minus the script's average output. This can be negative, as with `lint-explain`.
-- **misses**: sessions that made the `replaces` run by hand after the script reached trial. This is `callRuns`' window matching (shared with `batchCandidates`), limited to sessions that started after the script's trial start and whose brief listed it (`script_listings`).
+- **misses**: sessions that made the `replaces` run by hand after the script reached trial. This is `callRuns`' window matching (shared with the pool's `window` strategy), limited to sessions that started after the script's trial start and whose brief listed it (`script_listings`).
 - **adoption**: runs ÷ (runs + misses)
 - **cost**: tokens the scripter spent on its jobs for the script, all time (see Budget)
 
@@ -136,7 +136,7 @@ Digest additions (`learnerDigest`):
 - `scripts`: each script's state, scope, the numbers above, and its cost so far
 - `budget`: `budget.learning` today, what's spent, and by what (learner runs, benchmarks)
 - `scripts_budget`: `budget.scripts` today, `{limit, spent, left, resets_at, by_script}`; the learner reads it for every script decision
-- the existing `batch_candidates`, minus runs a script already replaces.
+- `candidates`, the pool (see "The candidate pool"), minus what a script already replaces.
 
 `agents/learner.md` gets a "Scripts" section that replaces today's "A batch script" bullet. Each run, the learner gives every script and the top candidates one verdict:
 
@@ -275,7 +275,7 @@ One feature per sub-agent. Each slice ended with its tests and `scripts/check.sh
    - Check PostToolUse `additionalContext` on the pinned Claude Code first.
    - `daemon/nudge.ts`, once per script per session, behind `scripts.nudge`.
    - Done when: a test session making `gh issue view` gets the line once.
-5. **Measuring.** **Built** (`scriptStats` in `daemon/scriptstats.ts`, `script_listings` written at session start and handoff, `callRuns` shared with `batchCandidates`, `factory script stats`; cost stays null until slice 7).
+5. **Measuring.** **Built** (`scriptStats` in `daemon/scriptstats.ts`, `script_listings` written at session start and handoff, `callRuns` shared with the pool's `window`, `factory script stats`; cost stays null until slice 7).
    - `factory script stats`: calls saved, output saved, misses, adoption, cost.
    - Done when: the numbers on fixture transcripts match a hand count.
 6. **The learner.** **Built** (`parseVerdicts` and `applyVerdict` in `daemon/learner.ts`: digest `scripts` and `budget`, verdicts to `script_decisions`, `promote`/`archive` change state, `build`/`fix` queue scripter jobs (slice 14), `archive` is applied by the daemon, `ask`, write builds and over-budget builds go to Overwatch; the `scripts.*` thresholds in config).
@@ -325,7 +325,7 @@ The learner is a one-shot `claude -p` run, so it keeps what it must remember in 
 
 ## The candidate pool
 
-**Planned, not built.** It replaces `batchCandidates`. The sliding window stays as one strategy among several.
+**Slices 1 and 2 built; 3 to 5 planned.** It replaced `batchCandidates` (deleted). The sliding window stays as one strategy among several. `found_by` holds strategy names: `window`, `repeat`, `heavy`, `stage` and `learner`.
 
 ### Why the window isn't enough
 
@@ -364,15 +364,15 @@ A strategy reads recorded work and returns candidates. The pool merges candidate
 
 The learner is the only step that has to understand the work, so it decides:
 
-- The digest's `batch_candidates` becomes `candidates`: the pool, top N by estimated saving, each with its fields and two or three evidence examples, full commands included.
-- Per candidate it answers `build`, `ask`, `skip` or `dismiss` (it already answers `build` and `ask` for candidates; `skip` and `dismiss` are new, and a `dismiss` is remembered like a declined build).
-- It may add candidates (`found_by: learner`) with `intent`, `params`, `output`, and `EXAMPLES:` (tickets or calls), and may merge or split pool entries.
+- The digest's `batch_candidates` became `candidates` (top level): the pool, top `scripts.candidate_limit` by estimated saving, state `new`, `asked` or `building`, each with its fields and up to three evidence examples, full commands included. The digest refreshes the pool.
+- Per candidate it answers `CANDIDATE: build|ask|skip|dismiss <id>` with `WHY:` (and a build's `NAME`, `LEVEL`, `PARAMS`, `OUTPUT`, `SAVING`, `EFFECTS`, `EXAMPLES`). `build` and `ask` take the script path and set the candidate `building` or `asked` (its `request` is the Overwatch ask); `dismiss` sets `dismissed`, stays across refreshes, and is remembered like a declined build (`learner:decision:candidate:<id>`). The person declining a candidate's build approval dismisses it too.
+- It may add candidates with `NEW-CANDIDATE: <intent>`, `PARAMS`, `OUTPUT` and `EXAMPLES:` (tickets), stored `found_by: ["learner"]`, span `stage`, and kept by refreshes. Merging or splitting pool entries is not built.
 - The learner only proposes; the daemon files the jobs, checks `scripts.min_tickets`, and applies the budget, as for any verdict.
 
 ### What needs checking first
 
-- `tool_calls` has the tool, a 300-character flattened input preview, sizes and error. It has **no** user prompts, assistant text, reasoning, or whole inputs. `parseToolCalls` reads the transcript JSONL but skips those lines. `stage` and `heavy` need either a new table (`turns`: ticket, session, prompt, reply, call range) filled by the same scan, or a re-read of the transcript files when a strategy runs. Check which transcripts are kept and for how long before choosing.
-- The 300-character preview cuts long commands, so normalization sees a truncated command. Raise the limit or store a hash of the whole command.
+- `tool_calls` has the tool, a 1000-character flattened input preview, sizes and error. It has **no** user prompts, assistant text, reasoning, or whole inputs. `parseToolCalls` reads the transcript JSONL but skips those lines. `stage` and `heavy` need either a new table (`turns`: ticket, session, prompt, reply, call range) filled by the same scan, or a re-read of the transcript files when a strategy runs. Check which transcripts are kept and for how long before choosing.
+- The preview was 300 characters and cut long commands; it is 1000 now (`PREVIEW` in `daemon/toolcalls.ts`), applying to calls recorded from then on. Older rows stay cut.
 - How much of a transcript the learner may see is a token cost against `budget.learning`. Give `stage` summaries, not raw text.
 
 ### Storage
@@ -391,8 +391,8 @@ A card shows the intent as its title, the params and the output in the function 
 
 One feature per sub-agent. Each ends with its tests and `scripts/check.sh` passing.
 
-1. **The pool and `window`.** The `script_candidates` table, the candidate type, the strategy interface, `normalize()` for commands, and `window` and `repeat` on it. `batchCandidates` is kept behind `scripts.candidate_strategies` until slice 2 lands. Done when: two `cd`/`grep` runs with different paths are one candidate, and `cd && grep` and `cd && sed` are two.
-2. **The learner reads the pool.** The digest's `candidates`, the `skip`/`dismiss` verdicts, learner-added candidates, and the `agents/learner.md` text. The digest, CLI and page stop calling `batchCandidates`, and it is deleted. Done when: a fixture digest gets a candidate with intent, params and examples, and a `dismiss` sticks.
+1. **The pool and `window`.** **Built.** The `script_candidates` table, the candidate type, the strategy interface, `normalize()` for commands, and `window` and `repeat` on it. Done when: two `cd`/`grep` runs with different paths are one candidate, and `cd && grep` and `cd && sed` are two.
+2. **The learner reads the pool.** **Built.** The digest's `candidates`, the `skip`/`dismiss` verdicts, learner-added candidates, and the `agents/learner.md` text. The digest, CLI and page stop calling `batchCandidates`, and it is deleted. Done when: a fixture digest gets a candidate with intent, params and examples, and a `dismiss` sticks.
 3. **The page.** The function-form cards, the example row and Dismiss. Prototype first, then `mods/factory-scripts` and `lib/scripts.js`.
 4. **Transcript strategies.** Decide the storage (the `turns` table or re-reading), then `heavy` and `stage`. Done when: a fixture transcript with a stage repeated in two tickets in different words becomes one candidate.
 5. **Matching on signatures.** Misses, output saved and `buildExamples` match a hand-made run by the candidate's evidence and normalized commands instead of `shape` labels, and `nudge.ts` matches the same way. Done when: the numbers on fixture transcripts match a hand count, with old-style `replaces` scripts unchanged.
