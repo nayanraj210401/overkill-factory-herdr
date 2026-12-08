@@ -11,6 +11,9 @@ import { tokensToday } from "./budget.ts";
 import { decide, learnerDigest, learnerDue, learnerHold, learningCap, learningSpent, parseProposals, parseVerdicts, runLearner } from "./learner.ts";
 import { validateFile } from "./validate.ts";
 import { listJobs } from "./scriptjobs.ts";
+import { listCandidates, refreshPool } from "./candidates/pool.ts";
+import { scriptsConfig } from "./scripts.ts";
+import { scriptsPage } from "./scriptspage.ts";
 import { ask, openAsks } from "./ask.ts";
 import { transcriptDir } from "./usage.ts";
 import { appendDecision, appendNotes, forRun, learnerMemoryFile, readLearnerMemory } from "./learnermemory.ts";
@@ -66,7 +69,7 @@ test("the digest: outcomes by setting value, the target's trend, reverts, lesson
     s.db.query("INSERT INTO comments (ticket, n, pr, gh_id, thread, author, body, at) VALUES (?, ?, 1, ?, 'th', 'sam', ?, ?)").run(t, n, `g${t}${n}`, n === 2 ? "Something else." : "Please add a test for this!", NOW);
 
   const d = learnerDigest(s.db, s.repo);
-  expect(Object.keys(d)).toEqual(["target", "floor", "tickets", "trend", "settings", "overrides", "lessons", "repeated_comments", "open_requests", "memory", "reviews", "tools", "scripts", "budget", "scripts_budget", "script_jobs"]);
+  expect(Object.keys(d)).toEqual(["target", "floor", "tickets", "trend", "settings", "overrides", "lessons", "repeated_comments", "open_requests", "memory", "reviews", "tools", "candidates", "scripts", "budget", "scripts_budget", "script_jobs"]);
   expect(d.target).toBe("cost_per_pr");
   expect(d.tickets).toEqual({ finished: 5, merged: 4, reverted: 1, revert_rate: 0.25 });
   expect(d.trend).toEqual([{ tickets: "#101–#102", value: 5, n: 2 }, { tickets: `#${a}–#${b}`, value: 2, n: 2 }]);
@@ -190,12 +193,12 @@ test("budget.learning: a share of the day's budget or tokens, charged with each 
   expect(learningCap(setup("budget: { learning: 2M/100k }\n").repo)).toEqual({ input: 2_000_000, output: 100_000 });
   expect(learningCap(setup("budget: { learning: 10% }\n").repo)).toBeNull(); // a share of no cap
 
-  const s = setup("budget: { learning: 5000/1000 }\nlearn: { warmup_tickets: 0, pause_above: 100% }\n");
+  const s = setup("budget: { learning: 6000/1000 }\nlearn: { warmup_tickets: 0, pause_above: 100% }\n");
   expect(s.go()).toMatchObject({ ran: true });
   expect(learningSpent(s.db, new Date(NOW))).toEqual({ input: 1200, output: 50 });
   expect(tokensToday(s.db, new Date(NOW))).toEqual({ input: 1200, output: 50 });
   expect(s.go(NOW, true)).toMatchObject({ ran: true }); // 2400 spent
-  // The next prompt (~3000 tokens) wouldn't fit in what's left of the 5000.
+  // The next prompt (~4500 tokens) wouldn't fit in what's left of the 6000.
   const r = s.go(NOW, true);
   expect(r).toMatchObject({ ran: false, why: expect.stringContaining("budget.learning is spent for today") });
   expect(s.calls.filter((c) => c[0] === "claude")).toHaveLength(2);
@@ -253,13 +256,19 @@ test("the digest has scripts with their numbers and the learning budget, and dro
   const s = scriptsSetup("budget: { learning: 2M/100k }\n");
   const [a, b] = s.many(2, { usd: 1 });
   s.calls(a, b);
-  expect(learnerDigest(s.db, s.repo).tools.batch_candidates.map((c) => c.run)).toEqual([RUN3]);
+  // The pool's candidate: its intent is the normalized commands, with the whole commands of two example runs.
+  const [cand] = learnerDigest(s.db, s.repo).candidates;
+  expect(learnerDigest(s.db, s.repo).candidates).toHaveLength(1);
+  expect(cand).toMatchObject({ intent: "gh issue view <n> > gh pr list > git log -<n>", span: "calls", state: "new", found_by: ["window"], tickets: 2, runs: 2, params: [{ name: "n", example: "1" }, { name: "n2", example: "3" }] });
+  expect(cand.estimate).toMatchObject({ calls: 4, dependent: false });
+  expect(cand.examples).toHaveLength(2);
+  expect(cand.examples[0].commands).toEqual(["gh issue view 1", "gh pr list", "git log -3"]);
   s.put("ctx", RUN3.join(" > "));
   s.put("old", RUN3.join(" > "));
   s.state("ctx", "trial", "2026-11-01T00:00:00Z");
   s.runs("ctx", 4); s.runs("ctx", 1, 1);
   const d = learnerDigest(s.db, s.repo, new Date(NOW));
-  expect(d.tools.batch_candidates).toEqual([]);
+  expect(d.candidates).toEqual([]);
   expect(d.scripts.find((x) => x.name === "ctx")).toMatchObject({ scope: "repo", state: "trial", runs: 5, error_rate: 0.2, calls_saved: 10, misses: 0, tickets_since_trial: 2, effects: "read" });
   expect(d.budget).toEqual({ limit: { input: 2_000_000, output: 100_000 }, spent: { input: 0, output: 0 }, left: { input: 2_000_000, output: 100_000 },
     split: { learner: { input: 0, output: 0 }, benchmarks: { input: 0, output: 0 } }, resets_at: "2026-11-23T00:00:00.000Z" });
@@ -268,7 +277,7 @@ test("the digest has scripts with their numbers and the learning budget, and dro
   s.state("old", "archived");
   s.db.query("DELETE FROM script_state WHERE script = 'ctx'").run();
   s.state("ctx", "archived");
-  expect(learnerDigest(s.db, s.repo).tools.batch_candidates.length).toBe(0); // old's file is still in scripts/, not archived on disk
+  expect(learnerDigest(s.db, s.repo).candidates.length).toBe(0); // old's file is still in scripts/, not archived on disk
 });
 
 test("verdicts: keep records only; fix is queued for the scripter; archive moves the file itself and marks the script; ask goes to Overwatch with its id in the decision", () => {
@@ -426,7 +435,7 @@ test("malformed blocks are skipped and counted; a good block beside them still a
   const p = parseVerdicts(text);
   expect(p.verdicts.map((v) => v.verdict)).toEqual(["keep"]);
   expect(p.malformed).toBe(5);
-  expect(parseVerdicts("NONE")).toEqual({ verdicts: [], malformed: 0 });
+  expect(parseVerdicts("NONE")).toEqual({ verdicts: [], candidates: [], added: [], malformed: 0 });
   const s = scriptsSetup();
   s.many(2); s.put("ctx", RUN3.join(" > "));
   expect(s.verdict(text)).toMatchObject({ status: "done", malformed: 5, scripts: [{ verdict: "keep" }] });
@@ -538,4 +547,111 @@ test("REMEMBER lines land under Notes, at most 3, and the next prompt carries th
 test("learn.memory_max_kb and learn.memory_declined_days are valid factory.yaml keys", () => {
   expect(validateFile("factory.yaml", "name: t\nlearn: { memory_max_kb: 4, memory_declined_days: 7 }\n")).toEqual([]);
   expect(validateFile("factory.yaml", "name: t\nlearn: { memory_max_kb: lots }\n").join()).toContain("memory_max_kb");
+});
+
+// ---- the pool's candidates: CANDIDATE and NEW-CANDIDATE verdicts ----
+
+const CAND = ["CANDIDATE: build 1", "WHY: 3 calls in 2 tickets", "NAME: ticket-ctx", "LEVEL: repo", "PARAMS: n: the ticket number", "OUTPUT: title, PRs, commits", "SAVING: 2 calls per run", "EFFECTS: read"];
+function withCandidate(yaml = "") {
+  const s = scriptsSetup(yaml);
+  const tickets = s.many(2);
+  s.calls(...tickets);
+  const [c] = learnerDigest(s.db, s.repo, new Date(NOW)).candidates; // the digest refreshes the pool
+  return { ...s, tickets, id: c.id };
+}
+
+test("the parser reads CANDIDATE and NEW-CANDIDATE blocks and counts the malformed ones", () => {
+  const p = parseVerdicts([
+    ...CAND, "EXAMPLES: 5",
+    "CANDIDATE: dismiss 2", "WHY: each call needs the one before",
+    "CANDIDATE: skip #3", "WHY: wait for more tickets",
+    "CANDIDATE: ask 4", "WHY: unclear", // no QUESTION
+    "CANDIDATE: keep 5", "WHY: not a candidate verdict",
+    "CANDIDATE: build x", "WHY: not an id",
+    "CANDIDATE: build 6", "WHY: no spec fields",
+    "NEW-CANDIDATE: read an issue with its comments", "PARAMS: issue: the number", "OUTPUT: title and comments", "EXAMPLES: 12, #15",
+    "NEW-CANDIDATE: no tickets", "PARAMS: none", "OUTPUT: one line",
+  ].join("\n"));
+  expect(p.candidates.map((c) => `${c.verdict} ${c.id} ${c.name}`)).toEqual(["build 1 ticket-ctx", "dismiss 2 null", "skip 3 null"]);
+  expect(p.candidates[0].spec).toMatchObject({ level: "repo", params: "n: the ticket number", examples: "5" });
+  expect(p.added).toEqual([{ intent: "read an issue with its comments", params: "issue: the number", output: "title and comments", tickets: [12, 15] }]);
+  expect(p.malformed).toBe(5);
+});
+
+test("candidate verdicts: dismiss sticks across a pool refresh and leaves the digest; skip changes nothing", () => {
+  const s = withCandidate();
+  const r = s.verdict([`CANDIDATE: skip ${s.id}`, "WHY: wait", `CANDIDATE: dismiss ${s.id}`, "WHY: the calls are noise"].join("\n"));
+  expect(r).toMatchObject({ status: "done", malformed: 0 });
+  expect(r.scripts.map((x) => `${x.verdict} ${x.script} ${x.applied}`)).toEqual([`skip candidate #${s.id} left in the pool`, `dismiss candidate #${s.id} dismissed`]);
+  expect(listCandidates(s.db).map((c) => [c.id, c.state])).toEqual([[s.id, "dismissed"]]);
+  // A refresh finds the same run again and keeps the state; the digest no longer lists it.
+  const cfg = scriptsConfig();
+  expect(refreshPool(s.db, cfg, new Date(NOW)).map((c) => c.state)).toEqual(["dismissed"]);
+  expect(learnerDigest(s.db, s.repo, new Date(NOW)).candidates).toEqual([]);
+  expect(JSON.parse((s.db.query("SELECT value FROM meta WHERE key = ?").get(`learner:decision:candidate:${s.id}`) as { value: string }).value)).toMatchObject({ answer: "no", why: "the calls are noise" });
+  // The page keeps it with its reason.
+  const dismissed = scriptsPage(s.db, { repo: s.repo, now: NOW }).candidates[0];
+  expect(dismissed).toMatchObject({ id: s.id, state: "dismissed", why: "the calls are noise", when: NOW });
+  expect(s.decisions()).toEqual([]); // not a script decision
+  expect(jobsOf(s.db)).toEqual([]);
+});
+
+test("candidate verdicts: an id the pool doesn't hold, or one already dismissed, is malformed", () => {
+  const s = withCandidate();
+  expect(s.verdict("CANDIDATE: dismiss 99\nWHY: none").malformed).toBe(1);
+  s.verdict(`CANDIDATE: dismiss ${s.id}\nWHY: noise`);
+  expect(s.verdict(`CANDIDATE: build ${s.id}\nWHY: x\nLEVEL: repo\nPARAMS: none\nOUTPUT: o`).malformed).toBe(1);
+});
+
+test("NEW-CANDIDATE adds a candidate found by the learner, from its tickets' calls, and a refresh keeps it", () => {
+  const s = withCandidate();
+  const [a] = s.tickets;
+  const r = s.verdict(["NEW-CANDIDATE: summarize a ticket's recent git history", "PARAMS: ticket: the ticket number; depth: how many commits", "OUTPUT: one line a commit", `EXAMPLES: ${a}, 9999`].join("\n"));
+  expect(r).toMatchObject({ status: "done", malformed: 0 });
+  const added = listCandidates(s.db).find((c) => c.found_by.includes("learner"))!;
+  expect(r.scripts.map((x) => x.applied)).toEqual([`added to the pool as #${added.id}`]);
+  expect(added).toMatchObject({ intent: "summarize a ticket's recent git history", output: "one line a commit", state: "new", params: [{ name: "ticket", example: "the ticket number" }, { name: "depth", example: "how many commits" }] });
+  expect(added.evidence.map((e) => e.ticket)).toEqual([a]); // 9999 made no calls
+  refreshPool(s.db, scriptsConfig(), new Date(NOW));
+  expect(listCandidates(s.db).some((c) => c.id === added.id)).toBe(true);
+  expect(learnerDigest(s.db, s.repo, new Date(NOW)).candidates.map((c) => c.found_by)).toContainEqual(["learner"]);
+  // Tickets that made no calls at all: nothing to show, so nothing is added.
+  expect(s.verdict("NEW-CANDIDATE: nothing\nPARAMS: none\nOUTPUT: o\nEXAMPLES: 9999").malformed).toBe(1);
+});
+
+test("CANDIDATE: build queues the scripter with the candidate's own occurrences and sets it building", () => {
+  const s = withCandidate();
+  const r = s.verdict(CAND.join("\n"));
+  const job = jobsOf(s.db)[0];
+  expect(r.scripts).toEqual([{ script: "ticket-ctx", verdict: "build", applied: `queued for the scripter (job #${job.id})`, ask: null, job: job.id }]);
+  expect(job).toMatchObject({ kind: "build", name: "ticket-ctx", status: "queued" });
+  expect(job.spec.replaces).toBe("gh issue view <n> > gh pr list > git log -<n>"); // REPLACES defaults to the intent
+  expect((job.spec.examples[0] as { calls: unknown[] }).calls).toEqual([
+    { tool: "Bash", input: "gh issue view 1", output_bytes: 2048 }, { tool: "Bash", input: "gh pr list", output_bytes: 2048 }, { tool: "Bash", input: "git log -3", output_bytes: 2048 }]);
+  expect(listCandidates(s.db)[0]).toMatchObject({ id: s.id, state: "building" });
+  expect(s.decisions()).toMatchObject([{ script: "ticket-ctx", verdict: "build" }]);
+  const page = scriptsPage(s.db, { repo: s.repo, now: NOW }).candidates[0];
+  expect(page).toMatchObject({ id: s.id, name: "ticket-ctx", state: "building", tickets: 2, runs: 2, found_by: ["window"], dependent: false });
+  expect(page.example).toMatchObject({ role: "spec", commands: ["gh issue view 1", "gh pr list", "git log -3"] });
+});
+
+test("CANDIDATE: build for a write script asks Overwatch; the person's yes builds it from the candidate's occurrences; ask files its question", () => {
+  const s = withCandidate();
+  const r = s.verdict(CAND.map((l) => (l === "EFFECTS: read" ? "EFFECTS: write" : l)).join("\n"));
+  const ow = openAsks(s.db, "overwatch");
+  expect(r.scripts[0]).toMatchObject({ script: "ticket-ctx", ask: ow[0].id, job: null });
+  expect(listCandidates(s.db)[0]).toMatchObject({ state: "asked", request: ow[0].id });
+  expect(scriptsPage(s.db, { repo: s.repo, now: NOW }).candidates[0]).toMatchObject({ state: "asked", name: "ticket-ctx", request: { id: ow[0].id, name: "ticket-ctx" } });
+  const dir = mkdtempSync(join(tmpdir(), "mem-"));
+  const out = decide(s.db, { id: ow[0].id, answer: "yes", dir, slug: "acme/api", run: () => ({ code: 1, out: "" }), now: NOW });
+  expect(jobsOf(s.db)).toHaveLength(1);
+  expect((jobsOf(s.db)[0].spec.examples[0] as { calls: unknown[] }).calls).toHaveLength(3); // the candidate's, not label matching
+  expect(out.job).not.toBeNull();
+  expect(listCandidates(s.db)[0].state).toBe("building");
+
+  const t = withCandidate();
+  t.verdict(`CANDIDATE: ask ${t.id}\nWHY: unclear\nQUESTION: is a ticket summary worth a script?`);
+  const q = openAsks(t.db, "overwatch")[0];
+  expect(q.text).toBe("is a ticket summary worth a script?");
+  expect(listCandidates(t.db)[0]).toMatchObject({ state: "asked", request: q.id });
 });

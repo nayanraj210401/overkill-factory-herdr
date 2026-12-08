@@ -20,12 +20,14 @@ import { accountDayCap, dayCap, learningSplit, learningUsage, scriptsSplit, scri
 import { pinModel } from "./models.ts";
 import { reviewDigest } from "./review-outcomes.ts";
 import { parseTokens } from "../lib/model.js";
-import { batchCandidates, toolStats } from "./toolcalls.ts";
+import { toolStats } from "./toolcalls.ts";
+import type { Param as CandidateParam, StoredCandidate } from "./candidates/types.ts";
 import { readAccount } from "./account.ts";
 import { archiveScript, listScripts, needsApproval, scriptsConfig, type ScriptsSettings } from "./scripts.ts";
 import { badSkillName } from "./skills.ts";
 import { scriptStats } from "./scriptstats.ts";
-import { buildExamples, enqueue, fixExamples, listJobs, parseParams, type Job, type Spec } from "./scriptjobs.ts";
+import { addCandidate, bySaving, coveredBy, listCandidates, occurrenceCalls, refreshPool, setCandidateState } from "./candidates/pool.ts";
+import { buildExamples, enqueue, fixExamples, listJobs, MAX_EXAMPLES, parseParams, type Example, type Job, type Spec } from "./scriptjobs.ts";
 
 export const PROMOTE_AFTER = 30;
 const TARGET = "cost_per_pr";
@@ -247,8 +249,11 @@ export type Digest = {
   // What became of the reviewer's comments and verdicts on teammates' PRs (review-outcomes.ts), with the comments that didn't hold up.
   reviews: ReturnType<typeof reviewDigest>;
   // Tool calls (toolcalls.ts): totals and where they went, calls made again and again, the biggest outputs,
-  // and runs of calls several tickets made that one script could do (batch_candidates).
-  tools: ReturnType<typeof toolStats> & { per_ticket: number | null; batch_candidates: ReturnType<typeof batchCandidates> };
+  // What one script could do instead is in `candidates`.
+  tools: ReturnType<typeof toolStats> & { per_ticket: number | null };
+  // The candidate pool (candidates/pool.ts): the top scripts.candidate_limit by estimated saving that are new, asked or building,
+  // each with up to CANDIDATE_EXAMPLES occurrences and the whole commands they ran. Empty when scripts.enabled is off.
+  candidates: DigestCandidate[];
   // Factory scripts (scriptstats.ts) with the numbers a verdict needs; empty when scripts.enabled is off.
   scripts: DigestScript[];
   // budget.learning today: the cap, what learning spent, what is left (null: no cap).
@@ -299,6 +304,30 @@ export function scriptsBudget(db: Database, repo: string, now: Date): ScriptsBud
   };
 }
 
+export const CANDIDATE_EXAMPLES = 3;
+export type DigestCandidate = {
+  id: number; intent: string; params: CandidateParam[]; output: string; span: string; state: string; found_by: string[];
+  tickets: number; runs: number; estimate: StoredCandidate["estimate"];
+  examples: { ticket: number; params: Record<string, string>; output_kb: number; commands: string[] }[];
+};
+
+// The commands of a call: a Bash command as it was, any other tool with its name.
+export const commandOf = (c: { tool: string; input: string }) => (c.tool === "Bash" ? c.input : `${c.tool}: ${c.input}`);
+
+// The pool, refreshed, without what a script already replaces or the person dismissed, best saving first.
+function digestCandidates(db: Database, cfg: ScriptsSettings, repo: string, now: Date): DigestCandidate[] {
+  const replaces = listScripts({ repo }).map((s) => s.replaces);
+  return refreshPool(db, cfg, now)
+    .filter((c) => ["new", "asked", "building"].includes(c.state) && !replaces.some((r) => coveredBy(c.intent, r)))
+    .sort(bySaving).slice(0, cfg.candidate_limit)
+    .map((c) => ({
+      id: c.id, intent: c.intent, params: c.params, output: c.output, span: c.span, state: c.state, found_by: c.found_by,
+      tickets: new Set(c.evidence.map((e) => e.ticket)).size, runs: c.evidence.length, estimate: c.estimate,
+      examples: [...c.evidence].sort((a, b) => b.last.localeCompare(a.last)).slice(0, CANDIDATE_EXAMPLES)
+        .map((e) => ({ ticket: e.ticket, params: e.params, output_kb: +(e.output_bytes / 1024).toFixed(1), commands: occurrenceCalls(db, e).map(commandOf) })),
+    }));
+}
+
 const round = (v: number | null) => (v == null ? null : +v.toFixed(3));
 
 // The compact view of the factory's history the learner reads, all from SQLite.
@@ -308,8 +337,6 @@ export function learnerDigest(db: Database, repo: string, now = new Date()): Dig
   const stats = cfg.enabled ? scriptStats(db, { repo, now: now.toISOString() }).scripts : [];
   const effects = new Map(listScripts({ repo, all: true }).map((s) => [`${s.scope}/${s.name}`, s.effects ?? null]));
   const scripts: DigestScript[] = stats.map((s) => ({ name: s.name, scope: s.scope, state: s.state, runs: s.runs, error_rate: s.runs ? round(s.errors / s.runs) : null, calls_saved: s.calls_saved, output_saved_kb: s.output_saved_kb, misses: s.misses, adoption: s.adoption, tickets_since_trial: ticketsSince(db, s.name, s.scope), effects: effects.get(`${s.scope}/${s.name}`) ?? null }));
-  // A run a (non-archived) script already replaces is not a candidate any more.
-  const replaced = new Set(listScripts({ repo }).map((s) => s.replaces.join(" > ")).filter(Boolean));
   const target = learn.target ?? TARGET;
   const every = learn.review_every ?? REVIEW_EVERY;
   const rows = (db.query(`SELECT id, state, settings, reverted_by FROM tickets WHERE state IN ('merged', 'closed') AND blueprint != 'factory' ORDER BY id DESC LIMIT ?`)
@@ -366,8 +393,9 @@ export function learnerDigest(db: Database, repo: string, now = new Date()): Dig
     tools: (() => {
       const s = toolStats(db, null);
       const n = (db.query("SELECT COUNT(DISTINCT ticket) AS n FROM tool_calls").get() as { n: number }).n;
-      return { ...s, per_ticket: n ? +(s.calls / n).toFixed(1) : null, batch_candidates: batchCandidates(db).filter((c) => !replaced.has(c.run.join(" > "))) };
+      return { ...s, per_ticket: n ? +(s.calls / n).toFixed(1) : null };
     })(),
+    candidates: cfg.enabled ? digestCandidates(db, cfg, repo, now) : [],
     scripts, budget: learningBudget(db, repo, now), scripts_budget: scriptsBudget(db, repo, now),
     script_jobs: listJobs(db).slice(-10).map((j) => ({ id: j.id, kind: j.kind, name: j.name, status: j.status, runs: j.runs, failures: j.failures, tokens_in: j.tokens_in, tokens_out: j.tokens_out, result: j.result })),
   };
@@ -377,6 +405,8 @@ export function learnerDigest(db: Database, repo: string, now = new Date()): Dig
 
 const VERDICTS = ["build", "keep", "fix", "promote", "archive", "ask"] as const;
 type Verdict = (typeof VERDICTS)[number];
+const CANDIDATE_VERDICTS = ["build", "ask", "skip", "dismiss"] as const;
+type CandidateVerdictName = (typeof CANDIDATE_VERDICTS)[number];
 const MAX_VERDICTS = 20;
 
 const FORMAT = [
@@ -384,11 +414,16 @@ const FORMAT = [
   "PROPOSAL: <the change, in one sentence>",
   "WHY: <the evidence from the digest, in one line: the metric, before and after, the ticket count, the override or lesson id>",
   `At most ${MAX_PROPOSALS} proposals. When nothing is worth proposing, answer with the single line NONE.`,
-  "Scripts: for each script, and for each batch candidate worth building, one block (any number, besides the proposals):",
+  "Scripts: for each script, one block (any number, besides the proposals):",
   `SCRIPT: <${VERDICTS.join(" | ")}> <name>`,
   "WHY: <the numbers behind it, in one line>",
   "For build, also: LEVEL: repo|global, REPLACES: <the run, calls joined by \" > \">, PARAMS: <name: meaning; name: meaning, or none>, OUTPUT: <the shape of the one short answer it prints>, SAVING: <calls and output saved>, EFFECTS: read|write, and optionally EXAMPLES: <ticket ids whose calls show the run best>.",
   "For ask, also: QUESTION: <what the person decides>.",
+  "Candidates: for each candidate in the digest's candidates that you judge, one block:",
+  `CANDIDATE: <${CANDIDATE_VERDICTS.join(" | ")}> <the candidate's id>`,
+  "WHY: <the numbers behind it, in one line>",
+  "For build, also NAME: <script name>, LEVEL, PARAMS, OUTPUT, SAVING, EFFECTS and optionally EXAMPLES as above (REPLACES defaults to the candidate's intent); for ask, NAME (optional) and QUESTION.",
+  "A candidate you spot that the pool lacks: NEW-CANDIDATE: <intent, one sentence>, with PARAMS: <name: meaning; ...>, OUTPUT: <the one short answer>, EXAMPLES: <ticket ids that show it>.",
   `Memory: at most ${MAX_REMEMBER} lines of REMEMBER: <something your next run needs and the digest won't show>. They are added to Notes in your memory file.`,
 ];
 
@@ -424,38 +459,62 @@ export function parseProposals(out: string): LearnerProposal[] | null {
   return none ? [] : null;
 }
 
-export type ScriptVerdict = { verdict: Verdict; name: string; why: string; question: string; spec: Partial<Record<"level" | "replaces" | "params" | "output" | "saving" | "effects" | "examples", string>> };
-const FIELDS = ["why", "question", "level", "replaces", "params", "output", "saving", "effects", "examples"] as const;
-const FIELD_RE = /^(why|question|level|replaces|params|args|output|prints|saving|effects|examples)\s*:\s*(.*)$/i;
+type Spec7 = Partial<Record<"level" | "replaces" | "params" | "output" | "saving" | "effects" | "examples", string>>;
+export type ScriptVerdict = { verdict: Verdict; name: string; why: string; question: string; spec: Spec7 };
+// CANDIDATE: <verdict> <id>. `name` is the script for a build or an ask (null: the daemon names it from the intent).
+export type CandidateVerdict = { verdict: CandidateVerdictName; id: number; name: string | null; why: string; question: string; spec: Spec7 };
+// NEW-CANDIDATE: <intent>: a candidate the learner adds to the pool, with the tickets that show it.
+export type NewCandidate = { intent: string; params: string; output: string; tickets: number[] };
+const FIELDS = ["why", "question", "level", "replaces", "params", "output", "saving", "effects", "examples", "name"] as const;
+const FIELD_RE = /^(why|question|level|replaces|params|args|output|prints|saving|effects|examples|name)\s*:\s*(.*)$/i;
+const ticketIds = (text: string | undefined) => (text ?? "").split(/[\s,#]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0);
 
-// SCRIPT: <verdict> <name> blocks, each with a WHY line (and the spec fields a build needs, the QUESTION an ask needs).
+// SCRIPT: <verdict> <name> blocks, each with a WHY line (and the spec fields a build needs, the QUESTION an ask needs);
+// CANDIDATE: <verdict> <id> blocks for the pool's candidates; NEW-CANDIDATE: <intent> blocks for ones the learner adds.
 // A block that is missing something, names no known verdict or a bad name, is malformed: skipped and counted.
-export function parseVerdicts(out: string): { verdicts: ScriptVerdict[]; malformed: number } {
+export function parseVerdicts(out: string): { verdicts: ScriptVerdict[]; candidates: CandidateVerdict[]; added: NewCandidate[]; malformed: number } {
   const lines = out.split("\n").map((l) => l.trim().replace(/^[-*>\s`]+/, "").replace(/\*\*/g, "").replace(/`+$/, "").trim()).filter(Boolean);
   const verdicts: ScriptVerdict[] = [];
+  const candidates: CandidateVerdict[] = [];
+  const added: NewCandidate[] = [];
   let malformed = 0;
-  let cur: { head: string; f: Partial<Record<(typeof FIELDS)[number], string>> } | null = null;
+  let cur: { kind: "script" | "candidate" | "new"; head: string; f: Partial<Record<(typeof FIELDS)[number], string>> } | null = null;
+  const validBuild = (f: NonNullable<typeof cur>["f"], needsReplaces: boolean) =>
+    ["repo", "global"].includes((f.level ?? "").toLowerCase()) && (!needsReplaces || f.replaces) && f.params && f.output && !(f.effects && !["read", "write"].includes(f.effects.toLowerCase()));
   const close = () => {
     if (!cur) return;
-    const m = cur.head.match(/^(\w+)\s+(\S+)$/);
-    const verdict = m?.[1].toLowerCase() as Verdict | undefined;
     const f = cur.f;
-    const bad = !m || !VERDICTS.includes(verdict!) || badSkillName(m[2]) || !f.why
-      || (verdict === "ask" && !f.question)
-      || (verdict === "build" && (!["repo", "global"].includes((f.level ?? "").toLowerCase()) || !f.replaces || !f.params || !f.output || (f.effects && !["read", "write"].includes(f.effects.toLowerCase()))));
-    if (bad) malformed++;
-    else verdicts.push({ verdict: verdict!, name: m![2], why: f.why!.slice(0, 1000), question: (f.question ?? "").slice(0, 500), spec: { level: f.level?.toLowerCase(), replaces: f.replaces, params: f.params, output: f.output, saving: f.saving, effects: f.effects?.toLowerCase(), examples: f.examples } });
+    const spec = { level: f.level?.toLowerCase(), replaces: f.replaces, params: f.params, output: f.output, saving: f.saving, effects: f.effects?.toLowerCase(), examples: f.examples };
+    if (cur.kind === "new") {
+      if (cur.head && f.params && f.output && ticketIds(f.examples).length) added.push({ intent: cur.head.slice(0, 300), params: f.params, output: f.output.slice(0, 300), tickets: ticketIds(f.examples) });
+      else malformed++;
+    } else if (cur.kind === "candidate") {
+      const m = cur.head.match(/^(\w+)\s+#?(\d+)$/);
+      const verdict = m?.[1].toLowerCase() as CandidateVerdictName | undefined;
+      const bad = !m || !CANDIDATE_VERDICTS.includes(verdict!) || !f.why || (f.name && badSkillName(f.name))
+        || (verdict === "ask" && !f.question) || (verdict === "build" && !validBuild(f, false));
+      if (bad) malformed++;
+      else candidates.push({ verdict: verdict!, id: Number(m![2]), name: f.name ?? null, why: f.why!.slice(0, 1000), question: (f.question ?? "").slice(0, 500), spec });
+    } else {
+      const m = cur.head.match(/^(\w+)\s+(\S+)$/);
+      const verdict = m?.[1].toLowerCase() as Verdict | undefined;
+      const bad = !m || !VERDICTS.includes(verdict!) || badSkillName(m[2]) || !f.why
+        || (verdict === "ask" && !f.question)
+        || (verdict === "build" && !validBuild(f, true));
+      if (bad) malformed++;
+      else verdicts.push({ verdict: verdict!, name: m![2], why: f.why!.slice(0, 1000), question: (f.question ?? "").slice(0, 500), spec });
+    }
     cur = null;
   };
   for (const line of lines) {
-    const h = line.match(/^script\s*:\s*(.*)$/i);
-    if (h) { close(); cur = { head: h[1].trim(), f: {} }; continue; }
+    const h = line.match(/^(script|candidate|new-candidate)\s*:\s*(.*)$/i);
+    if (h) { close(); cur = { kind: h[1].toLowerCase() === "script" ? "script" : h[1].toLowerCase() === "candidate" ? "candidate" : "new", head: h[2].trim(), f: {} }; continue; }
     if (/^(proposal\s*:|none\.?$)/i.test(line)) { close(); continue; }
     const k = cur && line.match(FIELD_RE);
     if (k && cur) { const key = k[1].toLowerCase(); cur.f[(key === "args" ? "params" : key === "prints" ? "output" : key) as (typeof FIELDS)[number]] ??= k[2].trim(); }
   }
   close();
-  return { verdicts: verdicts.slice(0, MAX_VERDICTS), malformed: malformed + Math.max(0, verdicts.length - MAX_VERDICTS) };
+  return { verdicts: verdicts.slice(0, MAX_VERDICTS), candidates: candidates.slice(0, MAX_VERDICTS), added: added.slice(0, MAX_VERDICTS), malformed: malformed + Math.max(0, verdicts.length - MAX_VERDICTS) + Math.max(0, candidates.length - MAX_VERDICTS) };
 }
 
 // claude -p --output-format json gives the answer and its usage; anything else is read as
@@ -490,9 +549,19 @@ const decisionOf = (db: Database, subject: string): Decision | null => {
 const daysSince = (at: string, now: string) => (Date.parse(now) - Date.parse(at)) / 86_400_000;
 // The function contract a build job carries: the learner's params and output, and real past invocations from tool_calls
 // (the learner's EXAMPLES: ticket ids first, then the newest tickets that made the run).
-export function buildSpec(db: Database, spec: ScriptVerdict["spec"], scope: string): Spec {
-  const tickets = (spec.examples ?? "").split(/[\s,#]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0);
-  return { level: scope === "global" ? "global" : "repo", replaces: spec.replaces ?? "", params: parseParams(spec.params), output: spec.output ?? "", saving: spec.saving ?? "", effects: spec.effects === "write" ? "write" : "read", examples: buildExamples(db, spec.replaces ?? "", tickets) };
+// A candidate's own occurrences (its evidence), the learner's tickets first, one a ticket: the real calls with their whole commands.
+function candidateExamples(db: Database, id: number, tickets: number[]): Example[] {
+  const c = listCandidates(db).find((x) => x.id === id);
+  if (!c) return [];
+  const byTicket = new Map<number, StoredCandidate["evidence"][number]>();
+  for (const e of [...c.evidence].sort((a, b) => b.last.localeCompare(a.last))) if (!byTicket.has(e.ticket)) byTicket.set(e.ticket, e);
+  const order = [...tickets.filter((t) => byTicket.has(t)), ...[...byTicket.keys()].filter((t) => !tickets.includes(t))];
+  return order.slice(0, MAX_EXAMPLES).map((t) => ({ ticket: t, calls: occurrenceCalls(db, byTicket.get(t)!) }));
+}
+export function buildSpec(db: Database, spec: ScriptVerdict["spec"], scope: string, candidate: number | null = null): Spec {
+  const tickets = ticketIds(spec.examples);
+  const examples = candidate == null ? buildExamples(db, spec.replaces ?? "", tickets) : candidateExamples(db, candidate, tickets);
+  return { level: scope === "global" ? "global" : "repo", replaces: spec.replaces ?? "", params: parseParams(spec.params), output: spec.output ?? "", saving: spec.saving ?? "", effects: spec.effects === "write" ? "write" : "read", examples };
 }
 const jobNote = (job: Job, created: boolean) => `${created ? "queued for" : "already queued for"} the scripter (job #${job.id})`;
 
@@ -521,11 +590,20 @@ export function decide(db: Database, o: { id: number; answer: string; words?: st
     if (kind === "approve" && answer === "yes" && name) {
       const saved = (() => { try { return JSON.parse(getMeta(db, `learner:spec:${name}`) ?? "null"); } catch { return null; } })();
       const spec: ScriptVerdict["spec"] = saved?.spec ?? {};
+      const candidate = typeof saved?.candidate === "number" ? saved.candidate : null;
       const r = enqueue(db, {
-        kind: "build", name, spec: buildSpec(db, spec, spec.level ?? "repo"), approval: `ask #${o.id}`, now: o.now,
+        kind: "build", name, spec: buildSpec(db, spec, spec.level ?? "repo", candidate), approval: `ask #${o.id}`, now: o.now,
         why: [`- ${saved?.why ?? "Approved build."}`, `- Approved by the person (ask #${o.id})${words ? `: "${oneLineText(words, 300)}"` : ""}.`, saved ? `- From learner run #${saved.run} on ${String(saved.at).slice(0, 10)} (${saved.model}); script verdict: build.` : ""].filter(Boolean).join("\n"),
       });
       job = r.job;
+    }
+    // The candidate behind the approval follows the person's answer: building on a yes, dismissed on a no.
+    const cid = kind === "approve" && name ? Number(getMeta(db, `learner:candidate-of:${name}`)) : NaN;
+    if (Number.isInteger(cid) && cid > 0) {
+      try {
+        setCandidateState(db, cid, answer === "yes" ? "building" : "dismissed");
+        if (answer === "no") setMeta(db, `learner:decision:candidate:${cid}`, JSON.stringify({ answer, at: o.now, ask: o.id, why: words } satisfies Decision));
+      } catch { /* the candidate aged out of the pool */ }
     }
   })();
   const entry = appendDecision(o.dir, { at: o.now, subject, what, words, ask: o.id });
@@ -534,9 +612,11 @@ export function decide(db: Database, o: { id: number; answer: string; words?: st
 const oneLineText = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
 
 // A script verdict, applied (inside the run's transaction): its script_decisions row, and what it changes.
-function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: ScriptsSettings; repo: string; run: number; model: string; slug: string; runner: Run; now: string; hold: string | null; declinedDays: number }): ScriptOutcome | null {
+type ApplyContext = { digest: Digest; cfg: ScriptsSettings; repo: string; run: number; model: string; slug: string; runner: Run; now: string; hold: string | null; declinedDays: number };
+// `candidate`: the pool's candidate a build or ask is for (applyCandidate), which needs no script to exist for an ask.
+function applyVerdict(db: Database, v: ScriptVerdict, o: ApplyContext & { candidate?: StoredCandidate }): ScriptOutcome | null {
   const row = o.digest.scripts.find((x) => x.name === v.name);
-  if (v.verdict === "build" ? row && row.state !== "archived" : !row) return null; // builds what exists, or judges what doesn't
+  if (v.verdict === "build" ? row && row.state !== "archived" : !row && !o.candidate) return null; // builds what exists, or judges what doesn't
   const base = { slug: o.slug, run: o.runner, now: o.now };
   const evidence = (extra: string[] = []) => [`- ${v.why}`, ...extra, `- From learner run #${o.run} on ${o.now.slice(0, 10)} (${o.model}); script verdict: ${v.verdict}.`].join("\n");
   const numbers = row ? `- Numbers: ${row.runs} runs, error rate ${row.error_rate ?? "n/a"}, adoption ${row.adoption ?? "n/a"}, ${row.tickets_since_trial} tickets since the trial began, ${row.calls_saved} calls saved.` : "";
@@ -563,10 +643,10 @@ function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: 
     applied = "asked Overwatch (budget.scripts has nothing left)";
   } else if (v.verdict === "build" && needsApproval(o.cfg.auto_create, spec.effects) && !approved) {
     askId = toOverwatch(`script-ask:approve:${v.name}`, `Build script "${v.name}"? scripts.auto_create is ${o.cfg.auto_create}, so this ${spec.effects === "write" ? "write " : ""}script waits for you.`, evidence([specText]));
-    setMeta(db, `learner:spec:${v.name}`, JSON.stringify({ spec, why: v.why, run: o.run, model: o.model, at: o.now }));
+    setMeta(db, `learner:spec:${v.name}`, JSON.stringify({ spec, why: v.why, run: o.run, model: o.model, at: o.now, candidate: o.candidate?.id ?? null }));
     applied = "asked Overwatch (script needs approval)";
   } else if (v.verdict === "build") {
-    const r = enqueue(db, { kind: "build", name: v.name, spec: buildSpec(db, spec, scope), approval: approved ? `ask #${approved.ask}` : "auto_create", why: evidence([`- Spec: ${specText}`, ...(approved ? [`- Approved by the person (ask #${approved.ask}).`] : [])]), now: o.now });
+    const r = enqueue(db, { kind: "build", name: v.name, spec: buildSpec(db, spec, scope, o.candidate?.id ?? null), approval: approved ? `ask #${approved.ask}` : "auto_create", why: evidence([`- Spec: ${specText}`, ...(approved ? [`- Approved by the person (ask #${approved.ask}).`] : [])]), now: o.now });
     jobId = r.job.id;
     applied = jobNote(r.job, r.created);
   } else if (v.verdict === "fix") {
@@ -595,6 +675,39 @@ function applyVerdict(db: Database, v: ScriptVerdict, o: { digest: Digest; cfg: 
   return { script: v.name, verdict: v.verdict, applied, ask: askId, job: jobId };
 }
 
+// A script name from a candidate's intent: its words, lowercase, joined by dashes.
+const nameFrom = (intent: string) => intent.toLowerCase().replace(/<[^>]*>/g, " ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
+
+// A CANDIDATE verdict, applied. skip leaves it in the pool; dismiss sets its state and is remembered like a declined build (it stays dismissed
+// across pool refreshes, with the learner's why); build and ask take the script path (applyVerdict) and move the candidate on: `asked` with the ask
+// as its request when a question went to the person, `building` when the job was queued. null: no such live candidate, or a bad name.
+function applyCandidate(db: Database, v: CandidateVerdict, o: ApplyContext): ScriptOutcome | null {
+  const c = listCandidates(db).find((x) => x.id === v.id);
+  if (!c || !["new", "asked", "building"].includes(c.state)) return null;
+  const label = `candidate #${c.id}`;
+  if (v.verdict === "skip") return { script: label, verdict: "skip", applied: "left in the pool", ask: null, job: null };
+  if (v.verdict === "dismiss") {
+    setCandidateState(db, c.id, "dismissed");
+    setMeta(db, `learner:decision:candidate:${c.id}`, JSON.stringify({ answer: "no", at: o.now, ask: 0, why: v.why } satisfies Decision));
+    return { script: label, verdict: "dismiss", applied: "dismissed", ask: null, job: null };
+  }
+  const name = v.name ?? nameFrom(c.intent);
+  if (!name || badSkillName(name)) return null;
+  const r = applyVerdict(db, { verdict: v.verdict, name, why: v.why, question: v.question, spec: { ...v.spec, replaces: v.spec.replaces ?? c.intent } }, { ...o, candidate: c });
+  if (!r) return null;
+  setMeta(db, `learner:candidate-of:${name}`, String(c.id));
+  setMeta(db, `learner:candidate-name:${c.id}`, name);
+  if (r.ask != null) setCandidateState(db, c.id, "asked", r.ask);
+  else if (r.job != null) setCandidateState(db, c.id, "building");
+  return r;
+}
+
+// NEW-CANDIDATE: the learner adds a candidate to the pool, found_by learner; null when none of its tickets made a call.
+function applyNewCandidate(db: Database, n: NewCandidate, now: string): ScriptOutcome | null {
+  const c = addCandidate(db, { intent: n.intent, params: parseParams(n.params).map((p) => ({ name: p.name, example: p.meaning })), output: n.output, tickets: n.tickets, now: new Date(now) });
+  return c && { script: `candidate #${c.id}`, verdict: "new-candidate", applied: `added to the pool as #${c.id}`, ask: null, job: null };
+}
+
 // One learner run, when it's due and nothing holds it (`force` skips the schedule, never the
 // holds). The call runs outside any transaction; the run's record and its requests land in one.
 export function runLearner(db: Database, o: { dir: string; repo: string; slug: string; run: Run; now: string; force?: boolean; commit?: (fn: () => void) => void }): LearnerResult {
@@ -621,8 +734,8 @@ export function runLearner(db: Database, o: { dir: string; repo: string; slug: s
     if (code !== 0 || a.error) why = `exit ${code}: ${a.text.split("\n")[0].slice(0, 160)}`;
   } catch (e) { why = (e as Error).message.slice(0, 160); a.input = Math.ceil(prompt.length / 4); }
   const parsed = why ? null : parseProposals(a.text);
-  const found = why || !cfg.enabled ? { verdicts: [], malformed: 0 } : parseVerdicts(a.text);
-  const proposals = parsed ?? (found.verdicts.length ? [] : null);
+  const found = why || !cfg.enabled ? { verdicts: [], candidates: [], added: [], malformed: 0 } : parseVerdicts(a.text);
+  const proposals = parsed ?? (found.verdicts.length || found.candidates.length || found.added.length ? [] : null);
   const status = why ? "failed" : proposals ? "done" : "unreadable";
   const out: LearnerResult = { ran: true, why: why ?? (proposals ? due.why : "unreadable answer"), status, filed: [], skipped: [], scripts: [], malformed: found.malformed };
   (o.commit ?? ((fn) => db.transaction(fn)()))(() => {
@@ -641,6 +754,18 @@ export function runLearner(db: Database, o: { dir: string; repo: string; slug: s
     const hold = scriptsHold(db, o.repo, now);
     for (const v of status === "done" ? found.verdicts : []) {
       const r = applyVerdict(db, v, { digest, cfg, repo: o.repo, run: id, model, slug: o.slug, runner: o.run, now: o.now, hold, declinedDays: learnOf(o.repo).memory_declined_days ?? MEMORY_DECLINED_DAYS });
+      if (!r) { out.malformed++; continue; }
+      out.scripts.push(r);
+    }
+    // Candidates the learner adds, then its verdicts on the pool's.
+    for (const n of status === "done" ? found.added : []) {
+      const r = applyNewCandidate(db, n, o.now);
+      if (!r) { out.malformed++; continue; }
+      out.scripts.push(r);
+    }
+    const ctx = { digest, cfg, repo: o.repo, run: id, model, slug: o.slug, runner: o.run, now: o.now, hold, declinedDays: learnOf(o.repo).memory_declined_days ?? MEMORY_DECLINED_DAYS };
+    for (const v of status === "done" ? found.candidates : []) {
+      const r = applyCandidate(db, v, ctx);
       if (!r) { out.malformed++; continue; }
       out.scripts.push(r);
     }

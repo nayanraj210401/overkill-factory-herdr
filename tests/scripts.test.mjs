@@ -115,7 +115,7 @@ test("candidates: most repeated first; only a new, independent run gets the lear
   const rows = candidateRows(doc.candidates);
   assert.deepEqual(rows.map((r) => r.meta), ["30 tickets".replace("30 tickets", "12 tickets · 30 runs · 41 KB output"), "8 tickets · 19 runs · 94 KB output", "3 tickets · 4 runs · 12 KB output"]);
   assert.deepEqual(rows.map((r) => r.button?.id ?? null), [null, "spec", null]);
-  assert.deepEqual(rows[1].button.ask.args, ["ask", "learner", "Spec a factory script for: Bash: gh pr view > Bash: gh pr diff > Bash: gh api pulls comments", "--why", "8 tickets, 19 runs, 94 KB"]);
+  assert.deepEqual(rows[1].button.ask.args, ["ask", "learner", "Spec a factory script for: gh pr view <n> > gh pr diff <n> > gh api <path>", "--why", "8 tickets, 19 runs, 94 KB"]);
   assert.match(rows[2].note, /depends on the one before/);
   assert.equal(rows[0].stateLabel, "asked the maintainer");
   assert.equal(rows[0].request, "request #112 · ticket-brief");

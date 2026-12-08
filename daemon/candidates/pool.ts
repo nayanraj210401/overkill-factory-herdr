@@ -72,12 +72,51 @@ export function refreshPool(db: Database, cfg: PoolConfig = scriptsConfig(), now
       VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)
       ON CONFLICT(intent, span) DO UPDATE SET params = excluded.params, output = excluded.output, evidence = excluded.evidence, estimate = excluded.estimate, found_by = excluded.found_by, updated_at = excluded.updated_at`);
     for (const c of pool) put.run(c.intent, JSON.stringify(c.params), c.output, c.span, JSON.stringify(c.evidence), JSON.stringify(c.estimate), JSON.stringify(c.found_by), at, at);
-    db.query("DELETE FROM script_candidates WHERE updated_at < ? AND (state = 'new' OR updated_at < ?)").run(at, new Date(now.getTime() - cfg.candidate_days * DAY).toISOString());
+    // A candidate the learner added isn't in the strategies' pool: it stays like one with a state, until `candidate_days` pass.
+    db.query(`DELETE FROM script_candidates WHERE updated_at < ? AND ((state = 'new' AND found_by NOT LIKE '%"learner"%') OR updated_at < ?)`).run(at, new Date(now.getTime() - cfg.candidate_days * DAY).toISOString());
   })();
   return listCandidates(db);
 }
 
-export function setCandidateState(db: Database, id: number, state: CandidateState) {
+// `request` (the ask id) is set with the state when given, left alone otherwise.
+export function setCandidateState(db: Database, id: number, state: CandidateState, request?: number | null) {
   if (!STATES.includes(state)) throw new Error(`candidate state: expected ${STATES.join(", ")}, got ${JSON.stringify(state)}`);
-  if (db.query("UPDATE script_candidates SET state = ?, updated_at = ? WHERE id = ?").run(state, new Date().toISOString(), id).changes === 0) throw new Error(`no candidate #${id}`);
+  const at = new Date().toISOString();
+  const r = request === undefined ? db.query("UPDATE script_candidates SET state = ?, updated_at = ? WHERE id = ?").run(state, at, id)
+    : db.query("UPDATE script_candidates SET state = ?, request = ?, updated_at = ? WHERE id = ?").run(state, request, at, id);
+  if (r.changes === 0) throw new Error(`no candidate #${id}`);
 }
+
+// A candidate the learner proposes (found_by learner): its evidence is the calls of the tickets it names, one occurrence a ticket.
+// The same intent and span as a pool entry is that entry, so nothing is added twice.
+export function addCandidate(db: Database, o: { intent: string; params: Candidate["params"]; output: string; tickets: number[]; now?: Date }): StoredCandidate | null {
+  const at = (o.now ?? new Date()).toISOString();
+  const evidence: Candidate["evidence"] = [];
+  for (const t of new Set(o.tickets)) {
+    const r = db.query("SELECT MIN(at) AS first, MAX(at) AS last, SUM(output_bytes) AS bytes, MIN(session) AS session FROM tool_calls WHERE ticket = ?").get(t) as { first: string | null; last: string; bytes: number; session: number | null };
+    if (r.first) evidence.push({ ticket: t, session: r.session, first: r.first, last: r.last, params: {}, output_bytes: r.bytes });
+  }
+  if (!evidence.length) return null;
+  const estimate: Candidate["estimate"] = { calls: 0, output_kb: +(evidence.reduce((n, e) => n + e.output_bytes, 0) / 1024).toFixed(1), confidence: "low", dependent: false };
+  db.query(`INSERT INTO script_candidates (intent, params, output, span, evidence, estimate, found_by, state, first_seen_at, updated_at)
+    VALUES (?, ?, ?, 'stage', ?, ?, '["learner"]', 'new', ?, ?) ON CONFLICT(intent, span) DO NOTHING`)
+    .run(o.intent, JSON.stringify(o.params), o.output, JSON.stringify(evidence), JSON.stringify(estimate), at, at);
+  const r = db.query("SELECT * FROM script_candidates WHERE intent = ? AND span = 'stage'").get(o.intent);
+  return r ? stored(r) : null;
+}
+
+// The calls one occurrence made, in order: the commands as the transcript stored them (see PREVIEW in toolcalls.ts).
+export function occurrenceCalls(db: Database, e: Candidate["evidence"][number]): { tool: string; input: string; output_bytes: number }[] {
+  return db.query("SELECT tool, input, output_bytes FROM tool_calls WHERE ticket = ? AND session IS ? AND at >= ? AND at <= ? ORDER BY at, rowid").all(e.ticket, e.session, e.first, e.last) as { tool: string; input: string; output_bytes: number }[];
+}
+
+// Does a script with these `replaces` labels (the old `Bash: git status` form) already cover the candidate's intent? The labels and
+// the intent's calls pair up one to one, each call starting with its label. A cheap reading until signatures match (docs/scripts-plan.md, slice 5).
+export function coveredBy(intent: string, replaces: string[]): boolean {
+  if (!replaces.length) return false;
+  const calls = intent.split(" > ");
+  return calls.length === replaces.length && calls.every((k, i) => k.startsWith(replaces[i].replace(/^Bash: /, "")));
+}
+
+// Biggest saving first: the calls kept out of the context, then the output.
+export const bySaving = (a: Candidate, b: Candidate) => better(a, b) || b.estimate.output_kb - a.estimate.output_kb || a.intent.localeCompare(b.intent);

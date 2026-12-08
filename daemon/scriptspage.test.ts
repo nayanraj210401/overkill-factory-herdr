@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { validateScriptsPage } from "../lib/scripts.js";
 import { main, paths, writeScriptsPage } from "./cli.ts";
 import { open } from "./db.ts";
+import { refreshPool } from "./candidates/pool.ts";
+import { scriptsConfig } from "./scripts.ts";
 import { SOURCE_CAP, scriptsPage } from "./scriptspage.ts";
 
 const before = process.env.FACTORY_HOME;
@@ -52,6 +54,14 @@ function fixture() {
   ask("learner", "maintainer", "Write factory script \"git-state\" (global level, in ~/.factory/scripts/)", "- Spec: Level global; replaces: Bash: git status > Bash: git diff > Bash: git log; prints: one block.", null, null); // id 1: asked
   ask("learner", "overwatch", "Archive lint or raise the budget?", "n", NOW, null); // id 2: the lint decision's ask, delivered
   ask("learner", "maintainer", "Write factory script \"verify\" (global level, in ~/.factory/scripts/)", "- Spec: Level global; replaces: Bash: bun install > Bash: bun run > Bash: bun run.", NOW, null); // id 3: building
+  // The pool, with the states the learner and the person would have given it.
+  refreshPool(db, scriptsConfig(), new Date(NOW));
+  const set = (like: string, state: string, request: number | null) => db.query("UPDATE script_candidates SET state = ?, request = ? WHERE intent LIKE ?").run(state, request, like);
+  set("git status%", "asked", 1);
+  set("bun install%", "building", 3);
+  db.query("INSERT INTO script_candidates (intent, params, output, span, evidence, estimate, found_by, state, first_seen_at, updated_at) VALUES ('Read: <path>', '[]', '', 'calls', ?, '{\"calls\":1,\"output_kb\":3,\"confidence\":\"low\",\"dependent\":false}', '[\"repeat\"]', 'dismissed', ?, ?)")
+    .run(JSON.stringify([{ ticket: 1, session: 1, first: "2026-12-01T10:06:00Z", last: "2026-12-01T10:06:00Z", params: {}, output_bytes: 1024 }, { ticket: 2, session: 2, first: "2026-12-02T10:06:00Z", last: "2026-12-02T10:06:00Z", params: {}, output_bytes: 1024 }]), NOW, NOW);
+  db.query("INSERT INTO meta (key, value) VALUES ('learner:decision:candidate:' || (SELECT id FROM script_candidates WHERE intent = 'Read: <path>'), ?)").run(JSON.stringify({ answer: "no", at: "2026-12-05T00:00:00Z", ask: 0, why: "Not a script's job." }));
   return { db, home };
 }
 
@@ -83,16 +93,19 @@ test("the page on a fixture: scripts in each state, candidates in each state, de
   expect(page.decisions[2].ask).toBeNull();
   expect(page.totals).toMatchObject({ scripts_in_use: 2, calls_saved: 1, runs: 1 });
   expect(page.budget).toBeNull(); // no repo
-  // candidates: new, asked (undelivered request), building (delivered); the Glob > Grep > Read run is marked dependent
-  const c = (first: string) => page.candidates.find((x) => x.run[0] === first)!;
-  expect(c("Bash: git status")).toMatchObject({ state: "asked", tickets: 3, dependent: false, request: { id: 1, name: "git-state", delivered_at: null } });
-  expect(c("Bash: git status").output_kb).toBeGreaterThan(0);
-  expect(c("Bash: bun install")).toMatchObject({ state: "building", request: { id: 3, name: "verify" } });
-  expect(c("Glob")).toMatchObject({ state: "new", dependent: true, request: null });
-  expect(page.totals.candidates).toBe(2); // the dependent one isn't waiting on anyone
+  // candidates from the pool: new, asked (request #1, undelivered), building (request #3, delivered), dismissed; the Glob > Grep > Read run is dependent
+  const c = (first: string) => page.candidates.find((x) => x.intent.startsWith(first))!;
+  expect(page.candidates.map((x) => x.state).sort()).toEqual(["asked", "building", "dismissed", "new"]);
+  expect(c("git status")).toMatchObject({ intent: "git status > git diff --stat > git log -<n>", state: "asked", tickets: 3, runs: 3, dependent: false, found_by: ["window"], name: "git-state", why: null, when: null, request: { id: 1, name: "git-state", delivered_at: null } });
+  expect(c("git status").out_kb).toBeGreaterThan(0);
+  expect(c("git status").example).toEqual({ ticket: 3, role: "spec", commands: ["git status", "git diff --stat", "git log -3"] });
+  expect(c("bun install")).toMatchObject({ state: "building", request: { id: 3, name: "verify" } });
+  expect(c("Glob")).toMatchObject({ state: "new", dependent: true, request: null, example: { commands: ["Glob: src/**", "Grep: export", "Read: /a.ts"] } });
+  expect(c("Read")).toMatchObject({ state: "dismissed", why: "Not a script's job.", when: "2026-12-05T00:00:00Z" });
+  expect(page.totals.candidates).toBe(2); // the dependent and the dismissed aren't waiting on anyone
   // a script that now replaces a candidate's run takes it off the list
   put(join(process.env.FACTORY_HOME!, "scripts"), "git-state", "Bash: git status > Bash: git diff > Bash: git log");
-  expect(scriptsPage(db, { now: NOW }).candidates.some((x) => x.run[0] === "Bash: git status")).toBe(false);
+  expect(scriptsPage(db, { now: NOW }).candidates.some((x) => x.intent.startsWith("git status"))).toBe(false);
 });
 
 test("source is capped at 20 KB, with the bytes cut counted", () => {

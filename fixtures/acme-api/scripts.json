@@ -1320,33 +1320,50 @@
   ],
   "candidates": [
     {
-      "run": [
-        "Bash: gh pr view",
-        "Bash: gh pr diff",
-        "Bash: gh api pulls comments"
+      "id": 1,
+      "intent": "gh pr view <n> > gh pr diff <n> > gh api <path>",
+      "name": null,
+      "params": [
+        {
+          "name": "n",
+          "example": "52"
+        }
       ],
-      "example": [
-        "gh pr view 52",
-        "gh pr diff 52",
-        "gh api repos/a/b/pulls/52/comments"
+      "output": "the PR's title, the diff stat and the review comments",
+      "found_by": [
+        "window"
       ],
       "tickets": 8,
-      "times": 19,
-      "output_kb": 94,
+      "runs": 19,
+      "out_kb": 94,
+      "example": {
+        "ticket": 412,
+        "role": "review",
+        "commands": [
+          "gh pr view 52",
+          "gh pr diff 52",
+          "gh api repos/a/b/pulls/52/comments"
+        ]
+      },
       "state": "new",
       "dependent": false,
-      "request": null
+      "request": null,
+      "why": null,
+      "when": null
     },
     {
-      "run": [
-        "Read INTENT.md",
-        "Read PLAN.md",
-        "Bash: git log"
+      "id": 2,
+      "intent": "Read INTENT.md > Read PLAN.md > git log",
+      "name": "ticket-brief",
+      "params": [],
+      "output": "",
+      "found_by": [
+        "window"
       ],
-      "example": [],
       "tickets": 12,
-      "times": 30,
-      "output_kb": 41,
+      "runs": 30,
+      "out_kb": 41,
+      "example": null,
       "state": "asked",
       "dependent": false,
       "request": {
@@ -1355,21 +1372,28 @@
         "spec": "ticket-brief: the intent, plan and last 5 commits.",
         "at": "2026-12-06T07:00:00Z",
         "delivered_at": null
-      }
+      },
+      "why": null,
+      "when": null
     },
     {
-      "run": [
-        "Glob",
-        "Grep",
-        "Read"
+      "id": 3,
+      "intent": "Glob > Grep > Read",
+      "name": null,
+      "params": [],
+      "output": "",
+      "found_by": [
+        "window"
       ],
-      "example": [],
       "tickets": 3,
-      "times": 4,
-      "output_kb": 12,
+      "runs": 4,
+      "out_kb": 12,
+      "example": null,
       "state": "new",
       "dependent": true,
-      "request": null
+      "request": null,
+      "why": null,
+      "when": null
     }
   ],
   "jobs": [

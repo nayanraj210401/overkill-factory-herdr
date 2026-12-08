@@ -6,7 +6,8 @@ import type { Database } from "bun:sqlite";
 
 export type ToolCall = { id: string; at: string; tool: string; input: string; inputBytes: number; outputBytes: number; error: boolean; pr?: string; absent?: { kind: string; needsPerson: boolean; text: string } };
 
-const PREVIEW = 300;
+// Long enough for a whole command: the candidate pool normalizes it (daemon/candidates/normalize.ts).
+const PREVIEW = 1000;
 const flat = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, PREVIEW);
 
 // What identifies a call in a few words: a Bash command, a file path, a pattern, else the input as JSON.
@@ -103,12 +104,10 @@ export function toolStats(db: Database, ticket: number | null): ToolStats {
   };
 }
 
-export type BatchCandidate = { run: string[]; times: number; tickets: number; example: string[] };
-
 export type CallRow = { ticket: number; session: number | null; at: string; tool: string; input: string; output_bytes: number };
 
 // Every session's calls in order, cut into runs of consecutive calls: edits and sub-agents break a run, and so
-// does a new session. batchCandidates and the script stats (scriptstats.ts) both read calls this way.
+// does a new session. The candidate pool's strategies and the script stats (scriptstats.ts) both read calls this way.
 export function callRuns(db: Database): CallRow[][] {
   const rows = db.query("SELECT ticket, session, at, tool, input, output_bytes FROM tool_calls ORDER BY ticket, session, at, rowid").all() as CallRow[];
   const runs: CallRow[][] = [];
@@ -120,23 +119,6 @@ export function callRuns(db: Database): CallRow[][] {
   }
   runs.push(run);
   return runs.filter((r) => r.length);
-}
-
-// Runs of 3 to 5 consecutive calls in one session (see callRuns), by shape. The same
-// run in two or more tickets is a script's job: one call that does them all and prints one answer.
-export function batchCandidates(db: Database, limit = 8): BatchCandidate[] {
-  const found = new Map<string, { times: number; tickets: Set<number>; example: string[] }>();
-  for (const run of callRuns(db))
-    for (let n = 3; n <= Math.min(5, run.length); n++)
-      for (let i = 0; i + n <= run.length; i++) {
-        const part = run.slice(i, i + n);
-        const k = part.map((r) => shape(r.tool, r.input)).join(" > ");
-        const f = found.get(k) ?? { times: 0, tickets: new Set<number>(), example: part.map((r) => `${r.tool}: ${r.input.slice(0, 80)}`) };
-        f.times++; f.tickets.add(part[0].ticket); found.set(k, f);
-      }
-  return [...found].filter(([, f]) => f.tickets.size >= 2)
-    .sort((a, b) => b[1].tickets.size - a[1].tickets.size || b[1].times - a[1].times).slice(0, limit)
-    .map(([k, f]) => ({ run: k.split(" > "), times: f.times, tickets: f.tickets.size, example: f.example }));
 }
 
 // A run whose later calls must wait for what an earlier search found: a Glob or Grep, then a Read. A script can't
