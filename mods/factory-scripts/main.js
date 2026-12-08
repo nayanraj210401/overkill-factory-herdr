@@ -1,9 +1,9 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, readTextFile, watchFolder, checking, run } from "herdr";
-import { validateScriptsPage, headerTiles, budgetView, autoCreateLine, libraryGroups, libraryOrder, detailView, candidateRows, decisionRows, jobRows, SCRIPTER_NOTE, changeAsk, scriptKey } from "./lib/scripts.js";
+import { theme, readTextFile, watchFolder, checking, run, notify } from "herdr";
+import { validateScriptsPage, headerTiles, budgetView, autoCreateLine, libraryGroups, libraryOrder, detailView, candidateRows, candidateChips, CANDIDATES_NOTE, decisionRows, jobRows, SCRIPTER_NOTE, changeAsk, scriptKey } from "./lib/scripts.js";
 import { parseDoc } from "./lib/combine.js";
-import { root, ask } from "./lib/store.js";
+import { root, ask, liveAgents } from "./lib/store.js";
 import { STACK } from "./lib/pages.js";
 import { keyAction } from "./lib/keys.js";
 import SAMPLE from "./lib/sample-scripts.js"; // written by scripts/sync.sh from fixtures/
@@ -21,6 +21,7 @@ export default class FactoryScripts extends View {
     this.error = null;
     this.tab = "Library";
     this.sub = "Overview";
+    this.cf = "open"; // the Candidates filter chip
     this.sel = null; // the selected script's key
     this.pageHandle = cx.focus_handle();
     cx.spawn(async (cx) => {
@@ -105,7 +106,7 @@ export default class FactoryScripts extends View {
         .child(div().flex_1()).child(div().text_size(12).text_color(t.dim).child("1–4 tabs · j/k select")));
     if (!doc) return page.child(div().text_color(t.muted).child(this.error ?? "Loading…"));
     page.child(this.tiles(t, headerTiles(doc.totals))).child(this.budget(t, budgetView(doc.budget), doc.auto_create));
-    if (this.tab === "Candidates") return page.child(this.candidates(t, candidateRows(doc.candidates)));
+    if (this.tab === "Candidates") return page.child(this.candidates(t, doc.candidates));
     if (this.tab === "Scripter") return page.child(this.scripter(t, jobRows(doc.jobs)));
     if (this.tab === "Decisions") return page.child(this.decisions(t, decisionRows(doc.decisions)));
     return page.child(h_flex().gap(12).items_start()
@@ -194,13 +195,37 @@ export default class FactoryScripts extends View {
       : div().text_color(t.dim).child("No runs recorded."))];
   }
 
-  candidates(t, rows) {
+  // Open learner / Open maintainer: that agent's live terminal over the page.
+  openAgent(agent) {
+    const live = liveAgents().find((a) => a.agent === agent && a.terminal);
+    if (live) run("terminal.peek", { terminal: live.terminal });
+    else notify({ title: `The ${agent} has no live terminal`, level: "info", timeout: 2500 });
+  }
+
+  candidates(t, list) {
+    const mono = (el) => el.font_family(theme().typography?.mono ?? "Menlo");
+    const rows = candidateRows(list, this.cf);
+    const pill = (c) => div().px(8).rounded_full().border(1).text_size(11).whitespace_nowrap().border_color(c.state === "dismissed" ? t.dim : c.state === "new" ? t.accent : t.blocked).text_color(c.state === "dismissed" ? t.dim : c.state === "new" ? t.accent : t.blocked).child(c.stateLabel);
+    const card = (c) => h_flex().gap(14).items_start().p(14).rounded(10).bg(t.surface).border(1).border_color(t.border)
+      .child(v_flex().flex_1().min_w(0).gap(6)
+        .child(div().font_semibold().text_color(t.foreground).child(c.intent))
+        .child(h_flex().flex_wrap().items_center().text_size(12).text_color(t.muted)
+          .child(mono(h_flex().items_center()
+            .child(div().text_color(t.accent).child(c.name)).child("(")
+            .children(c.params.flatMap((p, i) => [...(i ? [div().child(", ")] : []), div().id(`cand-${c.id}-p-${p.name}`).text_color(t.foreground).tooltip(p.tip || p.name).child(p.name)]))
+            .child(")")))
+          .when(Boolean(c.output), (el) => el.child(div().px(6).text_color(t.dim).child("→")).child(div().text_color(t.foreground).child(c.output))))
+        .when(Boolean(c.example), (el) => el.child(v_flex().gap(2).child(div().text_size(11).text_color(t.dim).child(c.example.head))
+          .children(c.example.commands.map((x, i) => mono(div().id(`cand-${c.id}-x-${i}`).truncate().text_size(12).text_color(t.muted).tooltip(x).child(x))))))
+        .when(Boolean(c.note || c.request), (el) => el.child(div().text_size(12).text_color(t.muted).child([c.request, c.note].filter(Boolean).join(" · ")))))
+      .child(v_flex().w(250).flex_none().gap(6).items_start().text_size(12).text_color(t.muted)
+        .child(pill(c)).child(c.tickets).child(c.kept)
+        .child(h_flex().gap(5).flex_wrap().items_center().child("found by").children(c.foundBy.map((f) => div().id(`cand-${c.id}-f-${f.key}`).px(6).rounded(4).bg(t.hover).text_color(t.foreground).tooltip(f.tip).child(f.label))))
+        .child(h_flex().gap(6).flex_wrap().children(c.buttons.map((b) => this.button(t, `cand-${c.id}-${b.id}`, b.label, null, (_e, cx) => { if (b.open) this.openAgent(b.open); else ask(b.ask); cx.stop_propagation(); }, !!b.primary)))));
     return v_flex().gap(10)
-      .child(div().text_size(12).text_color(t.dim).child("Runs of 3 to 5 tool calls that at least two tickets made. The learner writes a spec for the best one each run; you can ask it yourself."))
-      .children(rows.length ? rows.map((c, i) => this.card(t, c.chain.join("  ›  "), c.stateLabel, v_flex().gap(8)
-        .when(Boolean(c.note), (el) => el.child(div().text_color(t.muted).child(c.note)))
-        .child(h_flex().gap(12).items_center().text_size(12).text_color(t.dim).child(c.meta).child(c.request).child(div().flex_1())
-          .when(!!c.button, (el) => el.child(this.button(t, `cand-${i}`, c.button.label, null, (_e, cx) => { ask(c.button.ask); cx.stop_propagation(); }, true)))))) : [div().text_color(t.muted).child("No repeated run waits for a script.")]);
+      .child(div().text_size(12).text_color(t.dim).child(CANDIDATES_NOTE))
+      .child(h_flex().gap(8).children(candidateChips(list).map((c) => this.chip(t, `cf-${c.key}`, `${c.label} ${c.count}`, c.key === this.cf, (_e, cx) => { this.cf = c.key; this.pageHandle.focus(); cx.notify(); }))))
+      .children(rows.length ? rows.map(card) : [div().text_color(t.muted).child(this.cf === "open" ? "Nothing repeated is waiting for a script." : "Nothing here.")]);
   }
 
   scripter(t, rows) {

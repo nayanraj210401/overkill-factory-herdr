@@ -102,6 +102,27 @@ test("factory script list and show, and factory validate, use the lead repo over
   } finally { process.chdir(cwd); }
 });
 
+test("factory script candidate dismiss and restore move a pool candidate and keep the person's why", () => {
+  home();
+  const r = repo();
+  main(["init", "--repo", "acme/api", "--path", r, "--name", "sc"], () => {});
+  const db = open(paths("sc").db);
+  const id = Number(db.query("INSERT INTO script_candidates (intent, params, output, span, evidence, estimate, found_by, state, first_seen_at, updated_at) VALUES ('Read: <path>', '[]', '', 'calls', '[]', '{}', '[\"repeat\"]', 'new', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')").run().lastInsertRowid);
+  const state = () => (db.query("SELECT state FROM script_candidates WHERE id = ?").get(id) as { state: string }).state;
+  const why = () => db.query("SELECT value FROM meta WHERE key = ?").get(`learner:decision:candidate:${id}`) as { value: string } | null;
+  const out: string[] = [];
+  main(["script", "candidate", "dismiss", String(id), "Not", "worth", "a script", "--name", "sc"], (s) => out.push(s));
+  expect(state()).toBe("dismissed");
+  expect(JSON.parse(why()!.value).why).toBe("Not worth a script");
+  expect(out[0]).toContain("dismissed");
+  main(["script", "candidate", "restore", String(id), "--name", "sc"], (s) => out.push(s));
+  expect(state()).toBe("new");
+  expect(why()).toBeNull();
+  expect(() => main(["script", "candidate", "dismiss", "999", "--name", "sc"], () => {})).toThrow("no candidate #999");
+  expect(() => main(["script", "candidate", "dismiss", "--name", "sc"], () => {})).toThrow("usage");
+  db.close();
+});
+
 // factory script <name>: runs, records, caps (slice 2).
 function runnable(body: string, name = "go") {
   const h = home();

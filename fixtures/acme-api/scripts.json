@@ -1327,11 +1327,16 @@
         {
           "name": "n",
           "example": "52"
+        },
+        {
+          "name": "path",
+          "example": "repos/a/b/pulls/52/comments"
         }
       ],
       "output": "the PR's title, the diff stat and the review comments",
       "found_by": [
-        "window"
+        "window",
+        "repeat"
       ],
       "tickets": 8,
       "runs": 19,
@@ -1356,14 +1361,23 @@
       "intent": "Read INTENT.md > Read PLAN.md > git log",
       "name": "ticket-brief",
       "params": [],
-      "output": "",
+      "output": "the intent, plan and the last 5 commits",
       "found_by": [
-        "window"
+        "stage",
+        "repeat"
       ],
       "tickets": 12,
       "runs": 30,
       "out_kb": 41,
-      "example": null,
+      "example": {
+        "ticket": 409,
+        "role": "plan",
+        "commands": [
+          "Read INTENT.md",
+          "Read PLAN.md",
+          "git log --oneline -5"
+        ]
+      },
       "state": "asked",
       "dependent": false,
       "request": {
@@ -1383,7 +1397,7 @@
       "params": [],
       "output": "",
       "found_by": [
-        "window"
+        "repeat"
       ],
       "tickets": 3,
       "runs": 4,
@@ -1394,6 +1408,69 @@
       "request": null,
       "why": null,
       "when": null
+    },
+    {
+      "id": 4,
+      "intent": "install, build and test, printing only the first failure",
+      "name": "verify-local",
+      "params": [
+        {
+          "name": "step",
+          "example": "test"
+        }
+      ],
+      "output": "the first failing step and its last 30 lines",
+      "found_by": [
+        "stage",
+        "heavy"
+      ],
+      "tickets": 6,
+      "runs": 11,
+      "out_kb": 58,
+      "example": {
+        "ticket": 418,
+        "role": "check",
+        "commands": [
+          "bun install",
+          "bun run build",
+          "bun test"
+        ]
+      },
+      "state": "building",
+      "dependent": false,
+      "request": {
+        "id": 113,
+        "name": "verify-local",
+        "spec": null,
+        "at": "2026-12-06T08:00:00Z",
+        "delivered_at": "2026-12-06T08:01:00Z"
+      },
+      "why": null,
+      "when": null
+    },
+    {
+      "id": 5,
+      "intent": "list exported functions in the source tree",
+      "name": null,
+      "params": [
+        {
+          "name": "dir",
+          "example": "src"
+        }
+      ],
+      "output": "file and name of each exported function",
+      "found_by": [
+        "learner"
+      ],
+      "tickets": 3,
+      "runs": 4,
+      "out_kb": 12,
+      "example": null,
+      "state": "dismissed",
+      "dependent": false,
+      "request": null,
+      "why": "Not worth a script.",
+      "when": "2026-12-05T00:00:00Z"
     }
   ],
   "jobs": [
