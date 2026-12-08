@@ -452,6 +452,12 @@ export const MIGRATIONS: (string | ((db: Database) => void))[] = [
    CREATE INDEX IF NOT EXISTS script_job_runs_at ON script_job_runs(at);`,
   // Who did what the journal row says (journal.ts `who`): you, triage, daemon, agent, learner, lead. Null on older rows.
   addColumn("ticket_events", "who", "TEXT"),
+  // The candidate pool (candidates/pool.ts): functions a script could be, refreshed from the recorded tool calls.
+  `CREATE TABLE IF NOT EXISTS script_candidates (
+     id INTEGER PRIMARY KEY, intent TEXT NOT NULL, params TEXT NOT NULL, output TEXT NOT NULL,
+     span TEXT NOT NULL CHECK (span IN ('calls', 'stage', 'turn')), evidence TEXT NOT NULL, estimate TEXT NOT NULL, found_by TEXT NOT NULL,
+     state TEXT NOT NULL DEFAULT 'new' CHECK (state IN ('new', 'asked', 'building', 'dismissed', 'replaced')), request INTEGER,
+     first_seen_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (intent, span));`,
 ];
 
 export function open(path: string): Database {

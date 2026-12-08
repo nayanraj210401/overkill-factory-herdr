@@ -10,7 +10,7 @@ import { readFactory } from "./runner.ts";
 import { briefLines, listScripts, scriptRuns, scriptsConfig, type AutoCreate, type ScriptRun } from "./scripts.ts";
 import { scriptStats, windows, type ScriptStat } from "./scriptstats.ts";
 import { parseParams, type Param } from "./scriptjobs.ts";
-import { batchCandidates, callRuns, shape } from "./toolcalls.ts";
+import { batchCandidates, callRuns, dependent, shape } from "./toolcalls.ts";
 
 export const SOURCE_CAP = 20 * 1024;
 export const JOBS_RECENT = 20;
@@ -60,10 +60,6 @@ const askOf = (db: Database, id: string | null): PageAsk => {
   const a = db.query("SELECT id, to_agent, text, delivered_at, done_at FROM asks WHERE id = ?").get(Number(id)) as { id: number; to_agent: string; text: string; delivered_at: string | null; done_at: string | null } | null;
   return a && { id: a.id, to: a.to_agent, text: a.text, state: a.done_at ? "done" : a.delivered_at ? "delivered" : "open" };
 };
-
-// A run whose later calls must wait for what an earlier search found: a Glob or Grep, then a Read. A script can't
-// batch those, since it doesn't know which file to read. A cheap reading of the shapes, not a proof.
-const dependent = (run: string[]) => run.some((l, i) => l === "Read" && run.slice(0, i).some((x) => x === "Glob" || x === "Grep"));
 
 // Calls per ticket in the 30 days to `now`, and in the 30 before.
 function callsPerTicket(db: Database, now: number): [number | null, number | null] {

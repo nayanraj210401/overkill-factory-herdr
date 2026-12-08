@@ -139,6 +139,10 @@ export function batchCandidates(db: Database, limit = 8): BatchCandidate[] {
     .map(([k, f]) => ({ run: k.split(" > "), times: f.times, tickets: f.tickets.size, example: f.example }));
 }
 
+// A run whose later calls must wait for what an earlier search found: a Glob or Grep, then a Read. A script can't
+// batch those, since it doesn't know which file to read. A cheap reading of the shapes, not a proof.
+export const dependent = (run: string[]) => run.some((l, i) => l === "Read" && run.slice(0, i).some((x) => x === "Glob" || x === "Grep"));
+
 // The windows of `run` whose call shapes equal `labels`, not overlapping, first to last.
 export function windows(run: CallRow[], labels: string[]): CallRow[][] {
   const out: CallRow[][] = [];

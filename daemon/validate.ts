@@ -10,6 +10,7 @@ import { skillErrors, skillFileErrors } from "./skills.ts";
 import { applySteps } from "./steps.ts";
 import { formatErrors } from "./review-format.ts";
 import { leadErrors } from "./lead.ts";
+import { STRATEGIES } from "./candidates/types.ts";
 
 type Rule =
   | "string" | "number" | "boolean" | "strings" | "any"
@@ -26,7 +27,7 @@ const gate = { enum: ["human", "auto"] };
 const AWAY: Rule = { object: { blueprints: strs, budget: str, review_rounds: num, never: strs, min_agreement: num } };
 // cloud: in factory.yaml and in the account's config.yaml (daemon/sleep.ts).
 // scripts: in factory.yaml and in the account's config.yaml (daemon/scripts.ts).
-const SCRIPTS: Rule = { object: { enabled: "boolean", nudge: "boolean", max_output_kb: num, brief_max: num, min_tickets: num, trial_tickets: num, min_adoption: num, max_error_rate: num, archive_unused_after: num, auto_create: { enum: ["off", "read", "all"] }, write_needs_approval: "boolean", scripter: { object: { max_per_tick: num, model: str } } } };
+const SCRIPTS: Rule = { object: { enabled: "boolean", nudge: "boolean", max_output_kb: num, brief_max: num, min_tickets: num, trial_tickets: num, min_adoption: num, max_error_rate: num, archive_unused_after: num, auto_create: { enum: ["off", "read", "all"] }, write_needs_approval: "boolean", candidate_strategies: strs, candidate_days: num, candidate_limit: num, scripter: { object: { max_per_tick: num, model: str } } } };
 const CLOUD: Rule = { object: { on_sleep: { enum: ["move", "off"] } } };
 // artifacts: in factory.yaml and in the account's config.yaml (daemon/artifacts.ts).
 export const PUBLISHABLE = ["INTENT.md", "SLICES.md", "PR.md", "HANDOFF.md", "STORY.md"];
@@ -128,6 +129,10 @@ function scriptsRange(doc: unknown, errors: string[]) {
   const sc = (doc as any)?.scripts ?? {};
   for (const [k, d] of [["min_tickets", 2], ["trial_tickets", 10], ["archive_unused_after", 20]] as const)
     if (sc[k] !== undefined && !(Number.isInteger(sc[k]) && sc[k] >= 0)) errors.push(`scripts.${k}: tickets, a whole number from 0 (default ${d})`);
+  for (const [k, d] of [["candidate_days", 30], ["candidate_limit", 12]] as const)
+    if (sc[k] !== undefined && !(Number.isInteger(sc[k]) && sc[k] >= 1)) errors.push(`scripts.${k}: a whole number from 1 (default ${d})`);
+  const bad = Array.isArray(sc.candidate_strategies) ? sc.candidate_strategies.filter((s: unknown) => !(STRATEGIES as readonly unknown[]).includes(s)) : [];
+  if (bad.length) errors.push(`scripts.candidate_strategies: unknown ${bad.join(", ")}; known: ${STRATEGIES.join(", ")} (default all)`);
   const mpt = sc.scripter?.max_per_tick;
   if (mpt !== undefined && !(Number.isInteger(mpt) && mpt >= 1)) errors.push("scripts.scripter.max_per_tick: scripter jobs run in one tick, a whole number from 1 (default 1)");
   for (const [k, d] of [["min_adoption", 0.5], ["max_error_rate", 0.05]] as const)
