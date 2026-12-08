@@ -1,20 +1,24 @@
 // The candidate pool: every enabled strategy's candidates, merged where their evidence overlaps, and kept in script_candidates.
 import type { Database } from "bun:sqlite";
 import { scriptsConfig, type ScriptsSettings } from "../scripts.ts";
+import { heavy } from "./heavy.ts";
 import { repeat } from "./repeat.ts";
+import { stage } from "./stage.ts";
 import { window } from "./window.ts";
 import { STATES, type Candidate, type CandidateState, type StoredCandidate, type Strategy, type StrategyName } from "./types.ts";
 
-const BY_NAME: Record<StrategyName, Strategy> = { window, repeat };
+const BY_NAME: Record<StrategyName, Strategy> = { window, repeat, heavy, stage };
 const DAY = 86_400_000;
+const WIDTH: Candidate["span"][] = ["calls", "turn", "stage"];
 
-type PoolConfig = Pick<ScriptsSettings, "candidate_strategies" | "candidate_days" | "candidate_limit">;
+type PoolConfig = Pick<ScriptsSettings, "candidate_strategies" | "candidate_days" | "candidate_limit" | "heavy_kb">;
 
 const overlap = (a: Candidate["evidence"][number], b: Candidate["evidence"][number]) =>
   a.ticket === b.ticket && a.session === b.session && a.first <= b.last && b.first <= a.last;
 
-// The candidate that stands for a merged group: the one that keeps the most calls out of the context, then the one seen most.
-const better = (a: Candidate, b: Candidate) => b.estimate.calls - a.estimate.calls || b.evidence.length - a.evidence.length;
+// The candidate that stands for a merged group: the one that keeps the most calls out of the context, then the one seen most,
+// then the one with the wider span (a stage over the calls inside it).
+const better = (a: Candidate, b: Candidate) => b.estimate.calls - a.estimate.calls || b.evidence.length - a.evidence.length || WIDTH.indexOf(b.span) - WIDTH.indexOf(a.span);
 
 // Candidates sharing an intent, or any call the evidence of both covers, are one: the best one stays, and lists every strategy that found it.
 function merge(all: Candidate[]): Candidate[] {
@@ -46,7 +50,7 @@ function merge(all: Candidate[]): Candidate[] {
 // The pool for the repo's settings: what the enabled strategies found, merged, without candidates that had no
 // new call in `candidate_days`, the biggest savings first, at most `candidate_limit`.
 export function buildPool(db: Database, cfg: PoolConfig = scriptsConfig(), now = Date.now()): Candidate[] {
-  const found = cfg.candidate_strategies.flatMap((s) => BY_NAME[s](db));
+  const found = cfg.candidate_strategies.flatMap((s) => BY_NAME[s](db, cfg));
   const since = new Date(now - cfg.candidate_days * DAY).toISOString();
   return merge(found)
     .filter((c) => c.evidence.some((e) => e.last >= since))
