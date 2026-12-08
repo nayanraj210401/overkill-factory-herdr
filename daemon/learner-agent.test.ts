@@ -152,6 +152,19 @@ test("an answer outside the format is unreadable: no request, and the run is rec
 });
 const DAY_MS = 24 * HOUR;
 
+test("a note for the learner makes it due, once per 10 minutes, but not past a failed run", () => {
+  const s = setup("learn: { warmup_tickets: 0 }\n");
+  s.ticket();
+  expect(s.go()).toMatchObject({ ran: true });
+  expect(learnerDue(s.db, s.repo, new Date(at(HOUR)))).toMatchObject({ due: false });
+  ask(s.db, { to: "learner", text: "look at X", from: "maintainer", slug: "acme/api", run: () => ({ code: 1, out: "" }), now: at(HOUR) });
+  expect(learnerDue(s.db, s.repo, new Date(at(HOUR)))).toEqual({ due: true, why: "1 note waiting" });
+  expect(s.go(at(HOUR))).toMatchObject({ ran: true });
+  ask(s.db, { to: "learner", text: "again", from: "maintainer", slug: "acme/api", run: () => ({ code: 1, out: "" }), now: at(HOUR) });
+  expect(learnerDue(s.db, s.repo, new Date(at(HOUR + 60_000)))).toMatchObject({ due: false });
+  expect(learnerDue(s.db, s.repo, new Date(at(HOUR + 600_000)))).toMatchObject({ due: true, why: "1 note waiting" });
+});
+
 test("the schedule: after warmup, every learn.review_every merged tickets, and daily when anything merged", () => {
   const s = setup("learn: { warmup_tickets: 3, review_every: 4 }\n");
   s.many(2);

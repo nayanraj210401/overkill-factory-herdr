@@ -898,7 +898,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       writeStatus(db, p.status);
       if (toMaintainer) return log(`note #${r.ask.id} for the maintainer, from ${r.ask.from}: ${toMaintainer}`);
       const where = r.ask.toRepo ? (r.delivered ? "typed into its live session" : `no session of it is live in ${r.ask.toRepo}: its next one there gets it`)
-        : r.ask.to === "overwatch" ? (r.delivered ? "typed into Overwatch's terminal, and in Needs you" : "in Needs you; Overwatch gets it when its terminal is live") : `waits for the ${r.ask.to}'s next run`;
+        : r.ask.to === "overwatch" ? (r.delivered ? "typed into Overwatch's terminal, and in Needs you" : "in Needs you; Overwatch gets it when its terminal is live") : r.ask.to === "learner" ? "the learner runs on the next tick (within 10 min of its last run)" : `waits for the ${r.ask.to}'s next run`;
       return log(`note #${r.ask.id} for ${askTarget(r.ask)}, from ${r.ask.from}: ${where}`);
     } else if (cmd === "asks") {
       if (sub === "done") {
