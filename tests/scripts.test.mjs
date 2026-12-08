@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateScriptsPage, autoCreateLine, headerTiles, budgetView, libraryGroups, libraryOrder, dailyBars, detailView, candidateRows, decisionRows, scriptButtons, kb, payBackRuns, costView, functionView, jobRows, SCRIPTER_NOTE } from "../lib/scripts.js";
+import { validateScriptsPage, autoCreateLine, headerTiles, budgetView, libraryGroups, libraryOrder, dailyBars, detailView, candidateRows, candidateChips, candidateSlug, decisionRows, scriptButtons, kb, payBackRuns, costView, functionView, jobRows, SCRIPTER_NOTE } from "../lib/scripts.js";
 
 const doc = JSON.parse(readFileSync(new URL("../fixtures/acme-api/scripts.json", import.meta.url), "utf8"));
 const by = (n) => doc.scripts.find((s) => s.name === n);
@@ -111,14 +111,49 @@ test("buttons send the exact requests to the maintainer, never edit a script", (
   assert.equal(live[0].key, "e");
 });
 
-test("candidates: most repeated first; only a new, independent run gets the learner button", () => {
+test("candidates: open ones by state then runs; the function line, tags and example come from the page's fields", () => {
   const rows = candidateRows(doc.candidates);
-  assert.deepEqual(rows.map((r) => r.meta), ["30 tickets".replace("30 tickets", "12 tickets · 30 runs · 41 KB output"), "8 tickets · 19 runs · 94 KB output", "3 tickets · 4 runs · 12 KB output"]);
-  assert.deepEqual(rows.map((r) => r.button?.id ?? null), [null, "spec", null]);
-  assert.deepEqual(rows[1].button.ask.args, ["ask", "learner", "Spec a factory script for: gh pr view <n> > gh pr diff <n> > gh api <path>", "--why", "8 tickets, 19 runs, 94 KB"]);
-  assert.match(rows[2].note, /depends on the one before/);
-  assert.equal(rows[0].stateLabel, "asked the maintainer");
-  assert.equal(rows[0].request, "request #112 · ticket-brief");
+  assert.deepEqual(rows.map((r) => r.id), [1, 3, 2, 4]);
+  const gh = rows.find((r) => r.id === 1);
+  assert.equal(gh.name, "gh-pr-view-n");
+  assert.equal(gh.guessed, true);
+  assert.equal(gh.signature, "gh-pr-view-n(n, path) -> the PR's title, the diff stat and the review comments");
+  assert.deepEqual(gh.params.map((p) => p.tip), ["e.g. 52", "e.g. repos/a/b/pulls/52/comments"]);
+  assert.deepEqual(gh.foundBy.map((f) => f.label), ["window", "repeat"]);
+  assert.equal(gh.example.head, "example · #412 · review");
+  assert.equal(gh.example.commands.length, 3);
+  assert.equal(gh.tickets, "8 tickets · 19 runs");
+  assert.equal(gh.kept, "94 KB of output kept out of context");
+  assert.equal(rows.find((r) => r.id === 2).signature, "ticket-brief() -> the intent, plan and the last 5 commits");
+  assert.equal(rows.find((r) => r.id === 2).example.head, "example · #409 · plan");
+  assert.deepEqual(rows.find((r) => r.id === 2).foundBy.map((f) => f.label), ["stage span", "repeat"]);
+  assert.equal(rows.find((r) => r.id === 3).example, null);
+});
+
+test("candidate buttons by state; Dismiss and Restore run the CLI, Open peeks the agent", () => {
+  const rows = candidateRows(doc.candidates, "open");
+  const btn = (id) => rows.find((r) => r.id === id).buttons;
+  assert.deepEqual(btn(1).map((b) => b.id), ["spec", "dismiss"]);
+  assert.deepEqual(btn(1)[0].ask.args, ["ask", "learner", "Spec a factory script for: gh pr view <n> > gh pr diff <n> > gh api <path>", "--why", "8 tickets, 19 runs, 94 KB"]);
+  assert.deepEqual(btn(1)[1].ask.args, ["script", "candidate", "dismiss", "1", "Dismissed from the Scripts page"]);
+  assert.deepEqual(btn(3).map((b) => b.id), ["dismiss"]); // dependent: no spec to ask for
+  assert.match(rows.find((r) => r.id === 3).note, /depends on the one before/);
+  assert.deepEqual(btn(2).map((b) => [b.id, b.open ?? null]), [["learner", "learner"], ["dismiss", null]]);
+  assert.deepEqual(btn(4).map((b) => [b.id, b.open]), [["maintainer", "maintainer"]]);
+  const [dismissed] = candidateRows(doc.candidates, "dismissed");
+  assert.equal(dismissed.id, 5);
+  assert.equal(dismissed.name, "list-exported-functions-in");
+  assert.equal(dismissed.note, "2026-12-05 · Not worth a script.");
+  assert.deepEqual(dismissed.buttons.map((b) => b.id), ["restore"]);
+  assert.deepEqual(dismissed.buttons[0].ask.args, ["script", "candidate", "restore", "5"]);
+  assert.equal(rows.find((r) => r.id === 2).request, "request #112 · ticket-brief");
+});
+
+test("candidate chips count each filter; the slug falls back to the intent", () => {
+  assert.deepEqual(candidateChips(doc.candidates).map((c) => [c.key, c.count]), [["open", 4], ["new", 2], ["asked", 1], ["building", 1], ["dismissed", 1]]);
+  assert.deepEqual(candidateRows(doc.candidates, "asked").map((r) => r.id), [2]);
+  assert.equal(candidateSlug("Read: <path>"), "read-path");
+  assert.equal(candidateSlug("<>"), "script");
 });
 
 test("decisions: newest first; an open Overwatch question links to Overwatch", () => {

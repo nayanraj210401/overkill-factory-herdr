@@ -46,7 +46,7 @@ import { entries as memoryEntries, learnerMemoryFile, readLearnerMemory } from "
 import { noteAttention, waiting } from "./attention.ts";
 import { ciHistory, observedTickets, observePrs, watchPrs } from "./watch.ts";
 import { toolStats } from "./toolcalls.ts";
-import { bySaving, refreshPool } from "./candidates/pool.ts";
+import { bySaving, refreshPool, setCandidateState } from "./candidates/pool.ts";
 import { dropEffects, dropped, followIssues, reportBlocked } from "./lifecycle.ts";
 import { judge } from "./comments.ts";
 import { disagreements, examples, label, pushbackGate, runAgreement } from "./agreement.ts";
@@ -239,6 +239,7 @@ const USAGE = `factory <command>   (factory: --name, else $FACTORY_NAME, else th
   script budget [--json]             budget.scripts today: limit, spent, left, reset time, and the spend by script
   script page [--json]               everything the Scripts page shows: totals, budget, scripts, candidates, decisions (also scripts.json)
   script archive <name> | restore <name>
+  script candidate dismiss <id> [why] | restore <id>
                                      move a script into scripts/.archive/ (archived), or back from it (on trial from now)
   config get V2_UI|V2_SIDEBAR [--json]  the account's value (config.yaml), this factory's factory.yaml value, and which wins
   config editors [--json] | editor default <ide> | editor command <ide> <command…>  the IDEs for open (Config > Editors)
@@ -419,7 +420,7 @@ function runScriptCommand(argv: string[], log: (s: string) => void) {
 }
 
 export function main(argv: string[], log = console.log): void | Promise<void> {
-  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs", "stats", "page", "budget", "trial", "live", "archive", "restore"].includes(argv[1])) return runScriptCommand(argv, log);
+  if (argv[0] === "script" && argv[1] !== undefined && !["list", "show", "runs", "stats", "page", "budget", "trial", "live", "archive", "restore", "candidate"].includes(argv[1])) return runScriptCommand(argv, log);
   const args = [...argv];
   const name = flag(args, "name") ?? process.env.FACTORY_NAME ?? basename(process.cwd());
   const loginFlag = flag(args, "login");
@@ -482,7 +483,7 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
   }
   // Factory scripts (scripts.ts): the lead repo's .factory/scripts/ over the account's.
   if (cmd === "script") {
-    if (!["list", "show", "runs", "stats", "page", "budget", "trial", "live", "archive", "restore"].includes(sub ?? "")) throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json] | stats [--json] [--days n] | page [--json] | budget [--json] | trial <name> [--request <ask id>] [--approved] | live <name> | archive <name> | restore <name>");
+    if (!["list", "show", "runs", "stats", "page", "budget", "trial", "live", "archive", "restore", "candidate"].includes(sub ?? "")) throw new Error("usage: factory script <name> [args…] | list [--json] [--all] | show <name> [--json] | runs <name> [--json] | stats [--json] [--days n] | page [--json] | budget [--json] | trial <name> [--request <ask id>] [--approved] | live <name> | archive <name> | restore <name> | candidate dismiss <id> [why] | candidate restore <id>");
     let repoPath: string | null = null;
     if (existsSync(p.db)) { const db = open(p.db); try { repoPath = leadRepo(db)?.path ?? null; } finally { db.close(); } }
     if (sub === "list") {
@@ -525,6 +526,27 @@ export function main(argv: string[], log = console.log): void | Promise<void> {
       if (json) return log(JSON.stringify(doc));
       const t = doc.totals;
       return log(`${doc.scripts.length} scripts (${t.scripts_in_use} in use), ${t.calls_saved} calls saved, ${doc.candidates.length} candidates, ${doc.decisions.length} decisions`);
+    }
+    if (sub === "candidate") {
+      // The page's Dismiss and Restore (the person's call, not the learner's): a dismissed candidate stays out of the pool's proposals, with why.
+      const [what, idArg, ...words] = rest;
+      const id = Number(idArg);
+      if (!["dismiss", "restore"].includes(what ?? "") || !idArg || !Number.isInteger(id)) throw new Error("usage: factory script candidate dismiss <id> [why] | candidate restore <id>");
+      if (!existsSync(p.db)) throw new Error("no factory database yet: run factory start first");
+      const db = open(p.db);
+      try {
+        change(db, () => {
+          if (what === "dismiss") {
+            setCandidateState(db, id, "dismissed");
+            setMeta(db, `learner:decision:candidate:${id}`, JSON.stringify({ answer: "no", at: now(), ask: 0, why: words.join(" ") || "Dismissed from the Scripts page" }));
+          } else {
+            setCandidateState(db, id, "new", null);
+            db.query("DELETE FROM meta WHERE key = ?").run(`learner:decision:candidate:${id}`);
+          }
+        });
+        log(`candidate #${id} ${what === "dismiss" ? "dismissed" : "restored: back in the pool as new"}`);
+      } finally { db.close(); }
+      return;
     }
     const name = rest[0];
     if (sub === "trial" || sub === "live" || sub === "archive" || sub === "restore") {
