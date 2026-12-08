@@ -3,6 +3,7 @@
 // with sizes and a short preview, so the learner can see where a ticket's calls went: which
 // tools, how big their outputs, which calls repeat, and which runs of calls a script could batch.
 import type { Database } from "bun:sqlite";
+import { normalize } from "./candidates/normalize.ts";
 
 export type ToolCall = { id: string; at: string; tool: string; input: string; inputBytes: number; outputBytes: number; error: boolean; pr?: string; absent?: { kind: string; needsPerson: boolean; text: string } };
 
@@ -125,11 +126,20 @@ export function callRuns(db: Database): CallRow[][] {
 // batch those, since it doesn't know which file to read. A cheap reading of the shapes, not a proof.
 export const dependent = (run: string[]) => run.some((l, i) => l === "Read" && run.slice(0, i).some((x) => x === "Glob" || x === "Grep"));
 
-// The windows of `run` whose call shapes equal `labels`, not overlapping, first to last.
+// Does one call match one `replaces` entry? Two forms. The old shape label ("Bash: git status", "Read") matches by
+// shape(). A normalized-command entry ("Bash: cd <path> && grep <str>", "Read: <path>"; see candidates/normalize.ts)
+// matches when the call, normalized, gives the same text. An entry that is both (no placeholders) matches either way.
+export function callMatches(label: string, tool: string, input: string): boolean {
+  if (shape(tool, input) === label) return true;
+  const key = normalize(tool, input);
+  return label === (tool === "Bash" ? `Bash: ${key}` : key);
+}
+
+// The windows of `run` whose calls match `labels` (callMatches), not overlapping, first to last.
 export function windows(run: CallRow[], labels: string[]): CallRow[][] {
   const out: CallRow[][] = [];
   for (let i = 0; i + labels.length <= run.length; ) {
-    if (labels.every((l, j) => shape(run[i + j].tool, run[i + j].input) === l)) { out.push(run.slice(i, i + labels.length)); i += labels.length; }
+    if (labels.every((l, j) => callMatches(l, run[i + j].tool, run[i + j].input))) { out.push(run.slice(i, i + labels.length)); i += labels.length; }
     else i++;
   }
   return out;

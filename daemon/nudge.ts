@@ -6,7 +6,7 @@
 //   bun nudge.ts <listed scripts file> <state file>      (the hook's JSON arrives on stdin)
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { shape } from "./toolcalls.ts";
+import { callMatches, previewInput } from "./toolcalls.ts";
 
 export type Listed = { name: string; usage: string; replaces: string[] };
 
@@ -15,13 +15,13 @@ export const listedFile = (ticketDir: string) => join(ticketDir, "nudge-scripts.
 export const stateFile = (ticketDir: string) => join(ticketDir, "nudge-state.json");
 
 // The line for this call, or null: not a match, a `factory script` call, or the script was already mentioned (`seen`).
-export function nudgeLine(listed: Listed[], input: { tool_name?: string; tool_input?: { command?: string } }, seen: string[]): { line: string; name: string } | null {
+export function nudgeLine(listed: Listed[], input: { tool_name?: string; tool_input?: Record<string, unknown> & { command?: string } }, seen: string[]): { line: string; name: string } | null {
   const tool = input.tool_name ?? "";
   if (!NUDGE_TOOLS.includes(tool)) return null;
   const command = tool === "Bash" ? input.tool_input?.command ?? "" : "";
   if (tool === "Bash" && /^\s*factory\s+script\b/.test(command)) return null;
-  const label = shape(tool, command);
-  const hit = listed.find((s) => s.replaces[0] === label && !seen.includes(s.name));
+  const live = tool === "Bash" ? command : previewInput(input.tool_input);
+  const hit = listed.find((s) => s.replaces.length > 0 && callMatches(s.replaces[0], tool, live) && !seen.includes(s.name));
   if (!hit) return null;
   return { name: hit.name, line: `\`${hit.name}\` does this and ${hit.replaces.length === 2 ? "the next call" : `the next ${hit.replaces.length - 1} calls`} in one: factory script ${hit.usage}. Use it next time.` };
 }
