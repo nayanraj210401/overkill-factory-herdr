@@ -99,6 +99,17 @@ export function jsonl(dir: string): string[] {
     d.isDirectory() ? jsonl(join(dir, d.name)) : d.name.endsWith(".jsonl") ? [join(dir, d.name)] : []);
 }
 
+// The folders a ticket's agents ran in (its worktree, the ticket folder triage runs in), and the same folders as real
+// paths: Claude names a transcript folder after its cwd as it sees it. `dirs` has both, `raw` the recorded ones.
+export function ticketDirs(db: Database): { id: number; raw: string[]; dirs: string[] }[] {
+  const rows = db.query(`SELECT id, worktree AS dir FROM ticket_lead WHERE worktree IS NOT NULL
+    UNION SELECT DISTINCT ticket, cwd FROM sessions WHERE cwd IS NOT NULL`).all() as { id: number; dir: string }[];
+  return [...Map.groupBy(rows, (r) => r.id)].map(([id, rs]) => {
+    const raw = rs.map((r) => r.dir);
+    return { id, raw, dirs: [...new Set(raw.flatMap((d) => [d, existsSync(d) ? realpathSync(d) : d]))] };
+  });
+}
+
 // The daemon rescans every tick; a transcript that hasn't changed isn't read again.
 const seen = new Map<string, string>();
 const warned = new Set<string>();
@@ -107,9 +118,7 @@ const warned = new Set<string>();
 // ticket folder triage runs in), then its totals. Idempotent: rows are keyed by
 // message id, so a rescan updates rather than double counts.
 export function recordUsage(db: Database, log: (s: string) => void = () => {}) {
-  const rows = db.query(`SELECT id, worktree AS dir FROM ticket_lead WHERE worktree IS NOT NULL
-    UNION SELECT DISTINCT ticket, cwd FROM sessions WHERE cwd IS NOT NULL`).all() as { id: number; dir: string }[];
-  const tickets = [...Map.groupBy(rows, (r) => r.id)].map(([id, rs]) => ({ id, dirs: rs.map((r) => r.dir) }));
+  const tickets = ticketDirs(db).map((t) => ({ id: t.id, dirs: t.raw }));
   const put = db.query(`INSERT INTO usage (message_id, ticket, session, at, model, input, cache_write_5m, cache_write_1h, cache_read, output, usd)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(message_id) DO UPDATE SET
     output = excluded.output, input = excluded.input, cache_write_5m = excluded.cache_write_5m,

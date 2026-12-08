@@ -117,8 +117,8 @@ export type AutoCreate = (typeof AUTO_CREATE)[number];
 // Does a build or trial of a script with these effects wait for the person? One answer for the learner and trialScript.
 export const needsApproval = (mode: AutoCreate, effects: string | undefined): boolean => mode === "off" || (mode === "read" && effects === "write");
 
-export type ScriptsConfig = { enabled?: boolean; nudge?: boolean; max_output_kb?: number; brief_max?: number; min_tickets?: number; trial_tickets?: number; min_adoption?: number; max_error_rate?: number; archive_unused_after?: number; auto_create?: AutoCreate; write_needs_approval?: boolean; candidate_strategies?: string[]; candidate_days?: number; candidate_limit?: number; scripter?: { max_per_tick?: number; model?: string } };
-export type ScriptsSettings = { enabled: boolean; nudge: boolean; max_output_kb: number; brief_max: number; min_tickets: number; trial_tickets: number; min_adoption: number; max_error_rate: number; archive_unused_after: number; auto_create: AutoCreate; candidate_strategies: StrategyName[]; candidate_days: number; candidate_limit: number; scripter: { max_per_tick: number; model: string } };
+export type ScriptsConfig = { enabled?: boolean; nudge?: boolean; max_output_kb?: number; brief_max?: number; min_tickets?: number; trial_tickets?: number; min_adoption?: number; max_error_rate?: number; archive_unused_after?: number; auto_create?: AutoCreate; write_needs_approval?: boolean; candidate_strategies?: string[]; candidate_days?: number; candidate_limit?: number; heavy_kb?: number; scripter?: { max_per_tick?: number; model?: string } };
+export type ScriptsSettings = { enabled: boolean; nudge: boolean; max_output_kb: number; brief_max: number; min_tickets: number; trial_tickets: number; min_adoption: number; max_error_rate: number; archive_unused_after: number; auto_create: AutoCreate; candidate_strategies: StrategyName[]; candidate_days: number; candidate_limit: number; heavy_kb: number; scripter: { max_per_tick: number; model: string } };
 const autoCreate = (v: unknown, legacy: unknown): AutoCreate => (AUTO_CREATE as readonly unknown[]).includes(v) ? (v as AutoCreate) : legacy === false ? "all" : "read";
 export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefined)[]): ScriptsSettings {
   const pick = <K extends keyof ScriptsConfig>(k: K) => layers.map((l) => l?.scripts?.[k]).find((v) => v !== undefined);
@@ -134,6 +134,7 @@ export function scriptsConfig(...layers: ({ scripts?: ScriptsConfig } | undefine
     candidate_strategies: ((v) => (Array.isArray(v) ? STRATEGIES.filter((s) => v.includes(s)) : [...STRATEGIES]))(pick("candidate_strategies")),
     candidate_days: ((v) => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : 30))(pick("candidate_days")),
     candidate_limit: ((v) => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : 12))(pick("candidate_limit")),
+    heavy_kb: ((v) => (typeof v === "number" && v > 0 ? v : 20))(pick("heavy_kb")),
     scripter: { max_per_tick: ((v) => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : 1))(sc("max_per_tick")), model: ((v) => (typeof v === "string" && v.trim() ? v.trim() : "sonnet"))(sc("model")) },
   };
 }

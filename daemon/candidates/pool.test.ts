@@ -108,7 +108,7 @@ test("the table round-trips, keeps state across a refresh, and drops a new candi
 });
 
 test("scriptsConfig reads the candidate settings and validate checks them", () => {
-  expect(scriptsConfig()).toMatchObject({ candidate_strategies: ["window", "repeat"], candidate_days: 30, candidate_limit: 12 });
+  expect(scriptsConfig()).toMatchObject({ candidate_strategies: ["window", "repeat", "heavy", "stage"], heavy_kb: 20, candidate_days: 30, candidate_limit: 12 });
   expect(scriptsConfig({ scripts: { candidate_strategies: ["repeat", "nope"], candidate_days: 7, candidate_limit: 3 } })).toMatchObject({ candidate_strategies: ["repeat"], candidate_days: 7, candidate_limit: 3 });
   expect(scriptsConfig({ scripts: { candidate_days: 0, candidate_limit: 1.5 } })).toMatchObject({ candidate_days: 30, candidate_limit: 12 });
   const text = "scripts:\n  candidate_strategies: [window, wat]\n  candidate_days: 0\n  candidate_limit: 5\n";
